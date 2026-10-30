@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Kart Rush contributors
+# SPDX-License-Identifier: CC0-1.0
+#
+# The authoritative C++ style (spec section 8). Check a file with
+#   .tools/venv/bin/clang-format --dry-run --Werror FILE
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 120
+BreakBeforeBraces: Custom
+BraceWrapping:
+  # Only function bodies open on their own line; every other brace attaches
+  # (the LLVM defaults for the remaining BraceWrapping fields).
+  AfterFunction: true
+PointerAlignment: Left
+NamespaceIndentation: None
+AllowShortFunctionsOnASingleLine: Inline
+SortIncludes: CaseSensitive
+IncludeBlocks: Regroup

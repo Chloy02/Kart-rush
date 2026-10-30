@@ -1,0 +1,8 @@
+[1/8] Building CXX object CMakeFiles/detour.dir/s0/deps/recast/Detour/Source/DetourAlloc.cpp.obj
+[2/8] Building CXX object CMakeFiles/detour.dir/s0/deps/recast/Detour/Source/DetourAssert.cpp.obj
+[3/8] Building CXX object CMakeFiles/detour.dir/s0/deps/recast/Detour/Source/DetourNode.cpp.obj
+[4/8] Building CXX object CMakeFiles/detour.dir/s0/deps/recast/Detour/Source/DetourCommon.cpp.obj
+[5/8] Building CXX object CMakeFiles/detour.dir/s0/deps/recast/Detour/Source/DetourNavMeshBuilder.cpp.obj
+[6/8] Building CXX object CMakeFiles/detour.dir/s0/deps/recast/Detour/Source/DetourNavMesh.cpp.obj
+[7/8] Building CXX object CMakeFiles/detour.dir/s0/deps/recast/Detour/Source/DetourNavMeshQuery.cpp.obj
+[8/8] Linking CXX static library libdetour.a

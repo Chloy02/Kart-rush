@@ -1,0 +1,37 @@
+== DLL imports
+s0_check.exe: KERNEL32.dll msvcrt.dll WINMM.dll WS2_32.dll 
+s0_raylib3d.exe: GDI32.dll KERNEL32.dll msvcrt.dll SHELL32.dll USER32.dll WINMM.dll 
+== mingw-w64 CRT default: 0x700 (0x600=msvcrt.dll, 0xE00=ucrt)
+== math functions imported from the CRT DLL by s0_check.exe
+
+== math functions statically linked from mingw libs (link map members)
+libmingwex.a(lib64_libmingwex_a-cos.o) libmingwex.a(lib64_libmingwex_a-cosf.o) libmingwex.a(lib64_libmingwex_a-cosl_internal.o) libmingwex.a(lib64_libmingwex_a-fmodf.o) libmsvcrt.a(lib64_libmsvcrt_extra_a-__p__fmode.o) 
+== exe sizes
+s0_check.exe 60737712
+s0_raylib3d.exe 2089076
+== library sizes (bytes: as built / strip -g / size text+data+bss)
+libJolt.a 96000844 7266494 2895968
+libraylib.a 2770476 2769504 2112504
+libdetour.a 121926 121624 85184
+libenet.a 55894 55570 35176
+librecast.a 209072 208632 144832
+== nm gate (mingw nm)
+Jolt hits: 8  ours: 0  other libs: 41
+Jolt	expf	libJolt.a:Hair.cpp.obj
+Jolt	fmodf	libJolt.a:GearConstraint.cpp.obj
+Jolt	fmodf	libJolt.a:PathConstraint.cpp.obj
+Jolt	fmodf	libJolt.a:RackAndPinionConstraint.cpp.obj
+Jolt	fmodf	libJolt.a:SkeletalAnimation.cpp.obj
+Jolt	fmodf	libJolt.a:TrackedVehicleController.cpp.obj
+Jolt	fmodf	libJolt.a:WheeledVehicleController.cpp.obj
+Jolt	powf	libJolt.a:Hair.cpp.obj
+other	cosf	librecast.a:Recast.cpp.obj
+== which linked members reference the flagged symbols
+cos <- libmingwex.a(lib64_libmingwex_a-cosf.o)
+cosf <- librecast.a(Recast.cpp.obj)
+fmodf <- libJolt.a(GearConstraint.cpp.obj)
+fmodf <- libJolt.a(PathConstraint.cpp.obj)
+fmodf <- libJolt.a(RackAndPinionConstraint.cpp.obj)
+fmodf <- libJolt.a(SkeletalAnimation.cpp.obj)
+fmodf <- libJolt.a(TrackedVehicleController.cpp.obj)
+fmodf <- libJolt.a(WheeledVehicleController.cpp.obj)

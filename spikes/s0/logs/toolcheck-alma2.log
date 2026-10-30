@@ -1,0 +1,8 @@
+== all repos known:
+appstream appstream-debuginfo appstream-source baseos baseos-debuginfo baseos-source epel epel-debuginfo epel-modular epel-modular-debuginfo epel-modular-source epel-source epel-testing epel-testing-debuginfo epel-testing-modular epel-testing-modular-debuginfo epel-testing-modular-source epel-testing-source extras extras-debuginfo extras-source ha ha-debuginfo ha-source nfv nfv-debuginfo nfv-source plus plus-debuginfo plus-source powertools powertools-debuginfo powertools-source resilientstorage resilientstorage-debuginfo resilientstorage-source rt rt-debuginfo rt-source sap sap-debuginfo sap-source saphana saphana-debuginfo saphana-source 
+== search glslang/shaderc/glslc with every alma repo + epel enabled
+== install ninja-build alone from powertools
+ninja-build-1.8.2-1.el8.x86_64
+ninja-build.x86_64                    1.8.2-1.el8                    @powertools
+ninja-build --version: 1.8.2
+ninja --version: 1.8.2

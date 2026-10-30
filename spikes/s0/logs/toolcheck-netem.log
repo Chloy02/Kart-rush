@@ -1,0 +1,19 @@
+Ubuntu 24.04.5 LTS
+package: iproute2 6.1.0-1ubuntu6.4
+package: iputils-ping 3:20240117-1ubuntu0.1
+gateway: 172.17.0.1
+== capabilities as root: CapEff:	00000000a80435fb
+== non-root attempt (uid 65534) with the same container caps:
+CapEff:	0000000000000000
+RTNETLINK answers: Operation not permitted
+non-root tc exit=2
+== baseline ping (no netem)
+20 packets transmitted, 20 received, 0% packet loss, time 3945ms
+rtt min/avg/max/mdev = 0.018/0.027/0.052/0.009 ms
+== tc qdisc add dev eth0 root netem delay 100ms 20ms loss 2%
+tc exit=0
+qdisc netem 8001: root refcnt 9 limit 1000 delay 100ms  20ms loss 2%
+== ping with netem (60 pings)
+60 packets transmitted, 59 received, 1.66667% packet loss, time 11838ms
+rtt min/avg/max/mdev = 80.129/98.683/118.952/12.142 ms
+netem exit=0

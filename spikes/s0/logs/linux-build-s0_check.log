@@ -1,0 +1,11 @@
+[  5%] Built target enet
+[ 10%] Built target detour
+[ 17%] Built target recast
+[ 96%] Built target Jolt
+[ 97%] Building CXX object CMakeFiles/s0_check.dir/s0/main.cpp.o
+[ 98%] Building CXX object CMakeFiles/s0_check.dir/s0/nav_check.cpp.o
+[ 98%] Building CXX object CMakeFiles/s0_check.dir/s0/jolt_check.cpp.o
+[ 98%] Building CXX object CMakeFiles/s0_check.dir/s0/terrain.cpp.o
+[100%] Building CXX object CMakeFiles/s0_check.dir/s0/net_check.cpp.o
+[100%] Linking CXX executable s0_check
+[100%] Built target s0_check

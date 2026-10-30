@@ -1,0 +1,13 @@
+x86_64-w64-mingw32-g++-posix (GCC) 13-posix
+cmake version 3.28.3
+configure_ms 505
+build_ms enet 1906
+build_ms recast 2118
+build_ms detour 1272
+build_ms raylib 20501
+build_ms Jolt 44762
+build_ms s0_check 3151
+build_ms s0_raylib3d 106
+warnings in our code: 0
+warnings in deps: 0
+== built: s0_check.exe s0_raylib3d.exe 

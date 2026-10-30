@@ -1,0 +1,76 @@
+S0 findings log (appended as the spike runs)
+== Task 1: pins
+- Jolt v5.6.0 = e77f175595e64cb44218cc9d9d56fc365ad0e36a (lightweight tag, ls-remote matches)
+- Recast HEAD 9f4ce64458dfae86e1239c525ddc219c4e9e06f1, ENet HEAD 5a9c537fd464b3c6d3c55e1d3bd47588faf71b42 (fetched by SHA)
+- raylib copied from HillRush, identical (diff -rq), RAYLIB_VERSION "6.2"
+== Option names
+- All 15 ADR-002 Jolt option names exist verbatim in Build/CMakeLists.txt v5.6.0.
+- USE_FMADD is a no-op under CROSS_PLATFORM_DETERMINISTIC (Jolt.cmake:963; -ffp-contract=off forced, Build/CMakeLists ~265).
+- Defaults ADR-002 does not override: GENERATE_DEBUG_SYMBOLS=ON (-g), OVERRIDE_CXX_FLAGS=ON (Release=-O3),
+  DEBUG_RENDERER_IN_DEBUG_AND_RELEASE=ON and PROFILER_IN_DEBUG_AND_RELEASE=ON (=> JPH_DEBUG_RENDERER + JPH_PROFILE_ENABLED
+  are PUBLIC defines in a Release build), ENABLE_OBJECT_STREAM=ON, ENABLE_INSTALL=ON, USE_SSE4_1/4_2=ON (=> -msse4.2 -mpopcnt).
+- Jolt tests/samples are only configured when Build/ is the top-level project (add_subdirectory => library only).
+- ENet master adds a HAS_OFFSETOF check (not in HillRush's 1.3.18 target); define it.
+- raylib 6.2 guards loaders with '#if SUPPORT_FILEFORMAT_X' (value form) and config.h uses #ifndef => -DSUPPORT_FILEFORMAT_X=0 works.
+- Upstream Jolt determinism_check.yml validates published hashes on Linux clang/gcc, MSVC, macOS, ARM, RISC-V, PPC, LoongArch, WASM: NOT MinGW.
+== Task 5 host tools
+- AlmaLinux 8.10: ninja-build NOT in baseos/appstream/extras; powertools has ninja-build-1.8.2-1.el8; EPEL 8 has none.
+- glslang: no package in baseos/appstream/extras/powertools/epel (dnf: 'Unable to find a match: glslang').
+- Ubuntu 24.04: glslang-tools 15.1.0-2~ubuntu0.24.04.2, 'Glslang Version: 11:15.1.0'. ok.vert+ok.frag exit 0.
+  bad.frag (#version 330 core + varying + gl_FragColor + texture2D) => only 'WARNING: varying deprecated', exit 0 (NOT rejected).
+- netem (ubuntu:24.04, --cap-add NET_ADMIN): iproute2 6.1.0-1ubuntu6.4. Non-root (uid 65534): CapEff=0, 'RTNETLINK answers: Operation not permitted'.
+  Root: tc ok, 'qdisc netem 8001: root refcnt 9 limit 1000 delay 100ms  20ms loss 2%'; ping gw 172.17.0.1 baseline avg 0.027 ms ->
+  with netem min/avg/max/mdev 80.1/98.7/119.0/12.1 ms, 1/60 lost. Host kernel autoloaded sch_netem (was not loaded before; lsmod shows it after).
+- Alma follow-up: with ALL alma repos (+ha,nfv,plus,rt,sap,saphana) and epel/epel-testing/epel-modular enabled: no glslang, glslang-devel,
+  shaderc, glslc, nor any file */glslangValidator or */glslc. ninja-build 1.8.2-1.el8 @powertools installs; 'ninja --version' = 1.8.2.
+- glslang 15.1.0 probe (#version 330 core): gl_ModelViewMatrix -> ERROR exit 2; undeclared ident -> ERROR exit 2;
+  gl_FragColor -> exit 0 no message; texture2D -> exit 0 no message; attribute/varying -> WARNING only, exit 0.
+  => 'zero errors' does not enforce strict core; gate needs warnings-as-failures + a grep rule (or a Mesa compile).
+== Task 2/3 Linux (hillrush-build:1, gcc-toolset-13 13.3.1, cmake 3.26.5, make)
+- First-try build, 0 warnings (deps and ours, ours with -Werror). Times ms: configure 1438, enet 505, recast 1955, detour 1333,
+  raylib 16112, Jolt 41671, s0_check 3131 (our 5 TUs + link), s0_raylib3d 158.
+- s0_check run1==run2 (exit 0 both): JOLT_QUERY_HASH=0xb000c7c2ec928654 ray_hash=0x0bd44c9bcb1874ba sphere_hash=0x8dfab4c2197260b7
+  mesh_state_hash=0x7b82932a2123539d input_hash=0x326158b1d4dd49dc; ray_hits=508 (23 box) sphere_hits=3721 (35 box);
+  nav polys=32 verts=60 detail_tris=428 polymesh_hash=0xcff643e7f07ccdad navmesh_bytes=9356 path_polys=6; net OK (enet 1.3.18 on master).
+- glibc: s0_check highest GLIBC_2.25, s0_raylib3d GLIBC_2.27; 0 GLIBCXX/CXXABI; s0_raylib3d NEEDED libX11 libdl libm libpthread libc (no libGL: GLFW dlopens).
+- raylib loaders out: rmodels.c.o has no IQM/VOX/M3D/MTL strings, 0 tinyobj/LoadOBJ/m3d_/vox_ symbols; 'OBJ' string left = rMeshOBJ *exporter* header.
+- Sizes bytes (as built / strip -g / text+data+bss): libJolt.a 186947342/6463630/2833142; libraylib.a 3349098/3348058/2265462;
+  librecast.a 249468/249020/144503; libdetour.a 140460/140164/84000; libenet.a 67988/67524/36467. s0_check 63 MB unstripped (Jolt -g).
+- Jolt compile line: -DJPH_CROSS_PLATFORM_DETERMINISTIC -DJPH_DEBUG_RENDERER -DJPH_OBJECT_STREAM -DJPH_PROFILE_ENABLED -DJPH_USE_SSE4_1
+  -DJPH_USE_SSE4_2 -DNDEBUG -g -fno-rtti -fno-exceptions -ffp-contract=off -O3 -std=c++17 -msse4.2 -mpopcnt -mfpmath=sse (no -mavx/-mfma/-mbmi/-mlzcnt/-mf16c)
+- nm gate Linux: ours 0. Jolt 8 refs/7 objects: Hair.cpp.o expf+powf; fmodf in GearConstraint, PathConstraint, RackAndPinionConstraint,
+  SkeletalAnimation, TrackedVehicleController, WheeledVehicleController. Recast.cpp.o cosf. raylib many (client only).
+- LINKED: the 6 fmodf objects ARE linked into s0_check: RegisterTypes.cpp.o pulls them via GetRTTIOfType(...Settings*) (Wheeled via
+  MotorcycleController vtable). Hair.cpp.o not linked. Final s0_check imports from libm: cosf (Recast) fmodf (Jolt, dead code for us).
+  NB fmod is exact per C standard (no rounding) -> deterministic across libms; still on the requested list.
+== Task 4 Windows (hillrush-win-build:1, x86_64-w64-mingw32-g++-posix 13-posix, cmake 3.28.3, ninja)
+- First-try build, 0 warnings. Times ms: configure 505, enet 1906, recast 2118, detour 1272, raylib 20501, Jolt 44762, s0_check 3151, s0_raylib3d 106.
+- Imports: s0_check.exe KERNEL32 msvcrt WINMM WS2_32; s0_raylib3d.exe GDI32 KERNEL32 msvcrt SHELL32 USER32 WINMM. __MSVCRT_VERSION__=0x700 (msvcrt.dll).
+- s0_check.exe imports NO maths from msvcrt.dll: cosf/fmodf (and cos, cosl_internal) are statically linked from libmingwex.a.
+- Sizes (as built / strip -g / text+data+bss): libJolt.a 96000844/7266494/2895968; libraylib.a 2770476/2769504/2112504;
+  librecast.a 209072/208632/144832; libdetour.a 121926/121624/85184; libenet.a 55894/55570/35176. s0_check.exe 60.7 MB unstripped.
+- nm gate (mingw nm): identical 8 Jolt hits in the same 7 objects (.obj), Recast.cpp.obj cosf, ours 0; same 6 fmodf objects linked.
+- Wine 9.0 (hillrush-wine-test:2) as invoking user: needs 'mkdir -p $WINEPREFIX' first ("'/tmp' is not owned by you, refusing...").
+- s0_check.exe under Wine: PASS twice; JOLT_QUERY_HASH=0xb000c7c2ec928654 == Linux. All sub-hashes equal (mesh_state, ray, sphere,
+  terrain input, Recast polymesh 0xcff643e7f07ccdad). Per-query dumps (2000 lines) byte-identical Linux vs Wine (after CRLF strip).
+- s0_raylib3d.exe --run under Wine+Xvfb (llvmpipe): rendered 3 frames, rlGetVersion=3 (GL 3.3), centre pixel 230,41,55 (RED).
+== ISA scan (objdump -d mnemonics), both platforms: libJolt.a, our objects, final exe: VEX=0 ymm/zmm=0 BMI=0 LZCNT=0 FMA=0.
+  TZCNT encodings (284 in libJolt.a) are GCC's 'rep bsf' for __builtin_ctz (Jolt guards inValue==0) -> runs as BSF pre-BMI.
+  POPCNT and SSE4.1 ops present (allowed by x86-64-v2). Our TUs also get -msse4.2 -mpopcnt because Jolt's -m flags are PUBLIC
+  compile options => ADR-005's "CPU check compiled for plain x86-64" must live in a TU/target that does not link Jolt (or -mno-*).
+== Jolt upstream tests (Build/ as top-level, same 15 ADR-002 overrides + TARGET_UNIT_TESTS/PERFORMANCE_TEST=ON, Release)
+- Build: Linux 81 s, MinGW 94 s, 0 warnings each.
+- UnitTests: Linux 578/578 test cases, 513076 assertions, 0 failed; Wine (MinGW exe) identical 578/578, 0 failed.
+- PerformanceTest -t=max(8) -validate_hash, all exit 0 on BOTH Linux and Wine, hashes == upstream determinism_check.yml:
+  ConvexVsMesh 0x918f27cacae9752b, HighSpeed 0x58d8d892536f4021, Ragdoll 0x58387d2b5664c5d7, Pyramid 0x74d0118836ac0892,
+  CharacterVirtual(Discrete) 0x16469ae097282fab. (Upstream CI has no MinGW job; this is the first MinGW data point.)
+== Ninja on Alma: kartrush-spike-alma-ninja:1 (hillrush-build:1 + powertools ninja-build 1.8.2) builds the superproject with
+  cmake 3.26.5 -G Ninja, 0 warnings; Jolt 43114 ms, raylib 15970 ms; s0_check JOLT_QUERY_HASH=0xb000c7c2ec928654 PASS.
+== Recast/Detour upstream Catch2 tests (Tests/ list, built from our glob targets + test-only detourcrowd glob target):
+  Linux: 33 cases, 32 passed, 1 skipped (upstream SKIP: degenerate-triangle rasterization), 5000/5000 assertions. exit 0.
+  Wine (MinGW exe): identical 32 passed / 1 skipped / 5000 assertions, exit 0.
+  MinGW build of Tests_RecastFilter.cpp fails as-is: mingw-w64 headers define NULL as 0LL in C++ on Win64, so Catch2
+  REQUIRE(ptr != NULL) has no operator!=. Upstream test-code issue (library unaffected); spike shim: wrapper TU, NULL=nullptr.
+- Bonus: Linux s0_raylib3d --run under xvfb-run in hillrush-wine-test:2 (Ubuntu 24.04 Mesa llvmpipe): GL 3.3 (enum 3), centre 230,41,55, exit 0.
+- Req (d) failure path: 'ulimit -n 4; s0_check' -> net: FAIL host creation, S0_CHECK FAIL, exit=1 (logs/linux-failure-path.log).
+- Req (d) failure path: sh -c 'ulimit -n 4; exec s0_check' -> 'net: FAIL host creation / bound address', 'S0_CHECK FAIL (1 failing sections)', exit=1.

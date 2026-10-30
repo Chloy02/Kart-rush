@@ -1,0 +1,88 @@
+# SPDX-FileCopyrightText: 2026 Kart Rush contributors
+# SPDX-License-Identifier: CC0-1.0
+#
+# Licensing for files that cannot carry SPDX tags of their own, or that we did
+# not write (REUSE specification 3.3). Where several annotations match a file,
+# the last one wins.
+version = 1
+
+# ---------------------------------------------------------------------------
+# Our files that have no room for a comment
+# ---------------------------------------------------------------------------
+[[annotations]]
+path = "CMakePresets.json"
+SPDX-FileCopyrightText = "2026 Kart Rush contributors"
+SPDX-License-Identifier = "CC0-1.0"
+
+# The owner's editor settings.
+[[annotations]]
+path = ".vscode/**"
+SPDX-FileCopyrightText = "2026 Kart Rush contributors"
+SPDX-License-Identifier = "CC0-1.0"
+
+# Contributor Covenant 2.1 (CC-BY-4.0), verbatim apart from the enforcement contact.
+[[annotations]]
+path = "CODE_OF_CONDUCT.md"
+SPDX-FileCopyrightText = [
+  "Contributor Covenant contributors <https://www.contributor-covenant.org>",
+  "2026 Kart Rush contributors",
+]
+SPDX-License-Identifier = "CC-BY-4.0"
+
+# ---------------------------------------------------------------------------
+# Design documents and spikes, written before the SPDX rule. "override",
+# because their prose quotes SPDX tags as examples, which must not be read as
+# the files' own licensing.
+# ---------------------------------------------------------------------------
+[[annotations]]
+path = "docs/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Kart Rush contributors"
+SPDX-License-Identifier = "CC-BY-SA-4.0"
+
+[[annotations]]
+path = "spikes/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Kart Rush contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# Screenshots are artwork, not code.
+[[annotations]]
+path = "spikes/**/*.png"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Kart Rush contributors"
+SPDX-License-Identifier = "CC-BY-SA-4.0"
+
+# ---------------------------------------------------------------------------
+# Vendored third-party code (third_party/README.md). "closest": upstream files
+# that carry their own SPDX tags keep them; the rest get the library's licence.
+# ---------------------------------------------------------------------------
+[[annotations]]
+path = "third_party/raylib/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2013-2026 Ramon Santamaria (@raysan5)"
+SPDX-License-Identifier = "Zlib"
+
+[[annotations]]
+path = "third_party/jolt/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2021 Jorrit Rouwe"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "third_party/enet/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2002-2024 Lee Salzman"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "third_party/recastnavigation/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2009 Mikko Mononen <memon@inside.org>"
+SPDX-License-Identifier = "Zlib"
+
+[[annotations]]
+path = "third_party/doctest/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2016-2023 Viktor Kirilov"
+SPDX-License-Identifier = "MIT"

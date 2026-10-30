@@ -1,0 +1,13 @@
+g++ (GCC) 13.3.1 20240611 (Red Hat 13.3.1-2)
+cmake version 3.26.5
+configure_ms 1438
+build_ms enet 505
+build_ms recast 1955
+build_ms detour 1333
+build_ms raylib 16112
+build_ms Jolt 41671
+build_ms s0_check 3131
+build_ms s0_raylib3d 158
+warnings in our code: 0
+warnings in deps: 0
+== built: s0_check s0_raylib3d 

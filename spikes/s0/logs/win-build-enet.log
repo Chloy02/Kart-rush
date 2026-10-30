@@ -1,0 +1,10 @@
+[1/10] Building C object CMakeFiles/enet.dir/s0/deps/enet/unix.c.obj
+[2/10] Building C object CMakeFiles/enet.dir/s0/deps/enet/callbacks.c.obj
+[3/10] Building C object CMakeFiles/enet.dir/s0/deps/enet/packet.c.obj
+[4/10] Building C object CMakeFiles/enet.dir/s0/deps/enet/list.c.obj
+[5/10] Building C object CMakeFiles/enet.dir/s0/deps/enet/win32.c.obj
+[6/10] Building C object CMakeFiles/enet.dir/s0/deps/enet/host.c.obj
+[7/10] Building C object CMakeFiles/enet.dir/s0/deps/enet/compress.c.obj
+[8/10] Building C object CMakeFiles/enet.dir/s0/deps/enet/peer.c.obj
+[9/10] Building C object CMakeFiles/enet.dir/s0/deps/enet/protocol.c.obj
+[10/10] Linking C static library libenet.a

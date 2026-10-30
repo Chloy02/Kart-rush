@@ -1,0 +1,76 @@
+# Kart Rush (working title): design docs
+
+An original 3D online kart-battle arena game in the style of Smash Karts. It is native on Linux first, with Windows later, and is built the same way as HillRush (`~/Documents/Hill_clim_racing`).
+
+**Status (2026-10-26):**
+- ADR-002 to ADR-006 are **accepted:** S0 passed, and S1 passed with one cost item carried into M1.
+- ADR-001 waits on R1's real-GPU run with the owner; R1's off-screen checks passed.
+- ADR-007 (licensing) is **accepted:** GPL-3.0-or-later.
+- The v1 spec is **approved;** M0 (foundations) is in progress.
+
+## Research
+
+| Doc | What it covers |
+|---|---|
+| [00 HillRush baseline](research/00-hillrush-baseline.md) | How HillRush is built, what carries over, what must change, and issues found in HillRush itself |
+| [01 Smash Karts teardown](research/01-smash-karts-teardown.md) | Match rules, handling feel, the 12 weapons, about 20 arenas, progression, netcode (Photon PUN 2) and implications for us |
+| [02 Tech evaluation](research/02-tech-evaluation.md) | raylib vs SDL3 vs Godot vs others; Jolt vs Bullet vs PhysX vs Box3D; transports; version pins (checked against primary sources) |
+| [03 Kart physics, netcode and bots](research/03-kart-physics-netcode-and-bots.md) | What Rocket League, SuperTuxKart, Mario Kart Wii and Quantum Karts actually do, with sources |
+
+## Specs
+
+| Spec | Status |
+|---|---|
+| [Kart Rush v1](superpowers/specs/2026-10-26-kart-rush-v1-design.md): v1 scope, game design, capability map, milestones M0–M7, standards, success criteria | **Approved** 2026-10-26 |
+
+## Decisions
+
+| ADR | Decision | Status | Accepting it depends on |
+|---|---|---|---|
+| [001](decisions/ADR-001-language-framework-and-layering.md) | C++20 + raylib 6.2; HillRush layering plus a headless server; our own render layer and audio mixer | Proposed | R1 real-GPU run (off-screen passed) |
+| [002](decisions/ADR-002-physics-engine.md) | Jolt 5.6.0 as a deterministic **collision library** (no dynamic bodies); determinism rules with build checks | **Accepted** | S0 ✓ |
+| [003](decisions/ADR-003-kart-vehicle-model.md) | Karts on our own phase-major arcade integrator; scripted bumps and cosmetic wrecks | **Accepted** | S1 ✓ (dense-deck step p95 is an M1 test) |
+| [004](decisions/ADR-004-multiplayer-model.md) | Server-authoritative; clients predict everything and roll back; tick-tagged inputs; quantisation on both sides | **Accepted** | S1 ✓; budgets tested in M1 and M5 |
+| [005](decisions/ADR-005-build-packaging-and-platforms.md) | HillRush's pipeline plus a dedicated server, real gates, a licence manifest, CI | **Accepted** | S0 ✓ |
+| [006](decisions/ADR-006-bots-and-navigation.md) | Server-only bots; Recast navmesh → capped next-hop graph; 200 ms planning horizon | **Accepted** | S0 ✓ |
+| [007](decisions/ADR-007-licensing-and-foss-standards.md) | GPL-3.0-or-later; REUSE/SPDX; DCO; Corresponding Source with every release | **Accepted** | Owner decision |
+
+**Review history:** one adversarial review cycle on 2026-10-26.
+- Two independent reviewers produced 45 findings: 18 major, 27 minor, **0 blockers**.
+- Every finding was fixed in the ADRs, except two documented limitations:
+  - XWayland is blurry at fractional scaling on GNOME 46 (a v1 limitation);
+  - players behind carrier-grade NAT can't host. **This is the owner's call:** is a VPS-hosted server or a VPN overlay an acceptable answer?
+- **The revised text has not been reviewed again.** The spikes below are the proposed next round of doubt, because they test what paper review can't.
+
+## Spikes that gate acceptance
+
+These are throwaway prototypes; none of their code is kept. They test the claims that paper review can't settle.
+
+| Spike | What it proves | Passes when |
+|---|---|---|
+| **S0: toolchain** (**PASSED 2026-10-26**) | Jolt, Recast/Detour, ENet master and raylib's 3D path build, and their tests pass, in the AlmaLinux 8 and MinGW cross containers | All four build and pass in both containers; the maths gate holds on Jolt; the host tools (ninja, glslangValidator, netem in Docker) are present |
+| **S1: kart physics** (correctness **PASSED**; cost passed except dense-deck step p95 113 µs vs 100, now an M1 test; 2026-10-26) | The integrator gives solid pushes and handling, rolls back exactly and fits the budget | ADR-003's scenarios pass (including ledge push, wall pin and 8-kart pile-up); rollback equivalence with quantisation; step ≤ 100 µs typical and ≤ 150 µs at the entity cap |
+| **R1: rendering** (off-screen build and checks **PASSED** 2026-10-26; real-GPU run pending, with the owner) | The hardware floor is reachable with raylib | ≤ 13 ms per frame at 1080p on the dev laptop; fullscreen works under XWayland and native Wayland on GNOME 46, and on GNOME 50 via a live image or VM. **Run together with the owner** (it takes over the desktop). |
+
+## Shared numbers
+
+**This table is the source of truth.** If a value changes, change it here and in every ADR that uses it.
+
+| Quantity | Value | Used in |
+|---|---|---|
+| Simulation tick | 60 Hz | 002, 003, 004 |
+| Snapshot rate / input relay | 30 Hz snapshots on even ticks; input relay on odd ticks | 004 |
+| Client input buffer target | 1–3 ticks; time dilation ±5% | 004 |
+| Rollback history | 64 ticks | 004 |
+| RTT targets | Good ≤ 150 ms, playable ≤ 250 ms | 004, 006 |
+| Projectile wind-up | 6 ticks (100 ms); fully hides pop-in up to about 75–100 ms RTT | 004 |
+| Bot planning horizon | 12 ticks (200 ms); no bot mispredictions up to about 150 ms RTT | 004, 006 |
+| Entity cap | 64 live entities. Per owner ≤ 4 projectiles, ≤ 3 traps, ≤ 1 deployable; the oldest is evicted. Bullets and the machine gun are hitscan, not entities. | 002, 004 |
+| Sim step budget | ≤ 100 µs typical (8 karts + 20 entities), ≤ 150 µs at the entity cap; one thread on the i7-1185G7 | 003, 004, 005 |
+| Worst-case correction | ≤ 3 ms (19 replayed ticks × 150 µs at 250 ms RTT) | 003, 004, 005 |
+| Correction quality (provisional) | ≤ 1 visible correction (> 0.5 m) per 10 s at 150 ms RTT; ≤ 1% false wrecks; Windows ≤ 1.5× Linux correction rate | 002, 004, 005 |
+| Bandwidth per client | ≤ 256 kbps down, ≤ 48 kbps up (worst-case wire bytes) | 004, 005 |
+| Frame budget | p95 frame time and p95 GPU time ≤ 13 ms at 1080p on the dev laptop (headroom for the 80-EU Iris Xe floor); plus the ≤ 3 ms worst-case correction, that fits in 16.7 ms | 001, 004, 005 |
+| Ports | UDP 47830 (LAN discovery), 47831 (game) | 004, 005 |
+| Pins | raylib 6.2 · Jolt v5.6.0 · ENet `5a9c537` · Recast/Detour `9f4ce64` | 002, 005, 006 |
+| Hardware | Dev: i7-1185G7 (4 cores / 8 threads, 96-EU Iris Xe). Floor: i5-1135G7 class (80 EU), dual-channel memory. | 001, 003, 004, 005 |

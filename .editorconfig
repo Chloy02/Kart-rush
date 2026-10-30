@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 Kart Rush contributors
+# SPDX-License-Identifier: CC0-1.0
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{json,toml,yml,yaml}]
+indent_size = 2
+
+# Vendored code must stay byte-identical to its upstream tarball (see
+# third_party/README.md), so editors must not touch its whitespace.
+[third_party/**]
+charset = unset
+end_of_line = unset
+indent_style = unset
+indent_size = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset

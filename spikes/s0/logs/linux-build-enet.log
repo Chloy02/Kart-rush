@@ -1,0 +1,11 @@
+[ 20%] Building C object CMakeFiles/enet.dir/s0/deps/enet/callbacks.c.o
+[ 40%] Building C object CMakeFiles/enet.dir/s0/deps/enet/host.c.o
+[ 40%] Building C object CMakeFiles/enet.dir/s0/deps/enet/list.c.o
+[ 60%] Building C object CMakeFiles/enet.dir/s0/deps/enet/packet.c.o
+[ 60%] Building C object CMakeFiles/enet.dir/s0/deps/enet/peer.c.o
+[ 80%] Building C object CMakeFiles/enet.dir/s0/deps/enet/unix.c.o
+[ 80%] Building C object CMakeFiles/enet.dir/s0/deps/enet/protocol.c.o
+[ 80%] Building C object CMakeFiles/enet.dir/s0/deps/enet/compress.c.o
+[100%] Building C object CMakeFiles/enet.dir/s0/deps/enet/win32.c.o
+[100%] Linking C static library libenet.a
+[100%] Built target enet

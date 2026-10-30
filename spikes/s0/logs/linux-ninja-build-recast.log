@@ -1,0 +1,12 @@
+[1/12] Building CXX object CMakeFiles/recast.dir/s0/deps/recast/Recast/Source/RecastAssert.cpp.o
+[2/12] Building CXX object CMakeFiles/recast.dir/s0/deps/recast/Recast/Source/RecastAlloc.cpp.o
+[3/12] Building CXX object CMakeFiles/recast.dir/s0/deps/recast/Recast/Source/RecastFilter.cpp.o
+[4/12] Building CXX object CMakeFiles/recast.dir/s0/deps/recast/Recast/Source/RecastArea.cpp.o
+[5/12] Building CXX object CMakeFiles/recast.dir/s0/deps/recast/Recast/Source/Recast.cpp.o
+[6/12] Building CXX object CMakeFiles/recast.dir/s0/deps/recast/Recast/Source/RecastRasterization.cpp.o
+[7/12] Building CXX object CMakeFiles/recast.dir/s0/deps/recast/Recast/Source/RecastLayers.cpp.o
+[8/12] Building CXX object CMakeFiles/recast.dir/s0/deps/recast/Recast/Source/RecastMesh.cpp.o
+[9/12] Building CXX object CMakeFiles/recast.dir/s0/deps/recast/Recast/Source/RecastContour.cpp.o
+[10/12] Building CXX object CMakeFiles/recast.dir/s0/deps/recast/Recast/Source/RecastMeshDetail.cpp.o
+[11/12] Building CXX object CMakeFiles/recast.dir/s0/deps/recast/Recast/Source/RecastRegion.cpp.o
+[12/12] Linking CXX static library librecast.a

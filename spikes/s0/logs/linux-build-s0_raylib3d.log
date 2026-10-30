@@ -1,0 +1,5 @@
+[ 73%] Built target glfw
+[ 93%] Built target raylib
+[100%] Building CXX object CMakeFiles/s0_raylib3d.dir/s0/raylib3d.cpp.o
+[100%] Linking CXX executable s0_raylib3d
+[100%] Built target s0_raylib3d

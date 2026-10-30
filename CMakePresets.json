@@ -1,0 +1,101 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "environment": {
+        "PATH": "$penv{PATH}:${sourceDir}/.tools/venv/bin"
+      }
+    },
+    {
+      "name": "linux-base",
+      "hidden": true,
+      "inherits": "base",
+      "cacheVariables": {
+        "OpenGL_GL_PREFERENCE": "LEGACY"
+      }
+    },
+    {
+      "name": "dev",
+      "displayName": "Development (RelWithDebInfo)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "KR_WERROR": "OFF"
+      }
+    },
+    {
+      "name": "ci",
+      "displayName": "CI (RelWithDebInfo, warnings are errors)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "KR_WERROR": "ON"
+      }
+    },
+    {
+      "name": "asan",
+      "displayName": "AddressSanitizer + UndefinedBehaviorSanitizer (Debug)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "KR_SANITIZE": "ON"
+      }
+    },
+    {
+      "name": "release",
+      "displayName": "Linux release (static libstdc++/libgcc, warnings are errors)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "KR_WERROR": "ON",
+        "KR_STATIC_RUNTIME": "ON"
+      }
+    },
+    {
+      "name": "mingw-release",
+      "displayName": "Windows release (MinGW-w64 cross-build, warnings are errors)",
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/toolchain-mingw-w64.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "KR_WERROR": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "dev", "configurePreset": "dev" },
+    { "name": "ci", "configurePreset": "ci" },
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "release", "configurePreset": "release" },
+    { "name": "mingw-release", "configurePreset": "mingw-release" }
+  ],
+  "testPresets": [
+    {
+      "name": "test-base",
+      "hidden": true,
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    { "name": "dev", "inherits": "test-base", "configurePreset": "dev" },
+    { "name": "ci", "inherits": "test-base", "configurePreset": "ci" },
+    {
+      "name": "asan",
+      "inherits": "test-base",
+      "configurePreset": "asan",
+      "environment": {
+        "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+      }
+    },
+    { "name": "release", "inherits": "test-base", "configurePreset": "release" },
+    { "name": "mingw-release", "inherits": "test-base", "configurePreset": "mingw-release" }
+  ]
+}

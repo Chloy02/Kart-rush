@@ -1,0 +1,305 @@
+# Spec: Kart Rush v1 (working title)
+
+Status: **Approved** on 2026-10-26. The owner delegated the decisions ("go ahead… you are the owner… it's all going to be open source"). D10 changed to FOSS (ADR-007); the answers are in §11. · Date: 2026-10-26.
+
+Architecture is fixed by [ADR-001 … ADR-006](../../decisions/). The values below come from the [shared-numbers table](../../README.md#shared-numbers).
+
+This spec covers **what** v1 is, **in what order** it gets built, and **how we know it's done**. Each module in the capability map gets its own short spec and plan when its milestone starts.
+
+## 1. Objective
+
+**What:** an original 3D kart-battle arena game for **native Linux**, with Windows as a second target from day one.
+- Up to 8 karts fight in 3-minute free-for-all matches.
+- Weapons come from loot boxes.
+- Bots fill empty seats.
+- Online play on LAN, friend-hosted, or on a self-hosted server, with **server authority so every hit agrees for everyone**. That is the thing Smash Karts gets wrong ([teardown](../../research/01-smash-karts-teardown.md)).
+
+**Who it's for:**
+- PC players on Linux (and Windows) with keyboard or gamepad.
+- Friends playing together.
+- Solo players practising against bots.
+
+**Done means:** the v1.0 success criteria in §9 all pass, on packages built by one command, the HillRush way ([baseline](../../research/00-hillrush-baseline.md)).
+
+## 2. Decisions taken for v1 (veto any of them)
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | **PC only:** Linux x86-64 and Windows x64. Keyboard, mouse and gamepad. No mobile, touch or web. | It is the stated goal; touch and web would double the UI and the platform work |
+| D2 | **8 players per match**; bots fill empty seats | Matches the original; keeps the budgets valid |
+| D3 | **Online = LAN discovery + join by address + friend-hosted + self-hostable dedicated server.** No public matchmaking, accounts or cloud services. | Ships without running servers or storing personal data. Matchmaking can come later behind `net`. |
+| D4 | **Hosting limits:** players behind carrier-grade NAT host through a VPS-run server or a VPN overlay (Tailscale), the same as HillRush | ENet has no NAT traversal (ADR-004). Your call: say so if that isn't acceptable. |
+| D5 | **Mode:** free-for-all only in v1. Teams 4v4 and capture-the-flag in v1.1. | FFA exercises every system; teams add UI and rules without new technology |
+| D6 | **Content:** 3 arenas, 8 weapons covering all 6 mechanisms (§3) | Enough variety to be a real game, small enough to finish and tune |
+| D7 | **Progression is local and cosmetic-only.** XP and levels unlock kart colours, hats and wheels. No currencies to buy, no ads, no gacha. | The original's own "no pay-to-win" pillar, without its monetisation |
+| D8 | **Art and audio as in HillRush:** procedural low-poly with vertex colours; audio synthesised at start-up; one embedded OFL font | No art pipeline needed; the binary stays small (ADR-001) |
+| D9 | **"Kart Rush" is an internal codename.** The release name comes later, after a trademark search, and is defined once in CMake. | It collides with KartRider Rush+ |
+| D10 | **Licence: GPL-3.0-or-later** for code; CC-BY-SA-4.0 for docs; REUSE-compliant; DCO sign-off; Corresponding Source shipped with every release ([ADR-007](../../decisions/ADR-007-licensing-and-foss-standards.md)) | The owner's decision: the project is FOSS |
+| D11 | **Tests use doctest** (single header, MIT) instead of HillRush's 60-line framework | Name filters, subcases, CTest/JUnit output for CI. HillRush's framework stays as the fallback if you'd rather avoid a dependency. |
+| D12 | **Team:** you plus AI agents; no dedicated artists | Underpins rejecting Godot (ADR-001) |
+
+## 3. v1 game design (starting values live in data tables and are tuned later)
+
+### Match rules
+
+| Rule | Value |
+|---|---|
+| Format | Free-for-all, 8 seats, **180 s** |
+| Scoring | A kill is **+1**. Dying in lava or the void with no attacker in the last 3 s is **−1** (never below 0). Otherwise the last attacker within 3 s gets the kill; a bump counts as an attack. |
+| Health and respawn | 100 HP. Respawn **3 s** after death at a server-chosen spawn point. **2 s spawn shield**, not cancelled by attacking. |
+| End of match | The winner's celebration plays, then the results screen. Ties are decided by fewer deaths, then a shared win. |
+| Loot boxes | 10–16 fixed points per arena; **6 s respawn**; one weapon per box from a weighted rarity table. Not collected while you already hold a weapon. |
+| Streaks | Original call-outs at 3, 5, 7 and 10 kills without dying, plus multi-kill banners. The names are ours, not Smash Karts'. |
+
+### Weapons (8 in v1; one or more per mechanism from ADR-004)
+
+| Weapon | Mechanism | Starting values |
+|---|---|---|
+| **Stinger** | Homing stream (machine gun) | 120 rounds over 6 s; 1 dmg per round at ≤ 10 m, falling to 0.5 at 30 m; 35° lock cone; can't be stopped once started |
+| **Tri-Rockets** | Straight projectile | 3 rockets; 45 direct + 20 splash (radius 2.5 m); 35 m/s |
+| **Boomer** | Lobbed, hold-to-charge | 4 shells; a direct hit kills; 45 splash (radius 4 m); range 8–30 m by charge |
+| **Frost Blaster** | Straight projectile + status | 3 shots; 10 dmg + **freeze 2.5 s**; a frozen kart hit by anything shatters (kill) |
+| **Pocket Mines** | Dropped trap | 3 mines; 100 dmg; despawn after 30 s; harmless to their owner |
+| **Spike Ring** | Ramming buff | 6 s; kill on contact; +25% top speed, wider turns |
+| **Overdrive** | Ramming buff + invulnerable | 5 s; immune to damage; kill on contact; +45% top speed |
+| **Sentry** | Deployable | One turret for 10 s; homing rounds at the nearest enemy in line of sight within 25 m |
+
+Deferred to v1.1: nuke, sticky timed bomb, decoy box, bullet bursts.
+
+**Same-tick rules** (ADR-004):
+- Trades kill both karts.
+- Mutual rams: Spike vs Spike kills both; Overdrive vs Overdrive bounces, nobody dies; Overdrive beats Spike.
+- A spawn shield or Overdrive beats any ram.
+
+### Arenas (3 in v1)
+
+| Arena | Purpose and layout |
+|---|---|
+| **Proving Grounds** | Practice and test arena: S1's ramps, ledge, bridge and walls, dressed up. Used by tests and the handling tool. |
+| **Lava Isle** | Small symmetric island; central lava pit; ramps up to raised corners; for 4–8 players |
+| **Sky Docks** | Floating platforms with void edges, **jump pads** and one **teleporter pair**; for 4–8 players |
+
+Deferred to v1.1: a multi-level fort with a moat.
+
+### Karts and controls
+
+- **Handling:** ADR-003's starting numbers; one handling preset for every cosmetic.
+- **Keyboard:** W/↑ throttle, S/↓ brake then reverse, A/D or ←/→ steer, **Space** fire (hold to charge), Esc pause.
+- **Gamepad:** left stick steers, RT throttle, LT brake/reverse, A or RB fire, Start pause.
+- **Camera:** low chase camera that doesn't swing round in reverse; on death it follows your killer.
+
+### HUD and screens
+
+**HUD** (as in the teardown):
+
+| Where | What |
+|---|---|
+| Top left | Rank and mini leaderboard |
+| Top centre | HP and timer |
+| Top right | Ping and FPS |
+| Bottom right | Weapon and ammo |
+| Over karts | Name tags and health bars |
+| Messages | Kill feed, streak banners |
+
+**Screens:** title · practice vs bots · host · join (LAN list + by address) · lobby · match · results · garage (cosmetics) · settings (video: fullscreen, render scale, vsync; audio; controls view; online name) · credits.
+
+**Practice runs through the same path as online play:** a local `MatchServer` thread and a predicted client over the loopback transport.
+
+**Lobby settings for the host:** arena, match length (2, 3 or 5 min), bots on or off and their difficulty, max players.
+
+### Audio
+
+- Synthesised per-kart engines (8 positional voices).
+- Weapon, explosion, pickup and UI sounds.
+- A music loop.
+- All mixed by our own mixer (ADR-001).
+
+### Out of scope for v1
+
+| Area | What's out |
+|---|---|
+| Platforms | Mobile, touch, web |
+| Online services | Accounts, cloud saves, matchmaking, ranked, text or voice chat |
+| Networking | NAT traversal, IPv6 |
+| Content and tools | Mods, level editor, replay viewer (input logs exist for tests only) |
+| Localisation | English only |
+| Controls | Remapping comes in v1.1; v1 shows the bindings |
+
+## 4. Capability map and build order (netcode-first)
+
+| Module id | Responsibility | Depends on |
+|---|---|---|
+| `core` | Vec3/Quat/Pose, deterministic maths, RNG, logging, XDG/Windows paths, embedded files | — |
+| `sim-world` | Arena definitions → Jolt static world; sorted queries; entity-collision module | `core` |
+| `sim-kart` | `KartState`, the phase-major integrator, `HandlingDef`, `--handling-test` | `sim-world` |
+| `sim-match` | HP, the 6 weapon mechanisms, entity caps, loot boxes, scoring, respawn, tick-stamped events | `sim-kart` |
+| `net-model` | Tick-tagged `InputCmd`, quantisation, snapshot/delta encoding, `Wire` | `sim-match` |
+| `net-transport` | Transport interface; **loopback (with injected latency and loss)**; later ENet and LAN discovery | `core` |
+| `net-server` | `MatchServer` on its own thread with a fixed clock; input buffers; time-dilation feedback; the bot hook | `net-model`, `net-transport` |
+| `net-client` | Predicted client: history, restore and replay, smoothing, input echo | `net-model`, `net-transport` |
+| `bots` | Recast navmesh → region graph; driving; combat; `BotSkillDef` | `sim-match` |
+| `game-render` | ADR-001's render layer, procedural meshes, `Gl.cpp` | `core` + raylib |
+| `game-audio` | Mixer and synths | `core` |
+| `game-app` | App, screens, HUD, UI, input, camera, settings, save, automation, presentation ledger | all of the above |
+| `server-app` | `kartrush-server` main, command line, the hostless room rule | `net-server`, `bots` |
+| `release` | Packaging, licence manifest, gates, CI scripts | everything |
+
+**Milestones.** Each one ends with something you can run or test. Prediction and rollback exist from M1 on, so multiplayer is never bolted on later.
+
+| Milestone | Delivers | Check at the end |
+|---|---|---|
+| **M0 Foundations** | Repo, CMake presets, vendored deps (from S0), `core`, doctest, `check-all.sh`; Linux, MinGW and Wine pipelines green from day one | `check-all.sh` passes in both containers |
+| **M1 Headless sim + netcode skeleton** | `sim-world`, `sim-kart` (from S1), `net-model`, the loopback transport, `net-server`, `net-client` | **8 scripted karts play through `MatchServer` and predicted clients over loopback with injected 150 ms latency and loss.** Determinism and rollback-with-quantisation tests pass; `--handling-test` output is pinned. **Step p95 ≤ 100 µs on S1's dense-deck scenario** (S1 measured 113 µs). |
+| **M2 First playable** | Window, arena and kart rendering, camera, input, minimal HUD; practice through the local server thread + loopback | **You drive around Proving Grounds;** R1's frame budget holds on your laptop |
+| **M3 Combat** | `sim-match`: HP, loot boxes, Stinger, Tri-Rockets, Pocket Mines, Spike Ring; respawn, scoring, 3-min FFA; event ledger; full HUD; particles; first sound effects | A full match against idle karts; event and confirmation tests |
+| **M4 Bots** | Navmesh, driving, combat, difficulty levels | **A full 3-minute FFA against 7 bots;** soak metrics within budget |
+| **M5 Online** | ENet transport, lobby, LAN discovery, `kartrush-server`, netem gate | Linux host + Wine client + dedicated server play together; netem budgets pass |
+| **M6 Content and polish** | Boomer, Frost Blaster, Overdrive, Sentry; Lava Isle, Sky Docks; full audio and music; menus, garage, progression and save; settings | All v1 content playable; save tests |
+| **M7 Release** | Packages, licence manifest, every gate, real-GPU render benchmark, manual real-Windows check, release notes | §9 passes, giving **v1.0** |
+
+**Rough size:** about 8–14 working days of agent time across M0–M7. This is an estimate, not a commitment. Each milestone is reviewed before the next starts.
+
+## 5. Tech stack
+
+From ADR-001 to ADR-006:
+- C++20, CMake ≥ 3.25 + Ninja.
+- raylib 6.2 (GLFW, OpenGL 3.3).
+- Jolt v5.6.0 (deterministic collision library).
+- ENet master `5a9c537`.
+- Recast/Detour master `9f4ce64`.
+- doctest (D11; pinned and hashed in M0).
+
+Every dependency is vendored in `third_party/`, listed in its manifest, and built offline.
+
+## 6. Commands (they exist from M0)
+
+```sh
+./run.sh                                   # build (RelWithDebInfo) and play; bootstraps pinned cmake/ninja
+cmake --preset dev && cmake --build --preset dev && ctest --preset dev
+cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
+./scripts/check-all.sh                     # pre-merge gate: tests, maths/include checks, shaders,
+                                           # Linux + MinGW container builds, Wine tests, server and netem tests
+./scripts/build-all.sh                     # AppImage, .deb, tarball, Windows zip, SHA256SUMS
+./build/dev/bin/kartrush --handling-test   # handling numbers as JSON
+./build/dev/bin/kartrush --sim-match --bots 8 --seconds 180   # headless soak, JSON stats
+./build/dev/bin/kartrush --script FILE --telemetry FILE       # automated play-tests (HillRush style)
+./build/dev/bin/kartrush-server --port 47831 --arenas lava-isle,sky-docks --bots fill
+```
+
+## 7. Project structure
+
+```
+CMakeLists.txt  CMakePresets.json  run.sh  README.md  CHANGELOG.md  COPYING (GPL-3.0)
+CONTRIBUTING.md  CODE_OF_CONDUCT.md  SECURITY.md  REUSE.toml  LICENSES/
+.clang-format  .clang-tidy  .editorconfig  .gitignore
+cmake/        toolchain-mingw-w64.cmake  EmbedFiles.cmake  Warnings.cmake  Checks.cmake
+src/core/     no dependencies
+src/sim/      world/, kart/, match/              (Jolt private to sim/*.cpp)
+src/net/      model/, transport/, server/, client/  (ENet private to net/*.cpp)
+src/bots/     (Recast private to bots/*.cpp)
+src/game/     render/, audio/, ui/, screens/, app/  (raylib)
+src/server/   kartrush-server main
+tests/        mirrors src/ (doctest); fixtures/ holds recorded input logs
+third_party/  raylib/ jolt/ enet/ recastnavigation/ doctest/ README.md (the manifest)
+packaging/    linux/ (desktop file, AppStream metainfo), windows/ (rc, ico), Dockerfiles, wine-test/
+scripts/      check-all.sh build-all.sh build-release.sh build-windows.sh test-*.sh
+assets/fonts/ the one embedded font (OFL)
+docs/         README.md, research/, decisions/, superpowers/specs/, superpowers/plans/
+```
+
+## 8. Code style and engineering standards
+
+HillRush's style, made enforceable. **clang-format and clang-tidy** are pinned in the tools venv; formatting is checked in `check-all.sh`.
+
+```cpp
+namespace kr::sim {
+
+// One kart's physical state. Plain data: copied for rollback, serialised for
+// snapshots and hashing, so every field is fixed-width (ADR-002 rule 1).
+struct KartState {
+    Vec3 position;
+    Quat orientation;
+    Vec3 velocity;
+    Vec3 angularVelocity;
+    std::array<float, 4> suspension{};
+    uint16_t boostTicks = 0;      // timers are integer ticks, never seconds
+    uint8_t health = kMaxHealth;
+    LifeState life = LifeState::Driving;
+};
+
+// Advances every kart one tick, phase by phase (ADR-003): no kart sees
+// another kart's state from later in the same tick.
+void stepKarts(World& world, std::span<KartState> karts, std::span<const InputCmd> inputs);
+
+} // namespace kr::sim
+```
+
+| Topic | Rule |
+|---|---|
+| Naming | Types `PascalCase`; functions and variables `camelCase`; members `trailing_`; constants `kName`; files `PascalCase.cpp/.hpp`; namespace `kr::<layer>` |
+| Size and comments | Files under about 700 lines, one job each. Comments say *why*. |
+| Warnings | `-Wall -Wextra -Wshadow -Wno-missing-field-initializers`, with `-Werror` in CI and release builds |
+| Builds | ASan + UBSan preset in `check-all.sh` |
+| Version control | **Done by the owner alone.** Agents never run git or create git files; at the end of each task they report which files changed, so the owner can commit them. Recommended for the owner's commits and for contributors: Conventional Commits and DCO sign-off (ADR-007). |
+| Versioning | SemVer and *Keep a Changelog*. The owner tags releases. |
+| Linux integration | The XDG Base Directory spec for save and config; a freedesktop `.desktop` file and AppStream metainfo, validated with `appstreamcli` and `desktop-file-validate`; FHS paths in the `.deb` (`/usr/games`); reproducible builds (`SOURCE_DATE_EPOCH`) |
+
+## 9. Testing strategy
+
+**TDD** (red → green → refactor) for all `sim`, `net` and `bots` logic. A failing test comes before the code.
+
+| Level | What | Where it runs |
+|---|---|---|
+| Unit | Maths, quantisation, encoding, rules, caps, ordering | `ctest`, both containers |
+| Scenario | ADR-003's S1 scenarios, handling numbers, weapon behaviours, same-tick rules | `ctest` |
+| Determinism | Same inputs → identical per-tick hash; recorded input logs in `tests/fixtures` | `ctest`; Linux-vs-Wine as a tracked metric |
+| Rollback | Save → N ticks → restore → N ticks, with quantisation, equals continuing on | `ctest` |
+| Net integration | Server + predicted clients over loopback with injected latency and loss (M1); real ENet sessions (M5) | `ctest` |
+| Soak | Headless bot matches on every arena: stuck time, deaths by environment, kills per minute | `check-all.sh` |
+| Network-condition | netem in Docker, 150 ± 20 ms with 2% loss, and 250 ms | `test-netem.sh` |
+| Visual / play-test | Scripted sessions under Xvfb, with screenshots reviewed | `test-online.sh`, automation |
+| Performance | Sim benchmark (quiet machine) and render benchmark (real Iris Xe, run with you) | Dev laptop |
+| Packages | 7-distro install/run; Wine; dedicated server in a minimal container | Containers |
+
+### v1.0 success criteria (all must pass)
+
+1. **Packages:** `build-all.sh` produces the AppImage, .deb, tarball and Windows zip with one `SHA256SUMS`.
+   - The Linux packages pass on the 7-distro matrix.
+   - The Windows exe passes the Wine gate.
+   - A manual real-Windows check is recorded in the release notes.
+2. **Performance:**
+   - p95 frame time and p95 GPU time ≤ 13 ms at 1080p on the dev laptop, in the busiest arena with 8 karts.
+   - Sim step ≤ 100 µs typical and ≤ 150 µs at the entity cap.
+   - Worst-case correction ≤ 3 ms.
+3. **Netcode:** under netem at 150 ± 20 ms with 2% loss, with 8 bot clients and a server:
+   - confirmed events agree across every client;
+   - ≤ 1 visible correction per 10 s;
+   - ≤ 1% false wrecks;
+   - bandwidth within ADR-004's budgets;
+   - matches complete at 250 ms.
+4. **Gameplay:**
+   - A full 3-minute FFA against 7 bots completes on all 3 arenas.
+   - No bot is stuck for more than 5 s.
+   - All 8 weapons are used.
+   - `--handling-test` matches `HandlingDef`.
+5. **Correctness gates:** determinism, rollback with quantisation, the maths and include checks, shader validation and ASan/UBSan runs all pass.
+6. **Cross-platform play:** a Linux host, a Windows (Wine) client and a dedicated server play one match together.
+7. **Saves:** XP and unlocks survive restarts; a corrupted or old save is handled cleanly.
+
+## 10. Boundaries
+
+| | |
+|---|---|
+| **Always** | Put SPDX headers on every new file; keep `reuse lint` clean. Report the changed files at the end of every task. Write a failing test first for sim, net and bot logic. Run `check-all.sh` before a merge. Follow ADR-002's determinism rules. Keep the shared-numbers table and ADRs in step with the code. Pin and hash every dependency. Keep spike code out of the repo. |
+| **Ask first** | Adding or upgrading a dependency. Changing a budget, threshold or ADR decision. Changing protocol or save compatibility. Anything that opens a window on your desktop or changes system settings (power profile). Deleting or skipping tests. Pushing to any remote. |
+| **Never** | **Run any git command or create git files: version control is the owner's alone.** Add secrets to the tree. Edit vendored code in place (patches are recorded in the manifest). Use libm transcendental functions, pointer-keyed maps or unordered containers on sim outcome paths. Weaken a gate to get green. |
+
+## 11. Answers (2026-10-26)
+
+1. **Git: no.** Version control is done by the owner alone.
+   - Agents never run git commands or create git files; they report which files changed.
+   - An earlier `git init` was a mistake and was removed completely on 2026-10-26.
+   - The spike code is kept as plain files in `spikes/` (reference only, not built).
+   - `check-all.sh` is the gate. Any CI or forge setup is the owner's.
+2. **Licence: open source.** GPL-3.0-or-later (ADR-007).
+3. **No vetoes** on D1–D12. D10 is replaced as above.

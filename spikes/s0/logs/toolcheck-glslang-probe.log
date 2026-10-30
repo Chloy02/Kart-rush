@@ -1,0 +1,6 @@
+== compat_attribute.vert: exit=0 :: WARNING: 0:2: attribute deprecated in version 130; may be removed in future release 
+== compat_glfragcolor.frag: exit=0 :: 
+== compat_modelview.frag: exit=2 :: ERROR: 0:4: 'gl_ModelViewMatrix' : undeclared identifier  ERROR: 0:4: '' : compilation terminated  
+== compat_texture2d.frag: exit=0 :: 
+== err_undeclared.frag: exit=2 :: ERROR: 0:3: 'undeclaredThing' : undeclared identifier  ERROR: 0:3: '' : compilation terminated  
+== noprofile_glfragcolor.frag: exit=0 :: 

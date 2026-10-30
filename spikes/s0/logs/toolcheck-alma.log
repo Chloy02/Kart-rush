@@ -1,0 +1,31 @@
+AlmaLinux release 8.10 (Cerulean Leopard)
+== repos enabled by default
+repo id                          repo name
+appstream                        AlmaLinux 8 - AppStream
+baseos                           AlmaLinux 8 - BaseOS
+extras                           AlmaLinux 8 - Extras
+== plain 'dnf install ninja-build' with default repos (baseos/appstream/extras)
+not available in default repos:
+Error: Unable to find a match: ninja-build
+dnf-plugins-core + epel-release installed (epel-release comes from: extras)
+== repo baseos: ninja-build / glslang / files providing glslangValidator
+== repo appstream: ninja-build / glslang / files providing glslangValidator
+== repo extras: ninja-build / glslang / files providing glslangValidator
+== repo powertools: ninja-build / glslang / files providing glslangValidator
+powertools ninja-build-1.8.2-1.el8
+== repo epel: ninja-build / glslang / files providing glslangValidator
+== install ninja-build + glslang with powertools+epel enabled
+Error: Unable to find a match: glslang
+package ninja-build is not installed
+package glslang is not installed
+/scripts/toolcheck-alma.sh: line 18: ninja: command not found
+ninja --version: 
+glslangValidator --version:
+/scripts/toolcheck-alma.sh: line 19: glslangValidator: command not found
+== validate ok.vert + ok.frag (expect exit 0)
+/scripts/toolcheck-alma.sh: line 21: glslangValidator: command not found
+exit=127
+== validate bad.frag (compat idioms; expect errors)
+/scripts/toolcheck-alma.sh: line 23: glslangValidator: command not found
+exit=127
+alma exit=0

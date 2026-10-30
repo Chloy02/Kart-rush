@@ -1,0 +1,23 @@
+[0/1] Re-running CMake...
+-- Testing if -Werror=pointer-arith can be used -- compiles
+-- Testing if -Werror=implicit-function-declaration can be used -- compiles
+-- Testing if -fno-strict-aliasing can be used -- compiles
+-- Using raylib's GLFW
+-- Including Win32 support
+-- Audio Backend: miniaudio
+-- Building raylib static library
+-- Generated build type: Release
+-- Compiling with the flags:
+--   PLATFORM=PLATFORM_DESKTOP
+--   GRAPHICS=GRAPHICS_API_OPENGL_33
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /s0/build/win
+[1/8] Building CXX object CMakeFiles/recast_tests.dir/s0/deps/recast/Tests/Detour/Tests_Detour.cpp.obj
+[2/8] Building CXX object CMakeFiles/recast_tests.dir/s0/deps/recast/Tests/DetourCrowd/Tests_DetourPathCorridor.cpp.obj
+[3/8] Building CXX object CMakeFiles/recast_tests.dir/s0/recast_filter_tests_mingw.cpp.obj
+[4/8] Building CXX object CMakeFiles/recast_tests.dir/s0/deps/recast/Tests/Recast/Tests_Alloc.cpp.obj
+[5/8] Building CXX object CMakeFiles/recast_tests.dir/s0/deps/recast/Tests/Recast/Tests_RecastRasterization.cpp.obj
+[6/8] Building CXX object CMakeFiles/recast_tests.dir/s0/deps/recast/Tests/Recast/Tests_Recast.cpp.obj
+[7/8] Building CXX object CMakeFiles/recast_tests.dir/s0/deps/recast/Tests/Contrib/catch2/catch_amalgamated.cpp.obj
+[8/8] Linking CXX executable recast_tests.exe

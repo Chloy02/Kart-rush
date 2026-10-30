@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Kart Rush contributors
+# SPDX-License-Identifier: CC0-1.0
+#
+# Advisory in M0: findings are reported, never build errors.
+Checks: '-*,bugprone-*,performance-*,clang-analyzer-*,-bugprone-easily-swappable-parameters'
+WarningsAsErrors: ''

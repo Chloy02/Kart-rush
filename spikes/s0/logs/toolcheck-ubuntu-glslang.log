@@ -1,0 +1,21 @@
+Ubuntu 24.04.5 LTS
+package: glslang-tools 15.1.0-2~ubuntu0.24.04.2
+glslang-tools:
+  Installed: 15.1.0-2~ubuntu0.24.04.2
+  Candidate: 15.1.0-2~ubuntu0.24.04.2
+  Version table:
+glslangValidator --version:
+Glslang Version: 11:15.1.0
+ESSL Version: OpenGL ES GLSL 3.20 glslang Khronos. 15.1.0
+GLSL Version: 4.60 glslang Khronos. 15.1.0
+SPIR-V Version 0x00010600, Revision 1
+== validate ok.vert + ok.frag (expect exit 0)
+/shaders/ok.vert
+/shaders/ok.frag
+exit=0
+== validate bad.frag (expect errors)
+/shaders/bad.frag
+WARNING: 0:3: varying deprecated in version 130; may be removed in future release
+
+exit=0
+ubuntu exit=0

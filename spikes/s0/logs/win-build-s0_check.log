@@ -1,0 +1,6 @@
+[1/6] Building CXX object CMakeFiles/s0_check.dir/s0/main.cpp.obj
+[2/6] Building CXX object CMakeFiles/s0_check.dir/s0/nav_check.cpp.obj
+[3/6] Building CXX object CMakeFiles/s0_check.dir/s0/terrain.cpp.obj
+[4/6] Building CXX object CMakeFiles/s0_check.dir/s0/net_check.cpp.obj
+[5/6] Building CXX object CMakeFiles/s0_check.dir/s0/jolt_check.cpp.obj
+[6/6] Linking CXX executable s0_check.exe

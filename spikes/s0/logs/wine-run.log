@@ -1,0 +1,6 @@
+uid=299202859 HOME=/tmp WINEPREFIX=/tmp/wineprefix wine=wine-9.0 (Ubuntu 9.0~repack-4build3)
+wineboot exit=0
+run1 exit=0
+run2 exit=0
+raylib link-only exit=0
+raylib --run exit=0

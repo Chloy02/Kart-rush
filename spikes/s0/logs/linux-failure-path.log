@@ -1,0 +1,5 @@
+exit=1
+JOLT_QUERY_HASH=0xb000c7c2ec928654
+nav: navmesh_bytes=9356 findNearestPoly=ok findPath=ok path_polys=6
+net: FAIL host creation / bound address
+S0_CHECK FAIL (1 failing sections)

@@ -1,0 +1,46 @@
+== s0_check run 1 / run 2
+run1 exit=0
+run2 exit=0
+s0_check: platform=linux compiler=gcc-13.3.1 20240611 (Red Hat 13.3.1-2) mxcsr=0x1F80 sizeof(long)=8
+terrain: verts=2601 tris=5000 boxes=6 input_hash=0x326158b1d4dd49dc
+jolt: version_id_ok=1 bodies=7 mesh_tris=5000 mesh_state_bytes=71649 mesh_state_hash=0x7b82932a2123539d
+jolt: rays=1000 ray_hits=508 ray_box_hits=23 ray_hash=0x0bd44c9bcb1874ba
+jolt: sphere_casts=1000 sphere_hits=3721 sphere_box_hits=35 sphere_hash=0x8dfab4c2197260b7
+JOLT_QUERY_HASH=0xb000c7c2ec928654
+nav: grid=333x333 walkable_tris=5000 polys=32 verts=60 detail_tris=428 polymesh_hash=0xcff643e7f07ccdad
+nav: navmesh_bytes=9356 findNearestPoly=ok findPath=ok path_polys=6
+net: enet 1.3.18 port=34311 server_connect=1 client_connect=1 ping=1 pong=1 bad=0 ms=31
+net: OK
+S0_CHECK PASS (0 failing sections)
+RUN1==RUN2: identical (all non-net lines and per-query dumps)
+== s0_raylib3d (link-only mode)
+s0_raylib3d: raylib 6.2 link-only OK (pass --run to render)
+exit=0
+00000000004f4c10 T GenMeshCube
+00000000004e75d0 T LoadModelFromMesh
+00000000004e7870 T UploadMesh
+== binary compatibility
+s0_check: highest=GLIBC_2.25 (PASS <= GLIBC_2.28); GLIBCXX refs=0; CXXABI refs=0; NEEDED=libm.so.6 libpthread.so.0 libc.so.6 ld-linux-x86-64.so.2 
+s0_raylib3d: highest=GLIBC_2.27 (PASS <= GLIBC_2.28); GLIBCXX refs=0; CXXABI refs=0; NEEDED=libpthread.so.0 libdl.so.2 libm.so.6 libX11.so.6 libc.so.6 
+== raylib model loaders compiled out? (strings in rmodels.c.o)
+OBJ=1 MTL=0 IQM=0 VOX=0 M3D=0 GLTF=6 
+loader symbols in rmodels.c.o: 0
+== library sizes (bytes: as built / strip -g / size text+data+bss)
+libJolt.a 186947342 6463630 2833142
+libraylib.a 3349098 3348058 2265462
+libdetour.a 140460 140164 84000
+libenet.a 67988 67524 36467
+librecast.a 249468 249020 144503
+== exe sizes
+s0_check 62977360
+s0_raylib3d 1642680
+== compile line of one Jolt object
+/opt/rh/gcc-toolset- ...
+-DJPH_CROSS_PLATFORM_DETERMINISTIC -DJPH_DEBUG_RENDERER -DJPH_OBJECT_STREAM -DJPH_PROFILE_ENABLED -DJPH_USE_SSE4_1 -DJPH_USE_SSE4_2 -DNDEBUG -g -fno-rtti -fno-exceptions -Wno-stringop-overflow -Wno-psabi -ffp-contract=off -O3 -std=c++17 -msse4.2 -mpopcnt -mfpmath=sse -Winvalid-pch
+jolt_check.cpp: -DJPH_CROSS_PLATFORM_DETERMINISTIC -DJPH_DEBUG_RENDERER -DJPH_OBJECT_STREAM -DJPH_PROFILE_ENABLED -DJPH_USE_SSE4_1 -DJPH_USE_SSE4_2 -DNDEBUG -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wshadow -Wno-missing-field-initializers -Werror -ffp-contract=off -msse4.2 -mpopcnt -mfpmath=sse
+== nm gate (transcendental refs per object)
+Jolt hits: 8  ours: 0  other libs: 45
+== Jolt members pulled into s0_check (link map)
+linked Jolt members: 108
+== libm imports of the final s0_check binary
+cosf fmodf 

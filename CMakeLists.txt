@@ -1,0 +1,153 @@
+# SPDX-FileCopyrightText: 2026 Kart Rush contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# 3.25 is the oldest CMake that reads presets schema 6; the AlmaLinux 8 release
+# container ships 3.26.
+cmake_minimum_required(VERSION 3.25)
+
+project(kartrush VERSION 0.1.0 LANGUAGES C CXX)
+
+# The product's names, set once: Version.hpp (and later the packaging) read them.
+set(KR_PRODUCT_NAME "Kart Rush")
+set(KR_PRODUCT_ID "kartrush")
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
+endif()
+
+option(KR_WERROR "Treat warnings in our own code as errors" OFF)
+option(KR_SANITIZE "Build everything with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(KR_STATIC_RUNTIME "Link libstdc++ and libgcc statically (portable Linux binaries)" OFF)
+
+if(KR_SANITIZE)
+    # Set before the dependencies are added, so third-party code is instrumented too.
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
+include(Dependencies)
+include(Warnings)
+
+# Settings shared by our executables: output in build/<preset>/bin, and a
+# runtime that travels with the binary.
+function(kr_configure_executable target)
+    kr_target_warnings(${target})
+    set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    if(MINGW)
+        # One self-contained .exe, with no libstdc++, libgcc or winpthread DLLs beside it.
+        target_link_options(${target} PRIVATE -static)
+    elseif(KR_STATIC_RUNTIME AND NOT KR_SANITIZE)
+        # Runs on any distribution with glibc 2.28 or newer, whatever its libstdc++ (ADR-005).
+        target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+endfunction()
+
+configure_file(src/core/Version.hpp.in "${CMAKE_BINARY_DIR}/generated/core/Version.hpp" @ONLY)
+
+# ---------------------------------------------------------------------------
+# kr_core: no dependencies.
+# ---------------------------------------------------------------------------
+file(GLOB KR_CORE_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/core/*.cpp")
+add_library(kr_core STATIC ${KR_CORE_SOURCES})
+target_include_directories(kr_core PUBLIC "${PROJECT_SOURCE_DIR}/src" "${CMAKE_BINARY_DIR}/generated")
+# The simulation must give bit-identical results on every CPU and compiler, so
+# the compiler may not fuse a*b+c into an FMA (ADR-002). PUBLIC, because core's
+# header-only maths is compiled into every target that includes it, and so
+# into kr_sim as well.
+target_compile_options(kr_core PUBLIC -ffp-contract=off)
+kr_target_warnings(kr_core)
+
+# ---------------------------------------------------------------------------
+# kr_sim: game rules and physics. Jolt is private to src/sim/*.cpp.
+# ---------------------------------------------------------------------------
+file(GLOB KR_SIM_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/sim/*.cpp")
+add_library(kr_sim STATIC ${KR_SIM_SOURCES})
+target_link_libraries(kr_sim PUBLIC kr_core PRIVATE Jolt)
+kr_target_warnings(kr_sim)
+
+# ---------------------------------------------------------------------------
+# kr_net: the transport and the netcode. ENet is private to src/net/*.cpp.
+# ---------------------------------------------------------------------------
+file(GLOB KR_NET_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/net/*.cpp")
+add_library(kr_net STATIC ${KR_NET_SOURCES})
+target_link_libraries(kr_net PUBLIC kr_sim PRIVATE enet)
+if(WIN32)
+    # ENet includes <windows.h>: no min/max macros, and none of its rarely used parts.
+    target_compile_definitions(kr_net PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+kr_target_warnings(kr_net)
+
+# ---------------------------------------------------------------------------
+# kr_bots: bot drivers and navigation. Recast/Detour are private to src/bots/*.cpp.
+# ---------------------------------------------------------------------------
+file(GLOB KR_BOTS_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/bots/*.cpp")
+add_library(kr_bots STATIC ${KR_BOTS_SOURCES})
+target_link_libraries(kr_bots PUBLIC kr_sim PRIVATE recast detour)
+kr_target_warnings(kr_bots)
+
+# ---------------------------------------------------------------------------
+# kr_cpucheck: runs first, on CPUs that may lack what the rest of the program
+# needs (Jolt is built for SSE4.2 and POPCNT), so it is built for baseline x86-64.
+# ---------------------------------------------------------------------------
+file(GLOB KR_CPUCHECK_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/cpucheck/*.cpp")
+add_library(kr_cpucheck STATIC ${KR_CPUCHECK_SOURCES})
+target_include_directories(kr_cpucheck PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_compile_options(kr_cpucheck PRIVATE -march=x86-64 -mtune=generic)
+kr_target_warnings(kr_cpucheck)
+
+# ---------------------------------------------------------------------------
+# kr_game_proof: the raylib link proof, as a library so that kr_tests can link
+# it without the game's main().
+# ---------------------------------------------------------------------------
+add_library(kr_game_proof STATIC src/game/LinkProof.cpp)
+target_include_directories(kr_game_proof PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(kr_game_proof PRIVATE raylib)
+kr_target_warnings(kr_game_proof)
+
+# ---------------------------------------------------------------------------
+# kartrush: the game.
+# ---------------------------------------------------------------------------
+file(GLOB_RECURSE KR_GAME_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/game/*.cpp")
+list(FILTER KR_GAME_SOURCES EXCLUDE REGEX "/src/game/LinkProof\\.cpp$")
+add_executable(kartrush ${KR_GAME_SOURCES})
+target_link_libraries(kartrush PRIVATE kr_net kr_bots kr_cpucheck kr_game_proof raylib)
+kr_configure_executable(kartrush)
+
+# ---------------------------------------------------------------------------
+# kartrush-server: the dedicated server. Headless: no raylib.
+# ---------------------------------------------------------------------------
+file(GLOB KR_SERVER_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/server/*.cpp")
+add_executable(kartrush-server ${KR_SERVER_SOURCES})
+target_link_libraries(kartrush-server PRIVATE kr_net kr_bots kr_cpucheck)
+kr_configure_executable(kartrush-server)
+
+# ---------------------------------------------------------------------------
+# kr_tests: every doctest case in tests/ in one executable.
+# ---------------------------------------------------------------------------
+enable_testing()
+file(GLOB_RECURSE KR_TEST_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tests/*.cpp")
+add_executable(kr_tests ${KR_TEST_SOURCES})
+target_link_libraries(kr_tests PRIVATE kr_net kr_bots kr_cpucheck kr_game_proof doctest)
+target_compile_definitions(kr_tests PRIVATE KR_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
+kr_configure_executable(kr_tests)
+
+# One CTest test per test file, named after it (for example core/VersionTest),
+# so that `ctest -R Version` runs just that file's cases.
+foreach(test_source IN LISTS KR_TEST_SOURCES)
+    cmake_path(RELATIVE_PATH test_source BASE_DIRECTORY "${PROJECT_SOURCE_DIR}/tests" OUTPUT_VARIABLE test_file)
+    if(test_file STREQUAL "main.cpp")
+        continue()
+    endif()
+    cmake_path(REMOVE_EXTENSION test_file OUTPUT_VARIABLE test_name)
+    add_test(NAME "${test_name}" COMMAND kr_tests "--source-file=*/tests/${test_file}")
+    # A filter that matches nothing makes doctest exit 0 having run nothing.
+    # Fail instead, so that a mistyped or moved file is never a silent pass.
+    set_tests_properties("${test_name}" PROPERTIES FAIL_REGULAR_EXPRESSION "test cases: +0 \\|")
+endforeach()

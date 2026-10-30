@@ -1,0 +1,21 @@
+// SPDX-FileCopyrightText: 2026 Kart Rush contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// CMake generates core/Version.hpp from this file into the build tree. The
+// values come from CMakeLists.txt (KR_PRODUCT_NAME, KR_PRODUCT_ID and
+// project(VERSION)), so each is set in exactly one place.
+#pragma once
+
+#include <string>
+#include <string_view>
+
+namespace kr::core {
+
+inline constexpr std::string_view kProductName = "@KR_PRODUCT_NAME@";
+inline constexpr std::string_view kProductId = "@KR_PRODUCT_ID@";
+inline constexpr std::string_view kVersion = "@PROJECT_VERSION@";
+
+// "Kart Rush 0.1.0": what --version prints.
+std::string versionLine();
+
+} // namespace kr::core

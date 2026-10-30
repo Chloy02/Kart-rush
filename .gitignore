@@ -1,0 +1,5 @@
+/build/
+/.tools/
+/scripts/env/
+/.vscode/
+.gradle/

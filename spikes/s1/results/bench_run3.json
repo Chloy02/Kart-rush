@@ -1,0 +1,48 @@
+{
+  "note": "single thread; valid only on a quiet machine; times in microseconds",
+  "build": {"jolt": "v5.6.0", "cross_platform_deterministic": true, "compiler": "13.3.0", "date": "Oct 26 2026"},
+  "cv_predictive": 0.100,
+  "budgets_us": {"step_typical": 100, "step_worst": 150, "replay19": 3000},
+  "results": [
+    {"impl": "A", "site": "open", "karts": 8, "entities": 20, "live_entities_end": 20,
+     "ticks": 6000, "replays": 400,
+      "step_us": {"mean": 65.61, "p50": 64.17, "p95": 76.58, "p99": 90.20, "max": 214.15},
+      "replay19_us": {"mean": 1220.02, "p50": 1191.57, "p95": 1346.73, "p99": 2071.61, "max": 2483.17}
+    },
+    {"impl": "A", "site": "open", "karts": 8, "entities": 64, "live_entities_end": 64,
+     "ticks": 6000, "replays": 400,
+      "step_us": {"mean": 86.71, "p50": 85.77, "p95": 96.32, "p99": 103.03, "max": 217.81},
+      "replay19_us": {"mean": 1645.06, "p50": 1622.08, "p95": 1825.48, "p99": 2188.12, "max": 2397.99}
+    },
+    {"impl": "A", "site": "deck", "karts": 8, "entities": 20, "live_entities_end": 20,
+     "ticks": 6000, "replays": 400,
+      "step_us": {"mean": 82.43, "p50": 81.31, "p95": 99.79, "p99": 109.13, "max": 216.18},
+      "replay19_us": {"mean": 1600.37, "p50": 1583.41, "p95": 1852.80, "p99": 2117.34, "max": 2438.26}
+    },
+    {"impl": "A", "site": "deck", "karts": 8, "entities": 64, "live_entities_end": 64,
+     "ticks": 6000, "replays": 400,
+      "step_us": {"mean": 102.14, "p50": 98.86, "p95": 121.40, "p99": 141.94, "max": 232.68},
+      "replay19_us": {"mean": 1997.50, "p50": 1989.93, "p95": 2243.93, "p99": 2550.45, "max": 3027.37}
+    },
+    {"impl": "B", "site": "open", "karts": 8, "entities": 20, "live_entities_end": 20,
+     "ticks": 6000, "replays": 400,
+      "step_us": {"mean": 63.10, "p50": 62.56, "p95": 70.49, "p99": 76.88, "max": 101.17},
+      "replay19_us": {"mean": 1204.75, "p50": 1191.17, "p95": 1340.69, "p99": 1481.67, "max": 1639.47}
+    },
+    {"impl": "B", "site": "open", "karts": 8, "entities": 64, "live_entities_end": 64,
+     "ticks": 6000, "replays": 400,
+      "step_us": {"mean": 86.35, "p50": 85.30, "p95": 96.86, "p99": 105.36, "max": 198.82},
+      "replay19_us": {"mean": 1644.01, "p50": 1627.26, "p95": 1811.85, "p99": 2026.91, "max": 2155.29}
+    },
+    {"impl": "B", "site": "deck", "karts": 8, "entities": 20, "live_entities_end": 20,
+     "ticks": 6000, "replays": 400,
+      "step_us": {"mean": 92.52, "p50": 90.30, "p95": 112.84, "p99": 123.02, "max": 229.63},
+      "replay19_us": {"mean": 1861.15, "p50": 1843.60, "p95": 2344.97, "p99": 3980.55, "max": 4115.50}
+    },
+    {"impl": "B", "site": "deck", "karts": 8, "entities": 64, "live_entities_end": 64,
+     "ticks": 6000, "replays": 400,
+      "step_us": {"mean": 116.08, "p50": 114.12, "p95": 139.22, "p99": 159.72, "max": 248.78},
+      "replay19_us": {"mean": 2225.14, "p50": 2272.21, "p95": 2567.07, "p99": 2676.07, "max": 3116.41}
+    }
+  ]
+}

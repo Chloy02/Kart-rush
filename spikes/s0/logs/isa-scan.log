@@ -1,0 +1,6 @@
+linux:libJolt.a: insns=527624 VEX(v*)=0 ymm/zmm=0 BMI=0 LZCNT=0 FMA=0 | TZCNT-encoding(rep bsf)=284 POPCNT=76 SSE4.1-ops=9389
+linux:our-objects: insns=8353 VEX(v*)=0 ymm/zmm=0 BMI=0 LZCNT=0 FMA=0 | TZCNT-encoding(rep bsf)=0 POPCNT=0 SSE4.1-ops=98
+linux:s0_check-binary: insns=685516 VEX(v*)=0 ymm/zmm=0 BMI=0 LZCNT=0 FMA=0 | TZCNT-encoding(rep bsf)=168 POPCNT=75 SSE4.1-ops=8204
+win:libJolt.a: insns=570385 VEX(v*)=0 ymm/zmm=0 BMI=0 LZCNT=0 FMA=0 | TZCNT-encoding(rep bsf)=284 POPCNT=76 SSE4.1-ops=9375
+win:our-objects: insns=9212 VEX(v*)=0 ymm/zmm=0 BMI=0 LZCNT=0 FMA=0 | TZCNT-encoding(rep bsf)=0 POPCNT=0 SSE4.1-ops=92
+win:s0_check.exe: insns=744737 VEX(v*)=0 ymm/zmm=0 BMI=0 LZCNT=0 FMA=0 | TZCNT-encoding(rep bsf)=174 POPCNT=75 SSE4.1-ops=8186

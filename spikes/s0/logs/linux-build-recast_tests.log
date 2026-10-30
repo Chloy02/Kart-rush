@@ -1,0 +1,19 @@
+[ 26%] Built target detour
+[ 60%] Built target recast
+[ 66%] Building CXX object CMakeFiles/detourcrowd.dir/s0/deps/recast/DetourCrowd/Source/DetourPathQueue.cpp.o
+[ 66%] Building CXX object CMakeFiles/detourcrowd.dir/s0/deps/recast/DetourCrowd/Source/DetourCrowd.cpp.o
+[ 66%] Building CXX object CMakeFiles/detourcrowd.dir/s0/deps/recast/DetourCrowd/Source/DetourPathCorridor.cpp.o
+[ 66%] Building CXX object CMakeFiles/detourcrowd.dir/s0/deps/recast/DetourCrowd/Source/DetourProximityGrid.cpp.o
+[ 66%] Building CXX object CMakeFiles/detourcrowd.dir/s0/deps/recast/DetourCrowd/Source/DetourLocalBoundary.cpp.o
+[ 73%] Building CXX object CMakeFiles/detourcrowd.dir/s0/deps/recast/DetourCrowd/Source/DetourObstacleAvoidance.cpp.o
+[ 80%] Linking CXX static library libdetourcrowd.a
+[ 80%] Built target detourcrowd
+[ 86%] Building CXX object CMakeFiles/recast_tests.dir/s0/deps/recast/Tests/Recast/Tests_Alloc.cpp.o
+[ 86%] Building CXX object CMakeFiles/recast_tests.dir/s0/deps/recast/Tests/Contrib/catch2/catch_amalgamated.cpp.o
+[ 93%] Building CXX object CMakeFiles/recast_tests.dir/s0/deps/recast/Tests/DetourCrowd/Tests_DetourPathCorridor.cpp.o
+[ 93%] Building CXX object CMakeFiles/recast_tests.dir/s0/deps/recast/Tests/Detour/Tests_Detour.cpp.o
+[ 93%] Building CXX object CMakeFiles/recast_tests.dir/s0/deps/recast/Tests/Recast/Tests_Recast.cpp.o
+[100%] Building CXX object CMakeFiles/recast_tests.dir/s0/deps/recast/Tests/Recast/Tests_RecastRasterization.cpp.o
+[100%] Building CXX object CMakeFiles/recast_tests.dir/s0/deps/recast/Tests/Recast/Tests_RecastFilter.cpp.o
+[100%] Linking CXX executable recast_tests
+[100%] Built target recast_tests

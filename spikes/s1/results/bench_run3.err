@@ -1,0 +1,5 @@
+s1_bench: run ONLY on a quiet machine (no builds/browsers), pinned to one core, e.g.
+  sudo cpupower frequency-set -g performance   # if available
+  taskset -c 2 ./s1_bench > bench.json
+Budgets (ADR-004): step <=100us typical (8 karts+20 entities), <=150us worst (64 entities),
+replay of 19 ticks (restore + 19 steps) <=3000us.
