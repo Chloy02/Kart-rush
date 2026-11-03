@@ -16,3 +16,10 @@ NamespaceIndentation: None
 AllowShortFunctionsOnASingleLine: Inline
 SortIncludes: CaseSensitive
 IncludeBlocks: Regroup
+# Project headers ("...") form one group and all <...> headers another, except
+# that <Jolt/Jolt.h> sorts first in its group: every other Jolt header needs the
+# configuration it sets up, but does not include it.
+IncludeCategories:
+  - {Regex: '^<Jolt/Jolt\.h>$', Priority: 3, SortPriority: 2}
+  - {Regex: '^<',               Priority: 3}
+  - {Regex: '.*',               Priority: 1}

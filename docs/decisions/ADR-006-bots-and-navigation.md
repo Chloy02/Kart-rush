@@ -5,9 +5,10 @@
 - Spike S0 passed: Recast/Detour builds from our own source-glob targets with 0 warnings in both containers, and its test suite passes on Linux and under Wine.
 - The owner approved the direction.
 - `Recast.cpp` references `cosf`. That is acceptable because Recast runs only on the server (see below).
+- **Amended on 2026-11-03** (M1 planning, review finding 3): the no-misprediction claim holds on a stable link only. With jitter and loss, the rate is measured and reported (see Timing and difficulty).
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-03)
 
 ## Context
 
@@ -64,7 +65,10 @@
 ### Timing and difficulty
 
 **Planning horizon:**
-- Bots decide **12 ticks (200 ms) ahead**, and their inputs are forwarded to clients (ADR-004). Clients therefore **never mispredict a bot while their RTT is up to about 150 ms** (12 ticks ≥ RTT + input buffer + relay delay). Above that, bots are corrected like any remote kart.
+- Bots decide **12 ticks (200 ms) ahead**, and their inputs are forwarded to clients (ADR-004).
+- **On a stable link, clients never mispredict a bot** while 12 ticks covers RTT + input buffer + relay delay. By that arithmetic the limit is about 150 ms of RTT; M1 asserts zero at a flat 120 ms to keep a margin.
+- **With jitter and loss, some relays arrive late and the bot's input is guessed.** M1 measures and reports that rate rather than asserting zero. A 30 s Monte Carlo at 150 ± 20 ms RTT with 2% loss gave 14 to 1,740 guesses, depending on the input lead the tick clock holds.
+- Beyond about 150 ms, bots are corrected like any remote kart.
 - **That sets a 200 ms reaction floor for every bot,** close to the human average of about 215 ms.
 
 **Difficulty** (data in `BotSkillDef`):
@@ -116,7 +120,7 @@ Recorded per arena and checked against budgets:
 **Good:**
 - **Bots for any arena come for free** once its geometry exists; danger zones are excluded automatically.
 - **Bots double as load and soak clients** for tests and CI.
-- **No bot mispredictions** on clients with RTT up to about 150 ms.
+- **No bot mispredictions** on a stable link up to about 150 ms RTT (M1 asserts zero at 120 ms). With jitter and loss, there is a measured, reported rate.
 
 **Costs:**
 - **A 200 ms reaction floor** for all bots, so difficulty comes from accuracy, item skill and target choice rather than raw speed.

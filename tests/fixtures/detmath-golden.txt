@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Kart Rush contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Golden hashes of the kr::core::det results, checked by the test case "det maths is bit-identical across platforms"
+# (tests/core/DetMathTest.cpp). Each value is the FNV-1a 64 hash of the bit patterns of one function's results over a
+# fixed grid, worked out inside the simulation's floating-point state (FpEnv.hpp). Every build must reproduce them
+# exactly: Linux, the Linux release container, and Windows under Wine. They were generated once, by the native dev
+# build, and are not edited to make a platform pass; a mismatch means that platform computes different bits.
+#
+# Grids (each input is computed in double and rounded once to float):
+#   sin, cos: 4001 points x = -100 + i * 0.05, i = 0..4000;  exp: the same points divided by 5
+#   acos:     2001 points -1 + i * 0.001
+#   atan2:    201 x 201 points (y, x), each coordinate -2 + i * 0.02, x running fastest
+# "all" hashes every result in the order sin, cos, exp, acos, atan2.
+#
+# One "name value" per line; blank lines and lines starting with # are skipped.
+sin d7975abca7b8c44d
+cos 9e890e7cce747028
+exp 03fa1a43268bc5e5
+acos d7bc52db0ae6d4de
+atan2 fb41a7a6e97605f5
+all 9048b27e7906ce4b

@@ -2,11 +2,14 @@
 
 An original 3D online kart-battle arena game in the style of Smash Karts. It is native on Linux first, with Windows later, and is built the same way as HillRush (`~/Documents/Hill_clim_racing`).
 
-**Status (2026-10-26):**
+**Status (2026-11-04):**
 - ADR-002 to ADR-006 are **accepted:** S0 passed, and S1 passed with one cost item carried into M1.
+- ADR-004 and ADR-006 were **amended** on 2026-11-03/04 during M1 planning (bandwidth definitions, stable-link wording).
 - ADR-001 waits on R1's real-GPU run with the owner; R1's off-screen checks passed.
 - ADR-007 (licensing) is **accepted:** GPL-3.0-or-later.
-- The v1 spec is **approved;** M0 (foundations) is in progress.
+- The v1 spec is **approved.**
+- **M0 (foundations) is in progress:** its tasks are integrated except the gate scripts, which are in a review-fix round.
+- **The M1 plan is adopted** and starts when M0 closes.
 
 ## Research
 
@@ -22,6 +25,13 @@ An original 3D online kart-battle arena game in the style of Smash Karts. It is 
 | Spec | Status |
 |---|---|
 | [Kart Rush v1](superpowers/specs/2026-10-26-kart-rush-v1-design.md): v1 scope, game design, capability map, milestones M0–M7, standards, success criteria | **Approved** 2026-10-26 |
+
+## Plans
+
+| Plan | Status |
+|---|---|
+| [M0: foundations](superpowers/plans/2026-10-26-m0-foundations.md): skeleton, core library, build pipelines, gates | **In progress** |
+| [M1: headless sim and netcode skeleton](superpowers/plans/2026-11-04-m1-sim-and-netcode.md): 29 tasks in 8 waves, loopback netcode with injected latency and loss | **Adopted** 2026-11-04, after three adversarial review cycles; starts when M0 closes |
 
 ## Decisions
 
@@ -64,12 +74,12 @@ These are throwaway prototypes; none of their code is kept. They test the claims
 | Rollback history | 64 ticks | 004 |
 | RTT targets | Good ≤ 150 ms, playable ≤ 250 ms | 004, 006 |
 | Projectile wind-up | 6 ticks (100 ms); fully hides pop-in up to about 75–100 ms RTT | 004 |
-| Bot planning horizon | 12 ticks (200 ms); no bot mispredictions up to about 150 ms RTT | 004, 006 |
+| Bot planning horizon | 12 ticks (200 ms); no bot mispredictions on a stable link up to about 150 ms RTT (asserted at 120 ms); with jitter and loss, a measured rate | 004, 006 |
 | Entity cap | 64 live entities. Per owner ≤ 4 projectiles, ≤ 3 traps, ≤ 1 deployable; the oldest is evicted. Bullets and the machine gun are hitscan, not entities. | 002, 004 |
 | Sim step budget | ≤ 100 µs typical (8 karts + 20 entities), ≤ 150 µs at the entity cap; one thread on the i7-1185G7 | 003, 004, 005 |
 | Worst-case correction | ≤ 3 ms (19 replayed ticks × 150 µs at 250 ms RTT) | 003, 004, 005 |
 | Correction quality (provisional) | ≤ 1 visible correction (> 0.5 m) per 10 s at 150 ms RTT; ≤ 1% false wrecks; Windows ≤ 1.5× Linux correction rate | 002, 004, 005 |
-| Bandwidth per client | ≤ 256 kbps down, ≤ 48 kbps up (worst-case wire bytes) | 004, 005 |
+| Bandwidth per client | ≤ 256 kbps down in the worst 1 s window of real traffic (gated at one projectile per 15 ticks per seat); ≤ 384 kbps down in the synthetic every-tick worst case; ≤ 48 kbps up (worst case); every packet ≤ 1,360 B. Wire bytes include 40 B per packet. | 004, 005 |
 | Frame budget | p95 frame time and p95 GPU time ≤ 13 ms at 1080p on the dev laptop (headroom for the 80-EU Iris Xe floor); plus the ≤ 3 ms worst-case correction, that fits in 16.7 ms | 001, 004, 005 |
 | Ports | UDP 47830 (LAN discovery), 47831 (game) | 004, 005 |
 | Pins | raylib 6.2 · Jolt v5.6.0 · ENet `5a9c537` · Recast/Detour `9f4ce64` | 002, 005, 006 |

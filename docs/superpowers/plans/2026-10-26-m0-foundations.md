@@ -479,7 +479,7 @@ enum class LogLevel { Debug, Info, Warn, Error };
 using LogSink = void (*)(LogLevel, std::string_view message);
 void setLogSink(LogSink sink);            // nullptr -> default stderr sink "[INFO] message"
 void setMinLogLevel(LogLevel level);
-void logf(LogLevel level, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+void logMessage(LogLevel level, const char* fmt, ...) __attribute__((format(printf, 2, 3)));   // not logf: that is libm's name
 // LOG_DEBUG/LOG_INFO/LOG_WARN/LOG_ERROR(fmt, ...) macros, as in HillRush
 
 struct PathsEnv { std::optional<std::string> xdgDataHome, xdgConfigHome, home; };

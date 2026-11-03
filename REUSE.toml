@@ -63,6 +63,168 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2013-2026 Ramon Santamaria (@raysan5)"
 SPDX-License-Identifier = "Zlib"
 
+# raylib's src/external/ holds other people's code. Where a file's own header
+# names another licence, an entry below says so; each licence and holder was read
+# from that header. These entries must stay below the one above: the last
+# matching entry wins. Files that carry SPDX tags themselves (qoa.h, qoi.h,
+# glad_gles2.h) are not listed and keep them. A file whose header has a copyright
+# line but no SPDX tag gets its licence from here and its holders from that line,
+# so the holders below matter only for files without such a line.
+
+# GLFW, Zlib (glfw/LICENSE.md). Its sources name their own holders; the build
+# files, README and the like do not, and take these.
+[[annotations]]
+path = "third_party/raylib/src/external/glfw/**"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "2002-2006 Marcus Geelnard",
+  "2006-2019 Camilla Löwy",
+]
+SPDX-License-Identifier = "Zlib"
+
+# The Wayland protocol descriptions in GLFW and RGFW are MIT; the <copyright>
+# element of each names its holders. This entry must stay below the GLFW one.
+[[annotations]]
+path = [
+  "third_party/raylib/src/external/glfw/deps/wayland/*.xml",
+  "third_party/raylib/src/external/RGFW/deps/wayland/*.xml",
+]
+precedence = "closest"
+SPDX-License-Identifier = "MIT"
+
+# Sean Barrett's stb libraries (stb_vorbis.c too): his choice of MIT or public
+# domain (Unlicense).
+[[annotations]]
+path = "third_party/raylib/src/external/stb_*"
+precedence = "closest"
+SPDX-FileCopyrightText = "2017 Sean Barrett"
+SPDX-License-Identifier = "MIT OR Unlicense"
+
+# Micha Mettke's sdefl and sinfl: MIT or public domain (Unlicense).
+[[annotations]]
+path = [
+  "third_party/raylib/src/external/sdefl.h",
+  "third_party/raylib/src/external/sinfl.h",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2020-2023 Micha Mettke"
+SPDX-License-Identifier = "MIT OR Unlicense"
+
+# David Reid's dr_libs and miniaudio: public domain (Unlicense) or MIT-0.
+[[annotations]]
+path = "third_party/raylib/src/external/dr_*.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "2023 David Reid"
+SPDX-License-Identifier = "Unlicense OR MIT-0"
+
+[[annotations]]
+path = "third_party/raylib/src/external/miniaudio.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 David Reid"
+SPDX-License-Identifier = "Unlicense OR MIT-0"
+
+# The MIT-licensed files, one entry per holder.
+[[annotations]]
+path = "third_party/raylib/src/external/cgltf.h"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "2018-2021 Johannes Kuhlmann",
+  "2010 Serge A. Zaitsev",
+]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "third_party/raylib/src/external/cgltf_write.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "2019-2021 Philip Rideout"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "third_party/raylib/src/external/par_shapes.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "2019 Philip Rideout"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "third_party/raylib/src/external/m3d.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "2020 bzt (bztsrc@gitlab)"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "third_party/raylib/src/external/tinyobj_loader_c.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "2016-2019 Syoyo Fujita and many contributors"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "third_party/raylib/src/external/vox_loader.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "2021 Johann Nadalutti"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "third_party/raylib/src/external/qoaplay.c"
+precedence = "closest"
+SPDX-FileCopyrightText = "2023 Dominic Szablewski (@phoboslab), reviewed by Ramon Santamaria (@raysan5)"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "third_party/raylib/src/external/rlsw.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "2025-2026 Le Juez Victor (@Bigfoot71), reviewed by Ramon Santamaria (@raysan5)"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "third_party/raylib/src/external/fix_win32_compatibility.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "2025 Jeffery Myers"
+SPDX-License-Identifier = "MIT"
+
+# Kevlin Henney's dirent.h for Windows.
+[[annotations]]
+path = "third_party/raylib/src/external/dirent.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "1997, 2003 Kevlin Henney"
+SPDX-License-Identifier = "HPND-Kevlin-Henney"
+
+# jar_mod.h and jar_xm.h are WTFPL (the licence notes in their headers). Neither
+# header has a copyright line, so the holders are the authors each one names.
+[[annotations]]
+path = "third_party/raylib/src/external/jar_mod.h"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Jean-François DEL NERO",
+  "Joshua Adam Reisenauer",
+]
+SPDX-License-Identifier = "WTFPL"
+
+[[annotations]]
+path = "third_party/raylib/src/external/jar_xm.h"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  'Romain "Artefact2" Dalmaso',
+  "Dan Spencer",
+  "Joshua Adam Reisenauer",
+]
+SPDX-License-Identifier = "WTFPL"
+
+# pep.h: its header ends "2026 - CC0" after naming its author and contributors,
+# and has no copyright line.
+[[annotations]]
+path = "third_party/raylib/src/external/pep.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 ENDESGA, Mariusz Dzikowski, Akreson and Alepacho (https://github.com/ENDESGA/pep)"
+SPDX-License-Identifier = "CC0-1.0"
+
+# glad.h is output of the same glad 2 generator as glad_gles2.h, which carries
+# this tag itself. glad.h has no tag of its own, so it is given the same one.
+[[annotations]]
+path = "third_party/raylib/src/external/glad.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "2008-2018 The Khronos Group Inc."
+SPDX-License-Identifier = "(WTFPL OR CC0-1.0) AND Apache-2.0"
+
 [[annotations]]
 path = "third_party/jolt/**"
 precedence = "closest"

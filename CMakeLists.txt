@@ -62,6 +62,12 @@ target_include_directories(kr_core PUBLIC "${PROJECT_SOURCE_DIR}/src" "${CMAKE_B
 # header-only maths is compiled into every target that includes it, and so
 # into kr_sim as well.
 target_compile_options(kr_core PUBLIC -ffp-contract=off)
+if(WIN32)
+    # Paths: SHGetKnownFolderPath is in shell32, CoTaskMemFree in ole32 and the
+    # FOLDERID_ GUIDs in uuid. PRIVATE is enough: kr_core is a static library, so
+    # CMake still puts them on the link line of everything that links it.
+    target_link_libraries(kr_core PRIVATE shell32 ole32 uuid)
+endif()
 kr_target_warnings(kr_core)
 
 # ---------------------------------------------------------------------------

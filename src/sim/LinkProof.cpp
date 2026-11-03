@@ -4,7 +4,6 @@
 
 // Jolt's headers need the configuration from Jolt.h but don't include it, so it comes first.
 #include <Jolt/Jolt.h>
-// This comment keeps the groups apart, so that clang-format doesn't sort Jolt.h after them.
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/RegisterTypes.h>

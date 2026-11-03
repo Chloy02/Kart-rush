@@ -5,9 +5,14 @@
 - The model rests on bit-exact rollback with quantisation, which spike S1 proved, including a mispredicted client restoring the server's bytes.
 - The owner approved the direction.
 - The budgets below are acceptance tests: the M1 loopback test with injected latency, and the M5 netem gate (ADR-005).
+- **Amended on 2026-11-03** (M1 planning): the down budget now applies to the worst 1 s window of real traffic, and the synthetic every-tick worst case has its own ceiling (see Budgets).
+- **Revised on 2026-11-04:**
+  - every snapshot is a complete world state;
+  - the packet limit is enforced by mechanism;
+  - the gate assumes one projectile per 15 ticks per seat.
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-03 and 2026-11-04)
 
 ## Context
 
@@ -47,7 +52,7 @@ In a kart-battle game, karts collide and weapons hit, so **every outcome must ag
 
 **Inputs are tagged with a tick**
 - Each `InputCmd` (steering, throttle/brake, fire held; about 4 B) carries **the server tick it is meant for**.
-- Clients send every tick, unreliably, with all unacknowledged inputs (≤ 12, run-length encoded).
+- Clients send every tick, unreliably, with all unacknowledged inputs (≤ 12; an input that repeats the previous one costs one bit).
 - **The server applies exactly the input tagged for each tick.**
   - **Missing input:** the server repeats the previous **levels** (steering, throttle, fire held), never edges.
   - **Late input** (its tick has passed): its button edges merge into the next unprocessed tick. A press is OR-ed in; a release is kept with its charge.
@@ -123,7 +128,7 @@ In a kart-battle game, karts collide and weapons hit, so **every outcome must ag
 ### Bots
 
 - Bots run only on the server.
-- They plan **12 ticks (200 ms) ahead**, and their inputs are forwarded like any player's (ADR-006). **That prevents bot mispredictions for observers up to about 150 ms RTT.** Beyond that, bots are corrected like remote players.
+- They plan **12 ticks (200 ms) ahead**, and their inputs are forwarded like any player's (ADR-006). **On a stable link, that prevents bot mispredictions for observers up to about 150 ms RTT.** With jitter and loss some late relays are guessed, at a measured rate (ADR-006). Beyond that, bots are corrected like remote players.
 
 ### Transport
 
@@ -131,26 +136,47 @@ In a kart-battle game, karts collide and weapons hit, so **every outcome must ag
 |---|---|
 | Library | ENet (pinned master `5a9c537`, verified), behind our transport interface; private to `net/*.cpp` |
 | Channels | 0 reliable (lobby and control only), 1 unreliable (inputs up, input relays down), 2 unreliable (snapshots). Events travel only in snapshots, so they stay aligned with ticks and avoid reliable-channel head-of-line blocking. |
-| MTU | Every packet stays under ENet's 1392 B MTU; oversized unreliable packets would otherwise be fragmented reliably. A full snapshot is split in two (see Budgets). |
+| MTU | Every packet stays under ENet's 1392 B MTU; oversized unreliable packets would otherwise be fragmented reliably. A full snapshot is split into up to three parts, and the payload cap per packet is 1,360 B (see Budgets). |
 | Throttle | Configured (`enet_peer_throttle_configure`) so ENet doesn't silently drop snapshots as RTT rises |
 | Ports | UDP 47830 (LAN discovery) and 47831 (game), both configurable |
 | **Internet hosting** | ENet is IPv4-only with no NAT traversal. **A home host must forward UDP 47831.** A host behind carrier-grade NAT can't host at all. They can use a dedicated server on a machine with a public IPv4 address, or a VPN overlay (Tailscale, ZeroTier), as HillRush's README documents. The game explains this in its UI. Port mapping (UPnP) or IPv6 would mean a transport change behind `net`. |
 
 ### Budgets
 
-The netem gate (ADR-005) measures these as **worst-case wire bytes and times on the i7-1185G7 dev laptop.**
+The netem gate (ADR-005) measures these **on the i7-1185G7 dev laptop**: wire bytes (payload plus 40 B per packet) and times, each as its row defines it.
 
 | Budget | Target |
 |---|---|
-| Down per client | ≤ 256 kbps of delta snapshots. Worst-case recount: about 880 B per snapshot on the wire (8 kart deltas, 32 moving projectiles, a burst of new spawns, turrets, match state with clock, scores, loot-box timers and RNG, plus inputs and events), about 211 kbps. Plus about 21 kbps of input relays. Traps at rest send nothing. |
-| Full snapshot (on join, or after a lost baseline) | **Bit-packed** (Gaffer-style, as are all snapshots): about 1.6 KB at the entity cap, over the MTU. Byte-aligned it would not fit: S1 measured 1,269 B at 20 entities and 2,633 B at 64. Sent as **two packets** (karts and match state; entities), each under the MTU, and used only when both arrive. At most one per second per client. |
-| Up per client | ≤ 48 kbps worst case; about 29 kbps typical with run-length-encoded inputs |
+| Down per client | **≤ 256 kbps in the worst 1 s window of real traffic** (delta snapshots plus input relays), gated with every seat firing a projectile every 15 ticks. **≤ 384 kbps in the synthetic every-tick worst case:** every snapshot carries 8 kart deltas, 32 moving projectiles, a burst of new spawns, turrets, match state with clock, scores, loot-box timers and RNG, 32 events, 7 bot seats × 12 distinct held inputs and every seat's applied input. M1's bit-level estimate for that case is about 1,350 B per snapshot plus a 112 B relay, about 370 kbps. Every packet ≤ 1,360 B, enforced by mechanism (see below the table). Traps at rest send nothing. (Amended 2026-11-03 and 2026-11-04.) |
+| Full snapshot (on join, or after a lost baseline) | **Bit-packed** (Gaffer-style, as are all snapshots): about 1.6 KB of world state at the entity cap, or about 2.2 KB with M1's input and event sections, so over the MTU. Byte-aligned it would not fit: S1 measured 1,269 B at 20 entities and 2,633 B at 64. Sent in **up to three parts**, each under the MTU, and used only when all of them arrive. At most one per second per client, except as the oversize fallback (see below the table). |
+| Up per client | ≤ 48 kbps worst case (M1's InputUp worst case is 51 B per packet); about 29 kbps typical. Each input that repeats the previous one costs one bit. |
 | Sim step | ≤ 100 µs typical (8 karts + 20 live entities); ≤ 150 µs worst case (the 64-entity cap); single thread (= ADR-003 S1) |
 | Correction | ≤ 3 ms worst case (19 replayed ticks × 150 µs at 250 ms RTT). Typical replay cost: about 3.6% of a core at 150 ms RTT, 5.7% at 250 ms. With ADR-001's ≤ 13 ms render budget, a frame still fits in 16.7 ms. |
 | Visible corrections (provisional) | After smoothing, the local kart jumps more than 0.5 m at most once per 10 s, at 150 ± 20 ms RTT with 2% loss. S1 and the netem gate set the final number. |
 | False wrecks (provisional) | ≤ 1% of predicted wrecks are undone |
 | Windows vs Linux | A Windows client on a Linux server: ≤ 1.5× a Linux client's correction rate (ADR-002) |
 | RTT | Good ≤ 150 ms; playable ≤ 250 ms. Beyond that, input delay is added to cap the rollback depth. |
+
+**Amendment, 2026-11-03, revised 2026-11-04 (M1 planning: review finding 12, then the cycle-2 review).**
+- **Before:** the down row budgeted the worst case itself at 256 kbps, from a recount of about 880 B per snapshot (about 211 kbps, plus about 21 kbps of relays).
+- **What changed:** once M1 specified the bit-level format and counted inputs and events in the worst case, the estimate became about 370 kbps. That case cannot last a whole second:
+  - the event outbox sends each event once;
+  - spawns are bounded by cooldowns and the entity cap;
+  - bots' 12-tick plans rarely change on every tick.
+- **Now:** the number players feel, 256 kbps, applies to the worst 1 s window of real traffic.
+  - M1 gates it with every seat firing a projectile every 15 ticks (4 per second), with and without server-driven seats.
+  - Weapon tuning (M3) keeps every projectile weapon's cooldown at 15 ticks or more, or re-runs the gate at its own cadence.
+  - Faster fire is a stress test: it must still respect the caps, the event channel and the packet limit, and its bandwidth is reported, not gated.
+  - The synthetic every-tick case has its own 384 kbps ceiling, a tripwire against the format growing.
+- **Every snapshot is a complete world state.** Clients restore the server's state bit-exactly, so no remedy may leave an entity out of a snapshot: an omitted entity would decode as its baseline and turn every such snapshot into a state mismatch. That rules out a priority accumulator.
+- **The 1,360 B packet limit is enforced by mechanism, not by margin:**
+  1. events that do not fit wait for the next snapshot (the outbox resends them anyway);
+  2. a delta whose world state alone exceeds the limit is replaced by a full snapshot in parts, even within the one-per-second rule.
+- **If the sustained gate fails,** apply the remedies in this order:
+  1. stop resending held inputs the client has acked (delta-code them against the baseline);
+  2. cap the events per snapshot and leave the rest to the outbox;
+  3. encode moving and newly spawned entities as residuals against a deterministic prediction: the baseline advanced by its velocity, or a new projectile from its owner's muzzle.
+- **Raising the 256 kbps budget** needs another amendment.
 
 ### Host loss and cheating
 
