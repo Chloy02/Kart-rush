@@ -4,6 +4,7 @@
 // The game's entry point. In M0 it only answers --version and --help; it never
 // opens a window.
 #include "core/Version.hpp"
+#include "cpucheck/CpuCheck.hpp"
 
 #include <cstdio>
 #include <string_view>
@@ -25,6 +26,8 @@ void printUsage()
 
 int main(int argc, char** argv)
 {
+    // Keep: this call references CpuCheck.cpp's object, so the linker cannot drop its early constructor check.
+    kr::cpucheck::requireSupportedCpu();
     const std::string_view option = argc > 1 ? argv[1] : "";
     if (option == "--version") {
         std::printf("%s\n", kr::core::versionLine().c_str());
