@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/Quat.hpp"
 
-#include "MathTestSupport.hpp"
+#include "support/MathTestSupport.hpp"
 
 #include <cmath>
 #include <doctest/doctest.h>
 
 using namespace kr::core;
-using namespace kr::core::mathtest;
+using namespace kr::test;
 
 namespace {
 
@@ -39,6 +39,7 @@ static_assert(rotate(Quat{0, 1, 0, 0}, Vec3{1, 2, 3}) == Vec3{-1, 2, -3});
 static_assert((kI * kJ).z == 1.0f);
 static_assert(conjugate(Quat{1, 2, 3, 4}).x == -1.0f);
 
+TEST_SUITE("core/quat") {
 TEST_CASE("Quat defaults to the identity rotation")
 {
     const Quat q;
@@ -183,3 +184,4 @@ TEST_CASE("rotate propagates NaN instead of hiding it")
     CHECK(hasNaN(Quat{kNaN, 0, 0, 1} * Quat{}));
     CHECK(hasNaN(conjugate(Quat{kNaN, 0, 0, 1})));
 }
+} // TEST_SUITE("core/quat")

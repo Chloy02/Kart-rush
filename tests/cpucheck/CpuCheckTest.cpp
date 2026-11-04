@@ -3,6 +3,10 @@
 //
 // The CPU check has to be right on CPUs the test machine is not, so its decisions are tested
 // with injected flags (CPU features, a console). The failure path is run for real, in a child process.
+//
+// requireSupportedCpu has no case of its own: it also runs before main() (see CpuCheck.cpp), so on a
+// CPU that lacked the features this program would have ended before the first case, and a case that
+// only calls it, checking that it returns, could never fail.
 #include "cpucheck/CpuCheck.hpp"
 
 #include "core/Version.hpp"
@@ -22,6 +26,7 @@
 using kr::cpucheck::missingFeatures;
 using kr::cpucheck::shouldShowDialog;
 
+TEST_SUITE("cpucheck/cpucheck") {
 TEST_CASE("a CPU with every required feature is accepted")
 {
     CHECK(missingFeatures({true, true}) == std::nullopt);
@@ -58,12 +63,6 @@ TEST_CASE("the CPU running the tests has both required features")
     const kr::cpucheck::CpuFeatures features = kr::cpucheck::detectCpuFeatures();
     CHECK(features.sse42);
     CHECK(features.popcnt);
-}
-
-TEST_CASE("requireSupportedCpu returns on a CPU that has the required features")
-{
-    // On a CPU that lacked them it would end this test run with exit code 2.
-    CHECK_NOTHROW(kr::cpucheck::requireSupportedCpu());
 }
 
 #ifndef _WIN32
@@ -129,3 +128,4 @@ TEST_CASE("an unsupported CPU gets a message that names the game and the missing
     CHECK(run.stderrText.find("SSE4.2, POPCNT") != std::string::npos);
 }
 #endif
+} // TEST_SUITE("cpucheck/cpucheck")

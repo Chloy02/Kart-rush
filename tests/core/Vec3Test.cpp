@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/Vec3.hpp"
 
-#include "MathTestSupport.hpp"
+#include "support/MathTestSupport.hpp"
 
 #include <cmath>
 #include <doctest/doctest.h>
 
 using namespace kr::core;
-using namespace kr::core::mathtest;
+using namespace kr::test;
 
 // Compile-time checks: if a function loses its constexpr, the build stops here.
 static_assert(dot(Vec3{1, 2, 3}, Vec3{4, 5, 6}) == 32.0f);
@@ -17,6 +17,23 @@ static_assert(lengthSq(Vec3{1, 2, 2}) == 9.0f);
 static_assert(Vec3{1, 2, 3} + Vec3{1, 1, 1} == Vec3{2, 3, 4});
 static_assert(Vec3{} == Vec3{0, 0, 0});
 
+namespace {
+
+constexpr Vec3 compoundAtCompileTime()
+{
+    Vec3 v{1, 2, 3};
+    v += Vec3{1, 1, 1};
+    v -= Vec3{0, 1, 2};
+    v *= 2.0f;
+    v /= 4.0f;
+    return v;
+}
+
+} // namespace
+
+static_assert(compoundAtCompileTime() == Vec3{1, 1, 1});
+
+TEST_SUITE("core/vec3") {
 TEST_CASE("Vec3 defaults to the zero vector")
 {
     const Vec3 v;
@@ -35,6 +52,58 @@ TEST_CASE("Vec3 arithmetic is componentwise")
     CHECK(a * 2.0f == Vec3{2, 4, 6});
     CHECK(2.0f * a == Vec3{2, 4, 6});
     CHECK(b / 2.0f == Vec3{2, 2.5f, 3});
+}
+
+TEST_CASE("Vec3 compound assignment gives the very bits of the binary operator")
+{
+    // Values that would tell a different rounding or order apart: sums and quotients that do not come out exact,
+    // signed zeros, tiny and huge magnitudes (so results that overflow, underflow or go denormal) and a NaN, which
+    // has to come through as it is. None of them makes a NaN out of numbers (inf - inf, 0 / 0, 0 * inf): the bits
+    // of such a NaN depend on whether the compiler or the CPU worked it out, which is not what this case is about.
+    const Vec3 vectors[] = {
+        {0.1f, -0.2f, 0.3f},         {1.0f / 3.0f, 2.0f / 3.0f, -7.0f / 9.0f},
+        {-0.0f, 0.0f, -0.0f},        {1e-30f, -1e30f, 123456.789f},
+        {3.0e38f, -3.0e38f, 1e-40f}, {kNaN, 1.0f, -1.0f},
+    };
+    const float multipliers[] = {0.1f, -3.0f, 7.0f, 1e-20f, 1e30f, 0.0f, -0.0f, kNaN};
+    const float divisors[] = {0.1f, -3.0f, 7.0f, 1e-20f, 1e30f, kNaN}; // not zero: 0 / 0 is a NaN made of numbers
+
+    for (const Vec3 a : vectors) {
+        for (const Vec3 b : vectors) {
+            INFO("a = " << a << ", b = " << b);
+            Vec3 sum = a;
+            sum += b;
+            CHECK(sameBits(sum, a + b));
+            Vec3 difference = a;
+            difference -= b;
+            CHECK(sameBits(difference, a - b));
+        }
+        for (const float s : multipliers) {
+            INFO("a = " << a << ", s = " << s);
+            Vec3 scaled = a;
+            scaled *= s;
+            CHECK(sameBits(scaled, a * s));
+        }
+        for (const float s : divisors) {
+            INFO("a = " << a << ", s = " << s);
+            Vec3 divided = a;
+            divided /= s;
+            CHECK(sameBits(divided, a / s));
+        }
+    }
+}
+
+TEST_CASE("Vec3 compound assignment returns its left operand, so it chains")
+{
+    Vec3 v{1, 2, 3};
+    CHECK(&(v += Vec3{1, 1, 1}) == &v);
+    CHECK(&(v -= Vec3{0, 1, 2}) == &v);
+    CHECK(&(v *= 2.0f) == &v);
+    CHECK(&(v /= 4.0f) == &v);
+    CHECK(v == Vec3{1, 1, 1});
+
+    ((v += Vec3{2, 2, 2}) *= 2.0f) -= Vec3{1, 1, 1};
+    CHECK(v == Vec3{5, 5, 5});
 }
 
 TEST_CASE("Vec3 equality compares every component")
@@ -153,3 +222,4 @@ TEST_CASE("Vec3 operations propagate NaN instead of hiding it")
     CHECK(hasNaN(bad * 2.0f));
     CHECK(hasNaN(ones / kNaN));
 }
+} // TEST_SUITE("core/vec3")

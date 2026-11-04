@@ -1,0 +1,684 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Kart Rush contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Self-test of the gates (not a step of check-all.sh). The gates are the only quality
+# control there is, so a gate that quietly stops catching what it was written for must
+# not go unnoticed. For every violation a gate exists to catch, this script plants it in
+# a throwaway project, runs the real gate script there and demands exit status 1 and a
+# message that says why. Exit status 2 means "could not run" and has caught nothing, so
+# it counts as a failure here. It also demands that correct look-alikes pass:
+# kr::core::logf, kr::core::det::sin, std::sqrt, a struct called Pose.
+#
+# The gates run unchanged: no variable or switch tells them to behave differently,
+# because such an override would itself be a way to pass in silence. Instead each
+# throwaway project looks like the real one: a copy of the scripts; clang-format, reuse
+# and python from the real .tools; a cmake that does nothing (the gates only ask it to
+# bring build/ci up to date, which this script has done itself); and, for the maths and
+# start-up gates, a build/ci made with g++ and ar from a few lines of C++ each.
+#
+# A case that cannot run (the shader cases without Docker) is reported as SKIP and makes
+# the whole run fail: it proved nothing.
+#
+# Usage: scripts/test-gates.sh      (about 15 seconds; needs g++, binutils, rsync and the .tools venv)
+# Exit status: 0 if every case ran and behaved, 1 otherwise, 2 if it could not start.
+set -uo pipefail
+export LC_ALL=C
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+tools="$root/.tools/venv/bin"
+
+die() {
+    printf 'test-gates: error: %s\n' "$*" >&2
+    exit 2
+}
+
+for tool in g++ ar nm rsync; do
+    command -v "$tool" >/dev/null || die "$tool was not found"
+done
+for tool in clang-format reuse python3; do
+    [[ -x "$tools/$tool" ]] || die "$tools/$tool is missing; run scripts/bootstrap-tools.sh"
+done
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/kartrush-test-gates.XXXXXX") || die "cannot create a temporary directory"
+trap 'rm -rf -- "$work"' EXIT
+case_dir="$work/case"
+passed=0
+failed=0
+skipped=0
+
+# --- running and judging -------------------------------------------------------
+
+# run DIR COMMAND...: runs COMMAND in DIR. $status and $output are what it exited with
+# and what it printed.
+run() {
+    local dir=$1
+    shift
+    output=$(cd "$dir" && "$@" 2>&1 </dev/null)
+    status=$?
+}
+
+# verdict NAME STATUS REGEX...: the last run must have exited with exactly STATUS and its
+# output must match every REGEX (extended); a REGEX that starts with ! must not match.
+verdict() {
+    local name=$1 want=$2 problem="" regex
+    shift 2
+    ((status == want)) || problem="exit status $status, wanted $want"
+    for regex in "$@"; do
+        if [[ "$regex" == '!'* ]]; then
+            [[ ! "$output" =~ ${regex#!} ]] || problem+="${problem:+; }the output matches /${regex#!}/"
+        else
+            [[ "$output" =~ $regex ]] || problem+="${problem:+; }the output lacks /$regex/"
+        fi
+    done
+    if [[ -z "$problem" ]]; then
+        passed=$((passed + 1))
+        printf 'ok    %s\n' "$name"
+    else
+        failed=$((failed + 1))
+        printf 'FAIL  %s: %s\n' "$name" "$problem"
+        tail -n 12 <<<"$output" | sed 's/^/        | /'
+    fi
+}
+
+skip() {
+    skipped=$((skipped + 1))
+    printf 'SKIP  %s: %s\n' "$1" "$2"
+}
+
+# --- throwaway projects --------------------------------------------------------
+
+# put FILE: writes standard input to FILE, creating its directory.
+put() {
+    mkdir -p "$(dirname "$1")" && cat >"$1"
+}
+
+# fresh TEMPLATE: the project for the next case, a copy of "$work/TEMPLATE".
+fresh() {
+    rm -rf "$case_dir"
+    cp -a "$work/$1" "$case_dir"
+    # compile_commands.json names its files by absolute path, and the copy is elsewhere.
+    [[ ! -f "$case_dir/build/ci/units.txt" ]] || compile_db "$case_dir"
+}
+
+# project NAME GATE...: a template with those gate scripts and the real tools.
+project() {
+    local dir="$work/$1" file
+    shift
+    mkdir -p "$dir/scripts" "$dir/.tools/venv/bin"
+    for file in "$@"; do
+        cp "$root/scripts/$file" "$dir/scripts/"
+    done
+    for file in clang-format reuse python3; do
+        ln -s "$tools/$file" "$dir/.tools/venv/bin/$file"
+    done
+    printf '#!/bin/sh\nexit 0\n' >"$dir/.tools/venv/bin/cmake"
+    chmod +x "$dir/.tools/venv/bin/cmake"
+}
+
+# --- format, reuse, boundaries, shaders -------------------------------------------
+
+test_format() {
+    project format check-format.sh
+    cp -a "$root/src" "$root/tests" "$root/.clang-format" "$work/format/"
+    fresh format
+    run "$case_dir" ./scripts/check-format.sh
+    verdict "format: the real src and tests are clean" 0 'check-format: PASS'
+    sed -i "s/line += ' ';/line   +=   ' ' ;/" "$case_dir/src/core/Version.cpp"
+    run "$case_dir" ./scripts/check-format.sh
+    verdict "format: a mis-formatted line is caught" 1 \
+        'src/core/Version\.cpp:[0-9]+:[0-9]+: error: code should be clang-formatted' \
+        'check-format: FAIL: 1 file\(s\) are not clang-formatted'
+}
+
+rcase() { # NAME STATUS FILES REGEX...: the compliant project plus files without an SPDX header
+    local name=$1 want=$2 files=$3 file
+    shift 3
+    fresh reuse
+    for file in $files; do
+        put "$case_dir/$file" <<<'int bare() { return 1; }'
+    done
+    run "$case_dir" ./scripts/check-reuse.sh
+    verdict "reuse: $name" "$want" "$@"
+}
+
+# The next function holds text with SPDX tags in it, which REUSE would read as this file's
+# own; the markers tell it not to.
+# REUSE-IgnoreStart
+test_reuse() {
+    project reuse check-reuse.sh
+    mkdir -p "$work/reuse/LICENSES"
+    cp "$root/LICENSES/GPL-3.0-or-later.txt" "$work/reuse/LICENSES/"
+    put "$work/reuse/src/core/A.cpp" <<'EOF'
+// SPDX-FileCopyrightText: 2026 Kart Rush contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+int a() { return 1; }
+EOF
+    rcase "a compliant project passes" 0 "" 'check-reuse: PASS' 'Congratulations'
+    rcase "a file without an SPDX header is caught, by its project-relative path" 1 src/core/NoSpdx.cpp \
+        'MISSING COPYRIGHT AND LICENSING INFORMATION' '\* src/core/NoSpdx\.cpp' 'check-reuse: FAIL'
+    rcase "the top-level build/ and .tools/ are left out of the lint (R5)" 0 "build/Junk.cpp .tools/Junk.cpp" \
+        'check-reuse: PASS'
+    rcase "a build/ below the top level is still linted (the exclusion is anchored)" 1 src/build/Junk.cpp \
+        '\* src/build/Junk\.cpp'
+}
+# REUSE-IgnoreEnd
+
+bcase() { # NAME STATUS FILE TEXT REGEX...: the project with TEXT in FILE (none if FILE is empty)
+    local name=$1 want=$2 file=$3 text=$4
+    shift 4
+    fresh boundaries
+    [[ -z "$file" ]] || put "$case_dir/$file" <<<"$text"
+    run "$case_dir" ./scripts/check-boundaries.sh
+    verdict "boundaries: $name" "$want" "$@"
+}
+
+test_boundaries() {
+    project boundaries check-boundaries.sh
+    cp -a "$root/src" "$work/boundaries/"
+    mkdir -p "$work/boundaries/third_party/raylib/src"
+    ln -s "$root/third_party/raylib/src/raylib.h" "$work/boundaries/third_party/raylib/src/"
+    bcase "the real src is clean" 0 "" "" 'check-boundaries: PASS \(.* files under src/, [0-9]+ raylib type names'
+
+    local why='may be included only from'
+    bcase "a Jolt include in src/core" 1 src/core/Plant.hpp '#include <Jolt/Jolt.h>' \
+        "Jolt headers $why src/sim/\*\.cpp" 'src/core/Plant\.hpp:1: '
+    bcase "a quoted Jolt include in a src/sim header (only the .cpp files may)" 1 src/sim/Plant.hpp \
+        '#include "Jolt/Jolt.h"' "Jolt headers $why"
+    bcase "an ENet include in src/sim" 1 src/sim/Plant.cpp '#include <enet/enet.h>' "ENet headers $why src/net/\*\.cpp"
+    bcase "a Recast include in src/game" 1 src/game/Plant.cpp '#include <Recast.h>' \
+        "Recast and Detour headers $why src/bots/\*\.cpp"
+    bcase "a spaced Detour include in src/net" 1 src/net/Plant.cpp '#  include "DetourNavMesh.h"' \
+        'Recast and Detour headers'
+    bcase "a raylib include in src/net" 1 src/net/Plant.cpp '#include <raylib.h>' 'raylib headers may be included only under src/game/'
+    bcase "a raymath include in src/core" 1 src/core/Plant.hpp '#include <raymath.h>' 'raylib headers may be included'
+    bcase "struct Mesh {} and struct BoundingBox {} (only the derived list has the second)" 1 src/core/PlantNames.hpp \
+        $'namespace kr::core {\nstruct Mesh {};\nstruct BoundingBox {};\n}' \
+        'PlantNames\.hpp:2: struct Mesh' 'PlantNames\.hpp:3: struct BoundingBox' 'FAIL \(2 violation'
+
+    # What C++ lets stand between the keyword and the name, and the other declaration forms.
+    local form
+    for form in 'struct alignas(16) Mesh {};' 'struct alignas(alignof(float)) Camera {};' 'struct [[nodiscard]] Mesh {};' \
+        'struct [[nodiscard]] [[maybe_unused]] Ray {};' 'struct __attribute__((aligned(16))) Ray {};' \
+        'class KR_API Mesh {};' 'struct KR_API alignas(16) Mesh {};' 'enum class [[deprecated]] Gesture { A };' \
+        'using Image = int;' 'typedef int Texture;' '} Wave;'; do
+        bcase "$form" 1 src/core/PlantDecl.hpp "$form" 'PlantDecl\.hpp:1: ' 'FAIL \(1 violation'
+    done
+    bcase "struct Pose, MeshData, ABMesh, a macro before another name, and a use of Mesh all pass" 0 \
+        src/core/PlantOk.hpp $'namespace kr::core {\nstruct Pose {};\nstruct alignas(16) MeshData {};\nstruct ABMesh {};
+class KR_API Pose2 {};\nstruct [[nodiscard]] Transformed {};\nMesh* use(Mesh* m);\n}' 'check-boundaries: PASS'
+}
+
+scase() { # NAME STATUS FILE TEXT REGEX...: the project with the shader FILE (TEXT has \n escapes)
+    local name=$1 want=$2 file=$3 text=$4
+    shift 4
+    fresh shaders
+    mkdir -p "$case_dir/assets/shaders"
+    printf '%b' "$text" >"$case_dir/assets/shaders/$file"
+    run "$case_dir" ./scripts/check-shaders.sh
+    verdict "shaders: $name" "$want" "$@"
+}
+
+# REUSE-IgnoreStart
+test_shaders() {
+    project shaders check-shaders.sh
+    ln -s "$root/packaging" "$work/shaders/packaging"
+    fresh shaders
+    run "$case_dir" ./scripts/check-shaders.sh
+    verdict "shaders: no assets/shaders passes and says 0 shaders" 0 'check-shaders: PASS \(0 shaders'
+    if ! command -v docker >/dev/null; then
+        skip "shaders: the cases that run glslangValidator" "docker was not found"
+        return
+    fi
+    local main=$'void main()\\n{\\n    c = vec4(1.0);\\n}\\n'
+    scase "a clean shader, with an SPDX header and legacy words in comments before #version, passes" 0 ok.frag \
+        "// SPDX-License-Identifier: GPL-3.0-or-later\\n// not varying, not attribute, not gl_FragColor\\n#version 330 core\\nout vec4 c;\\n$main" \
+        'check-shaders: PASS \(1 shaders\)'
+    scase "varying, gl_FragColor and texture2D" 1 bad.frag \
+        '#version 330 core\nvarying vec2 uv;\nvoid main()\n{\n    gl_FragColor = texture2D(t, uv);\n}\n' 'uses legacy GLSL'
+    scase "a shader that only makes glslang warn (it exits 0)" 1 warns.frag \
+        "#version 330 core\\n#extension GL_ARB_no_such_extension : enable\\nout vec4 c;\\n$main" \
+        'glslangValidator warns about a shader'
+    scase "no #version line" 1 noversion.frag "out vec4 c;\\n$main" "must be exactly '#version 330 core'"
+    scase "a glslang error" 1 error.frag '#version 330 core\nout vec4 c;\nvoid main()\n{\n    c = vec3(1.0);\n}\n' \
+        'glslangValidator rejected a shader'
+    scase "a name the gate would not read" 1 stray.fs '#version 330 core\nvoid main() {}\n' \
+        'must be named \*\.vert or \*\.frag'
+}
+# REUSE-IgnoreEnd
+
+# --- a fake build/ci for the maths and start-up gates --------------------------------
+
+core_flags='-O2 -g -DNDEBUG -std=c++20 -ffp-contract=off -Wall -Wextra'
+sim_flags="$core_flags -msse4.2 -mpopcnt"
+jolt_flags='-O2 -g -DNDEBUG -std=c++17 -ffp-contract=off -msse4.2 -mpopcnt -mfpmath=sse'
+other_flags='-O2 -g -DNDEBUG -std=c++20'
+
+# cxx ARGS...: g++ with what the project's ci build uses.
+cxx() {
+    g++ -std=c++20 -O2 -g -DNDEBUG -ffp-contract=off "$@"
+}
+
+# archive DIR SOURCEDIR LIB: every .cpp in SOURCEDIR becomes the object FILE.o, and all
+# of them go into the archive LIB, the way CMake names the members of libkr_core.a.
+archive() {
+    local dir=$1 sources=$2 lib=$3 source objects=()
+    mkdir -p "$(dirname "$lib")" "$dir/build/ci/obj"
+    rm -f "$lib"
+    for source in "$sources"/*.cpp; do
+        cxx -c "$source" -o "$dir/build/ci/obj/$(basename "$source").o" || return 1
+        objects+=("$dir/build/ci/obj/$(basename "$source").o")
+    done
+    ar rcs "$lib" "${objects[@]}"
+}
+
+# binaries DIR: kartrush, kartrush-server and kr_tests, all one program made of the CPU
+# check, a main() and a static initialiser, with symbols.
+binaries() {
+    local b="$1/build/ci" name
+    mkdir -p "$b/bin" "$b/obj"
+    g++ -std=c++20 -O2 -g -march=x86-64 -mtune=generic -c "$1/src/cpucheck/CpuCheck.cpp" -o "$b/obj/CpuCheck.o" &&
+        g++ -std=c++20 -O2 -g -c "$1/src/game/main.cpp" -o "$b/obj/main.o" &&
+        g++ -std=c++20 -O2 -g -c "$1/src/game/Other.cpp" -o "$b/obj/Other.o" &&
+        g++ "$b/obj/main.o" "$b/obj/CpuCheck.o" "$b/obj/Other.o" -o "$b/bin/kartrush" || return 1
+    for name in kartrush-server kr_tests; do
+        cp "$b/bin/kartrush" "$b/bin/$name"
+    done
+}
+
+# compile_db DIR: units.txt (one compile command per line, with the flags above) and from
+# it compile_commands.json. A case changes a flag by editing units.txt with sed and
+# calling render_db.
+compile_db() {
+    local b="$1/build/ci" source flags
+    : >"$b/units.txt"
+    for source in "$1"/src/core/*.cpp "$1"/src/sim/*.cpp "$1"/third_party/jolt/Jolt/Fake/*.cpp \
+        "$1"/src/cpucheck/*.cpp "$1"/src/game/*.cpp; do
+        case "$source" in
+        */src/core/*) flags=$core_flags ;;
+        */src/sim/*) flags=$sim_flags ;;
+        */Jolt/*) flags=$jolt_flags ;;
+        *) flags=$other_flags ;;
+        esac
+        printf '{"directory": "%s", "command": "/usr/bin/c++ %s -c %s -o %s.o", "file": "%s", "output": "%s.o"}\n' \
+            "$b" "$flags" "$source" "$(basename "$source")" "$source" "$(basename "$source")" >>"$b/units.txt"
+    done
+    render_db "$1"
+}
+render_db() {
+    { printf '[\n'; paste -sd, "$1/build/ci/units.txt"; printf '\n]\n'; } >"$1/build/ci/compile_commands.json"
+}
+
+# write_ninja DIR [LINKFLAGS]: a build.ninja with the link statements of the executables
+# and the archive, as CMake writes them. LINKFLAGS go on the link of kartrush.
+write_ninja() {
+    local name
+    {
+        printf 'ninja_required_version = 1.5\nrule CXX_COMPILER__x_RelWithDebInfo\n  command = c++ $FLAGS -c $in\n\n'
+        for name in kartrush kartrush-server kr_tests; do
+            printf 'build bin/%s: CXX_EXECUTABLE_LINKER__%s_RelWithDebInfo CMakeFiles/%s.dir/main.cpp.o | libkr_core.a\n' \
+                "$name" "$name" "$name"
+            printf '  FLAGS = -O2 -g -DNDEBUG\n  LINK_FLAGS = -pthread %s\n  LINK_LIBRARIES = libkr_core.a\n\n' \
+                "$([[ $name == kartrush ]] && echo "${2:-}")"
+        done
+        printf 'build libkr_core.a: CXX_STATIC_LIBRARY_LINKER__kr_core_RelWithDebInfo CMakeFiles/kr_core.dir/a.o\n'
+        printf '  FLAGS = -O2 -g -DNDEBUG\n  LINK_FLAGS =\n\n'
+    } >"$1/build/ci/build.ninja"
+}
+
+# jolt_source DIR NAME BODY: a stand-in for Jolt's NAME.cpp, with a function that calls libm.
+jolt_source() {
+    put "$1/third_party/jolt/Jolt/Fake/$2.cpp" <<<"#include <cmath>
+namespace JPH { float f$2(float a, float b) { return $3; } }"
+}
+
+# cpucheck_source ATTRIBUTE EXTRA BODY: src/cpucheck/CpuCheck.cpp, as in the real project
+# but small: requireSupportedCpu() does BODY, and the constructor calls it.
+cpucheck_source() {
+    cat <<EOF
+#include <cstdio>
+namespace kr::cpucheck {
+$2
+void requireSupportedCpu()
+{
+$3
+}
+namespace {
+$1 void requireSupportedCpuBeforeStaticInit()
+{
+    requireSupportedCpu();
+}
+} // namespace
+} // namespace kr::cpucheck
+EOF
+}
+
+test_ci_template() {
+    project ci check-maths.sh check-initorder.sh maths-allowlist.txt
+    local d="$work/ci" name
+    for name in GearConstraint PathConstraint RackAndPinionConstraint SkeletalAnimation TrackedVehicleController \
+        WheeledVehicleController; do
+        jolt_source "$d" "$name" 'std::fmod(a, b)'
+    done
+    jolt_source "$d" Hair 'std::exp(a) + std::pow(a, b)'
+    jolt_source "$d" Body 'a * b'
+    put "$d/src/core/CoreClean.cpp" <<<'namespace kr::core { int coreClean(int x) { return x + 1; } }'
+    put "$d/src/sim/SimClean.cpp" <<<'namespace kr::sim { int simClean(int x) { return x * 2; } }'
+    put "$d/src/game/main.cpp" <<<'namespace kr::cpucheck { void requireSupportedCpu(); }
+int main() { kr::cpucheck::requireSupportedCpu(); return 0; }'
+    put "$d/src/game/Other.cpp" <<<'#include <cstdio>
+namespace { struct Init { Init() { std::puts("a static initialiser, like Jolt'\''s"); } } init; }'
+    cpucheck_source '__attribute__((constructor(101)))' '' '    std::puts("cpu ok");' | put "$d/src/cpucheck/CpuCheck.cpp"
+    archive "$d" "$d/src/core" "$d/build/ci/libkr_core.a" && archive "$d" "$d/src/sim" "$d/build/ci/libkr_sim.a" &&
+        archive "$d" "$d/third_party/jolt/Jolt/Fake" "$d/build/ci/third_party/jolt/libJolt.a" && binaries "$d" ||
+        die "cannot build the fake ci tree with g++"
+    compile_db "$d"
+    write_ninja "$d"
+}
+
+# rebuild_core: the archives of the case, from what src/core and src/sim hold now.
+rebuild_core() {
+    archive "$case_dir" "$case_dir/src/core" "$case_dir/build/ci/libkr_core.a" &&
+        archive "$case_dir" "$case_dir/src/sim" "$case_dir/build/ci/libkr_sim.a" || die "cannot compile the plant"
+    compile_db "$case_dir"
+}
+rebuild_binaries() { binaries "$case_dir" || die "cannot link the plant"; }
+
+# --- the maths gate --------------------------------------------------------------------
+
+mcase() { # NAME STATUS REGEX...: check-maths.sh on the case as it stands
+    run "$case_dir" ./scripts/check-maths.sh
+    verdict "maths: $1" "${@:2}"
+}
+
+# plant_case NAME STATUS FILE CODE REGEX...: a fresh case with CODE as src/core/FILE
+plant_case() {
+    local name=$1 want=$2 file=$3 code=$4
+    shift 4
+    fresh ci
+    printf '%s\n' "$code" >"$case_dir/src/core/$file"
+    rebuild_core
+    mcase "$name" "$want" "$@"
+}
+
+test_maths() {
+    fresh ci
+    mcase "the fake ci build is clean (kr_core, kr_sim, Jolt's 8 allowlisted references, the flags)" 0 \
+        'check-maths: PASS' 'Jolt: 8 objects, 8 libm references' 'flags: 2 kr_core and kr_sim units end in'
+
+    local sin='#include <cmath>'
+    plant_case "a run-time std::sin is caught, by the objects and by the source rule" 1 PlantSin.cpp \
+        "$sin"$'\nnamespace kr::core { float f(int a) { return std::sin(static_cast<float>(a)); } }' \
+        'libkr_core\.a PlantSin\.cpp\.o sinf' 'src/core/PlantSin\.cpp:2: .*std::sin\(' 'FAIL \(2 check'
+    plant_case "a std::sin of a constant, folded away, is caught by the source rule alone" 1 PlantSin.cpp \
+        "$sin"$'\nnamespace kr::core { float f(int a) { return std::sin(1.0f) + static_cast<float>(a); } }' \
+        'src/core/PlantSin\.cpp:2: .*std::sin\(1\.0f\)' '!libkr_core\.a PlantSin' 'FAIL \(1 check'
+    plant_case "sin and cos of one value, which GCC fuses into sincosf, are caught" 1 PlantSin.cpp \
+        "$sin"$'\nnamespace kr::core { float f(float x) { return std::sin(x) * std::cos(x); } }' \
+        'libkr_core\.a PlantSin\.cpp\.o sincosf'
+    plant_case "a global-qualified ::sinf of a constant is caught by the source rule" 1 PlantSin.cpp \
+        "$sin"$'\nnamespace kr::core { float f() { return ::sinf(1.0f); } }' 'src/core/PlantSin\.cpp:2: .*::sinf\(1\.0f\)'
+    plant_case "__builtin_sin of a constant is caught by the source rule" 1 PlantSin.cpp \
+        'namespace kr::core { double f() { return __builtin_sin(1.0); } }' 'src/core/PlantSin\.cpp:1: .*__builtin_sin\(1\.0\)'
+    plant_case "an unqualified sinf of a run-time value is caught by the objects (not by its name)" 1 PlantSin.cpp \
+        "$sin"$'\nnamespace kr::core { float f(float x) { return sinf(x); } }' \
+        'libkr_core\.a PlantSin\.cpp\.o sinf' '!must not call libm maths functions'
+
+    fresh ci
+    grep -v 'Hair.cpp.o *powf' "$case_dir/scripts/maths-allowlist.txt" >"$case_dir/allow.txt"
+    cp "$case_dir/allow.txt" "$case_dir/scripts/maths-allowlist.txt"
+    mcase "a Jolt reference that is not on the allowlist is caught" 1 'does not allow' 'Hair\.cpp\.o powf'
+
+    fresh ci
+    jolt_source "$case_dir" Body 'std::cos(a) + b'
+    archive "$case_dir" "$case_dir/third_party/jolt/Jolt/Fake" "$case_dir/build/ci/third_party/jolt/libJolt.a" ||
+        die "cannot compile the Jolt plant"
+    mcase "a Jolt object that is not on the allowlist and calls cosf is caught" 1 'Body\.cpp\.o cosf'
+
+    fresh ci
+    put "$case_dir/src/game/Other.cpp" <<<'namespace JPH { struct Hair { int run(); }; int Hair::run() { return 1; } }'
+    rebuild_binaries
+    mcase "Jolt's Hair in a binary is caught (R9)" 1 'kr_tests contains [0-9]+ JPH::Hair symbols'
+
+    # What must pass: our own functions with libm's names inside theirs, and the exact functions.
+    fresh ci
+    put "$case_dir/src/core/PlantLog.cpp" <<'EOF'
+#include <cstdarg>
+#include <cstdio>
+namespace kr::core {
+void logf(int level, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+void logf(int level, const char* fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    std::printf("[%d] ", level);
+    std::vprintf(fmt, args);
+    va_end(args);
+}
+} // namespace kr::core
+EOF
+    put "$case_dir/src/core/PlantLogUse.cpp" <<'EOF'
+namespace kr::core {
+void logf(int level, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+void useLog(int x)
+{
+    logf(1, "x=%d", x);
+    kr::core::logf(2, "y=%d", x);
+}
+} // namespace kr::core
+EOF
+    rebuild_core
+    mcase "kr::core::logf declared, defined and called passes (it is not libm's logf)" 0 'check-maths: PASS'
+
+    fresh ci
+    put "$case_dir/src/core/PlantDetDef.cpp" <<'EOF'
+namespace kr::core::det {
+float sin(float x) { return x - x * x * x * (1.0f / 6.0f); }
+float cos(float x) { return 1.0f - x * x * 0.5f; }
+void sinCos(float x, float& s, float& c) { s = sin(x); c = cos(x); }
+float atan2(float y, float x) { return y / (x + 1.0f); }
+float acos(float x) { return 1.5f - x; }
+float exp(float x) { return 1.0f + x; }
+} // namespace kr::core::det
+EOF
+    put "$case_dir/src/core/PlantDetUse.cpp" <<'EOF'
+namespace kr::core::det {
+float sin(float x);
+float cos(float x);
+void sinCos(float x, float& s, float& c);
+float atan2(float y, float x);
+float acos(float x);
+float exp(float x);
+} // namespace kr::core::det
+namespace kr::core {
+float useDet(float x)
+{
+    float s = 0.0f, c = 0.0f;
+    det::sinCos(x, s, c);
+    return det::sin(x) + det::cos(x) + det::atan2(x, s) + det::acos(c) + det::exp(x);
+}
+} // namespace kr::core
+EOF
+    rebuild_core
+    mcase "kr::core::det::sin, cos, sinCos, atan2, acos and exp, defined and called from another object, pass" 0 \
+        'check-maths: PASS'
+    # The case above proves something only if the object really has the mangled names undefined.
+    nm -u "$case_dir/build/ci/obj/PlantDetUse.cpp.o" | grep -q ' U _ZN2kr4core3det3sinEf' || {
+        failed=$((failed + 1))
+        echo "FAIL  maths: the det:: plant has no undefined _ZN2kr4core3det3sinEf for the gate to look at"
+    }
+
+    plant_case "std::sqrt, floor, ldexp, fabs, fmin and fmax (the exact functions) pass" 0 PlantExact.cpp \
+        "$sin"$'\nnamespace kr::core { float f(float x) { return std::sqrt(x) + std::floor(x) + std::ldexp(x, 2) +
+std::fabs(x) + std::fmin(x, 1.0f) + std::fmax(x, 2.0f); } }' 'check-maths: PASS'
+    plant_case "an unqualified sinf of a constant passes (by design: it folds to a constant on every platform)" 0 \
+        PlantFolded.cpp "$sin"$'\nnamespace kr::core { float f() { return sinf(1.0f); } }' 'check-maths: PASS'
+
+    test_flags
+}
+
+# --- the flags, part of the maths gate -------------------------------------------------------
+
+test_flags() {
+    local name edit why link
+    while IFS='|' read -r name edit why; do
+        fresh ci
+        sed -i "$edit" "$case_dir/build/ci/units.txt"
+        render_db "$case_dir"
+        mcase "flags: $name" 1 'check-maths: FAIL: compile or link flags that ADR-002 forbids' "$why"
+    done <<'EOF'
+-ffp-contract=fast on a kr_core unit|/src\/core\/CoreClean/ s/-ffp-contract=off/-ffp-contract=fast/|src/core/CoreClean\.cpp: its last -ffp-contract= must be off, but it is -ffp-contract=fast
+no -ffp-contract on a kr_sim unit|/src\/sim\/SimClean/ s/ -ffp-contract=off//|src/sim/SimClean\.cpp: its last -ffp-contract= must be off, but it is absent
+-ffp-contract=fast after =off (the last one wins)|/src\/core\/CoreClean/ s/-ffp-contract=off/-ffp-contract=off -ffp-contract=fast/|but it is -ffp-contract=fast
+-ffast-math on a kr_sim unit|/src\/sim\/SimClean/ s/ -std=c++20/ -std=c++20 -ffast-math/|src/sim/SimClean\.cpp: -ffast-math
+-mfma on a Jolt unit|/Fake\/GearConstraint/ s/ -msse4.2/ -msse4.2 -mfma/|Fake/GearConstraint\.cpp: -mfma
+-Ofast on a unit of the game|/src\/game\/main/ s/ -std=c++20/ -std=c++20 -Ofast/|src/game/main\.cpp: -Ofast
+-mavx2 and -march=native on one unit|/src\/core\/CoreClean/ s/ -Wall/ -mavx2 -march=native -Wall/|CoreClean\.cpp: -mavx2 -march=native
+-funsafe-math-optimizations on a Jolt unit|/Fake\/Body/ s/ -std=c++17/ -std=c++17 -funsafe-math-optimizations/|Fake/Body\.cpp: -funsafe-math-optimizations
+-ffinite-math-only and -fassociative-math|/Fake\/Hair/ s/ -std=c++17/ -std=c++17 -ffinite-math-only -fassociative-math/|-ffinite-math-only -fassociative-math
+-mavx512f on a Jolt unit (Jolt's USE_AVX512 is off)|/Fake\/PathConstraint/ s/ -mpopcnt/ -mpopcnt -mavx512f/|Fake/PathConstraint\.cpp: -mavx512f
+no kr_core or kr_sim unit at all|/\/src\/core\//d;/\/src\/sim\//d|no translation unit of kr_core or kr_sim
+EOF
+
+    fresh ci
+    sed -i '/src\/core\/CoreClean/ s/-ffp-contract=off/-ffp-contract=fast -ffp-contract=off/' "$case_dir/build/ci/units.txt"
+    render_db "$case_dir"
+    mcase "flags: -ffp-contract=off after =fast is fine (the last one wins)" 0 'check-maths: PASS'
+
+    for link in -ffast-math -Ofast -march=native; do
+        fresh ci
+        write_ninja "$case_dir" "$link"
+        mcase "flags: $link on a link line of build.ninja" 1 "build\.ninja, link of bin/kartrush, LINK_FLAGS: $link"
+    done
+    fresh ci
+    printf 'ninja_required_version = 1.5\n' >"$case_dir/build/ci/build.ninja"
+    mcase "flags: a build.ninja without link statements fails closed" 1 'build\.ninja has no link statement'
+    fresh ci
+    printf 'not json' >"$case_dir/build/ci/compile_commands.json"
+    mcase "flags: an unreadable compile_commands.json is 'could not run' (2), not a pass" 2 \
+        'check-maths: error: cannot read the compile flags'
+}
+
+# --- the start-up gate -----------------------------------------------------------------------
+
+icase() { # NAME STATUS REGEX...: check-initorder.sh on the case as it stands
+    run "$case_dir" ./scripts/check-initorder.sh
+    verdict "initorder: $1" "${@:2}"
+}
+
+# iplant NAME STATUS ATTRIBUTE EXTRA BODY REGEX...: a fresh case whose CPU check is
+# written and linked as given
+iplant() {
+    local name=$1 want=$2
+    fresh ci
+    cpucheck_source "$3" "$4" "$5" | put "$case_dir/src/cpucheck/CpuCheck.cpp"
+    rebuild_binaries
+    shift 5
+    icase "$name" "$want" "$@"
+}
+
+test_initorder() {
+    local ctor='__attribute__((constructor(101)))' puts='    std::puts("cpu ok");' hook='static void (*volatile hook)() = &helper; hook();'
+    fresh ci
+    icase "the constructor is first of the .init_array entries and reaches baseline code only" 0 \
+        'check-initorder: kartrush: the CPU check is first of [0-9]+ \.init_array entries' 'check-initorder: PASS'
+    iplant "the constructor attribute removed is caught" 1 '[[maybe_unused]]' '' "$puts" \
+        'first entry of \.init_array is not the CPU check\. It is: ' 'frame_dummy|_GLOBAL__sub_I'
+    iplant "only the priority removed is caught (the constructor then comes behind frame_dummy)" 1 \
+        '__attribute__((constructor))' '' "$puts" 'first entry of \.init_array is not the CPU check' \
+        '\[1\] 0x[0-9a-f]+ kr::cpucheck::\(anonymous namespace\)::requireSupportedCpuBeforeStaticInit'
+    iplant "a popcnt in code that runs before the check has passed is caught" 1 "$ctor" \
+        '__attribute__((target("popcnt"), noinline)) unsigned planted(unsigned v) { return static_cast<unsigned>(__builtin_popcount(v)); }' \
+        '    std::printf("%u", planted(7u));' 'planted\(unsigned int\) uses popcnt'
+    iplant "an indirect call before the check is caught (it cannot be followed)" 1 "$ctor" 'void helper() {}' \
+        "    $hook std::puts(\"cpu ok\");" 'makes an indirect call'
+    iplant "an indirect tail jump before the check is caught like an indirect call" 1 "$ctor" 'void helper() {}' \
+        "    std::puts(\"cpu ok\"); $hook" 'makes an indirect jump'
+
+    fresh ci
+    strip "$case_dir/build/ci/bin/kr_tests"
+    icase "a stripped binary fails closed instead of passing unread" 1 \
+        'kr_tests: the first entry of \.init_array is not the CPU check. It is: \(no symbol\)'
+
+    # Other spellings of objdump's output, made by an objdump in front on the PATH: older binutils
+    # print callq and jmpq and must still be followed; a format whose calls are not recognised at
+    # all must stop the check, not leave it walking nothing.
+    local real_objdump popcnt
+    real_objdump=$(command -v objdump)
+    mkdir -p "$work/bin"
+    popcnt='__attribute__((target("popcnt"), noinline)) unsigned planted(unsigned v) { return __builtin_popcount(v); }'
+    printf '#!/bin/sh\n%s "$@" | sed "s/\\tcall /\\tcallq /;s/\\tjmp /\\tjmpq /"\n' "$real_objdump" >"$work/bin/objdump"
+    chmod +x "$work/bin/objdump"
+    PATH="$work/bin:$PATH" iplant "callq and jmpq (older binutils) are followed too" 1 "$ctor" "$popcnt" \
+        '    std::printf("%u", planted(7u));' 'planted\(unsigned int\) uses popcnt'
+    printf '#!/bin/sh\n%s "$@" | sed "s/\\tcall /\\tinvoke /;s/\\tjmp /\\tgoto /"\n' "$real_objdump" >"$work/bin/objdump"
+    PATH="$work/bin:$PATH" iplant "an objdump whose calls are not recognised stops the check (2); the walk does not shrink" 2 \
+        "$ctor" '' "$puts" 'no call instruction was recognised'
+}
+
+# --- the orchestrator ------------------------------------------------------------------------
+
+test_check_all() {
+    project all check-all.sh
+    local d="$work/all" step
+    put "$d/scripts/stub" <<'EOF'
+#!/usr/bin/env bash
+# A step that does nothing, unless the project holds a file "fail-STEP".
+name=$(basename "$0" .sh)
+if [[ -e "$(dirname "$0")/../fail-$name" ]]; then
+    echo "stub $name: failing on purpose" >&2
+    exit 1
+fi
+if [[ "$name" == check-shaders && -e "$(dirname "$0")/../zero-shaders" ]]; then
+    echo "check-shaders: PASS (0 shaders: assets/shaders does not exist yet)"
+else
+    echo "stub $name ran"
+fi
+EOF
+    for step in bootstrap-tools check-format check-reuse check-boundaries check-maths check-initorder check-shaders \
+        build-linux build-windows test-windows; do
+        cp "$d/scripts/stub" "$d/scripts/$step.sh"
+        chmod +x "$d/scripts/$step.sh"
+    done
+    printf '#!/bin/sh\n[ "$1 $2" = "--preset ci" ] && [ -e "$(dirname "$0")/../../../fail-ci" ] && exit 1\nexit 0\n' \
+        >"$d/.tools/venv/bin/cmake"
+    printf '#!/bin/sh\nexit 0\n' >"$d/.tools/venv/bin/ctest"
+    chmod +x "$d/.tools/venv/bin/ctest"
+
+    acase() { # NAME STATUS MARKER OPTION REGEX...: check-all.sh OPTION in a project with the file MARKER
+        local name=$1 want=$2 marker=$3 option=$4
+        shift 4
+        fresh all
+        [[ -z "$marker" ]] || touch "$case_dir/$marker"
+        run "$case_dir" ./scripts/check-all.sh $option
+        verdict "check-all: $name" "$want" "$@"
+    }
+    acase "--quick runs 10 steps and stops after the shader check" 0 "" --quick \
+        'check-all --quick: 10 steps' '10  shaders +PASS' '!linux' '!windows' 'check-all: PASS: all 10 steps of --quick'
+    acase "the full run has 12 steps, the container ones included" 0 "" "" \
+        'check-all: 12 steps' '11  linux +PASS' '12  windows +PASS' 'check-all: PASS: all 12 steps passed'
+    acase "a failing step is FAIL, its log is shown, the exit status is 1, the other steps still run" 1 \
+        fail-check-format --quick ' 2  format +FAIL' ' 4  dev +PASS' '---- format failed' \
+        'stub check-format: failing on purpose' 'check-all: FAIL: 1 of 10 steps failed \(format\)'
+    acase "when the ci build fails, maths and initorder are SKIP, which is a failure too" 1 fail-ci --quick \
+        ' 6  ci +FAIL' ' 8  maths +SKIP +- +needs ci' ' 9  initorder +SKIP' '10  shaders +PASS' \
+        'check-all: FAIL: 1 of 10 steps failed \(ci\), 2 skipped \(maths initorder\)'
+    acase "when the tools cannot be installed, everything that needs them is SKIP" 1 fail-bootstrap-tools --quick \
+        ' 1  bootstrap-tools +FAIL' ' 2  format +SKIP' ' 5  asan +SKIP' ' 7  boundaries +PASS' \
+        '7 skipped \(format reuse dev asan ci maths initorder\)'
+    acase "a gate that passed because it had nothing to check says so in the table" 0 zero-shaders --quick \
+        '10  shaders +PASS .*checked nothing \(0 shaders\)'
+    acase "an unknown option is a usage error" 2 "" --bogus 'usage: scripts/check-all\.sh'
+}
+
+test_format
+test_reuse
+test_boundaries
+test_shaders
+test_ci_template
+test_maths
+test_initorder
+test_check_all
+
+printf '\ntest-gates: %d cases behaved, %d did not, %d skipped\n' "$passed" "$failed" "$skipped"
+((failed == 0 && skipped == 0))

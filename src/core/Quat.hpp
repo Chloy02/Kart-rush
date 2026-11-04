@@ -8,6 +8,7 @@
 #include "core/Vec3.hpp"
 
 #include <cmath>
+#include <type_traits>
 
 namespace kr::core {
 
@@ -16,14 +17,18 @@ namespace kr::core {
 // towards the origin.
 //
 // rotate() and conjugate() as an inverse expect a unit quaternion. Each product rounds, so a
-// long chain of them drifts from unit length by about one ulp per step: call normalized() now
-// and then, for example once per tick.
+// long chain of them drifts from unit length by about one ulp per step: renormalise with
+// q = normalized(q), for example once per tick.
 struct Quat {
     float x = 0.0f, y = 0.0f, z = 0.0f, w = 1.0f;
 };
 
+// ADR-002 rule 1: Quat sits inside sim structs that rollback copies and the state hash covers,
+// so it must stay four floats and nothing else: 16 bytes, no padding, trivially copyable.
+static_assert(sizeof(Quat) == 16 && std::is_trivially_copyable_v<Quat>);
+
 // Hamilton product. As with matrices, a * b applies b first and then a.
-constexpr Quat operator*(Quat a, Quat b)
+[[nodiscard]] constexpr Quat operator*(Quat a, Quat b)
 {
     return {
         a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
@@ -34,7 +39,7 @@ constexpr Quat operator*(Quat a, Quat b)
 }
 
 // The inverse rotation, for a unit quaternion: same angle about the opposite axis.
-constexpr Quat conjugate(Quat q)
+[[nodiscard]] constexpr Quat conjugate(Quat q)
 {
     return {-q.x, -q.y, -q.z, q.w};
 }
@@ -42,7 +47,7 @@ constexpr Quat conjugate(Quat q)
 // q scaled to unit length. A quaternion with no orientation gives the identity, never NaN: the
 // zero quaternion, a NaN or infinite component, or a squared norm that overflows or underflows
 // (as for Vec3). A NaN rotation would otherwise poison every pose built on it.
-inline Quat normalized(Quat q)
+[[nodiscard]] inline Quat normalized(Quat q)
 {
     const float len = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
     if (!std::isfinite(len) || len == 0.0f) {
@@ -53,7 +58,7 @@ inline Quat normalized(Quat q)
 
 // q v q^-1 for a unit q, written as v + w t + u x t with u = (x, y, z) and t = 2 u x v. That
 // is two cross products, with no rotation matrix to build.
-constexpr Vec3 rotate(Quat q, Vec3 v)
+[[nodiscard]] constexpr Vec3 rotate(Quat q, Vec3 v)
 {
     const Vec3 u{q.x, q.y, q.z};
     const Vec3 t = 2.0f * cross(u, v);

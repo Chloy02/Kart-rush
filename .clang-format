@@ -13,6 +13,8 @@ BraceWrapping:
   AfterFunction: true
 PointerAlignment: Left
 NamespaceIndentation: None
+# doctest's TEST_SUITE opens a namespace, so its body is not indented either.
+NamespaceMacros: [TEST_SUITE]
 AllowShortFunctionsOnASingleLine: Inline
 SortIncludes: CaseSensitive
 IncludeBlocks: Regroup

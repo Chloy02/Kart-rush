@@ -14,6 +14,13 @@ path = "CMakePresets.json"
 SPDX-FileCopyrightText = "2026 Kart Rush contributors"
 SPDX-License-Identifier = "CC0-1.0"
 
+# Test fixtures are data (hash lists, JSON) and not all of them have room for a comment, so the whole
+# directory has one licence. The ones that do have room, such as detmath-golden.txt, carry the same tag.
+[[annotations]]
+path = "tests/fixtures/**"
+SPDX-FileCopyrightText = "2026 Kart Rush contributors"
+SPDX-License-Identifier = "CC0-1.0"
+
 # The owner's editor settings.
 [[annotations]]
 path = ".vscode/**"

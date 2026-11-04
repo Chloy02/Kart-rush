@@ -28,6 +28,7 @@ constexpr int32_t kInt32Max = std::numeric_limits<int32_t>::max();
 
 } // namespace
 
+TEST_SUITE("core/rng") {
 // The reference values below were produced outside the repository by the upstream pcg_basic.c (pcg-c-basic) for the
 // raw generator, and by Lemire's published "nearly divisionless" algorithm run over its output for the bounded
 // draws. They pin the exact stream, so replays and snapshots recorded today stay valid if the code is reworked.
@@ -135,7 +136,8 @@ TEST_CASE("nextBelow is unbiased for a bound that does not divide 2^32")
     constexpr uint32_t kBound = 3u << 30u;
     constexpr int kDraws = 60000;
     constexpr int kPerBucket = kDraws / 3; // exact: the draws divide evenly into three buckets
-    std::array<int, 4> thirds{}; // v >> 30u is at most 3 for any uint32_t, so a bad result cannot index out of range
+    // v >> 30u is at most 3 for any uint32_t, so a bad result cannot index out of range
+    std::array<int, 4> thirds{};
     std::array<int, 3> residues{};
     Rng rng(99, 3);
     for (int i = 0; i < kDraws; ++i) {
@@ -332,3 +334,4 @@ TEST_CASE("fromRaw makes an even increment odd")
     }
     CHECK(mismatches == 0);
 }
+} // TEST_SUITE("core/rng")

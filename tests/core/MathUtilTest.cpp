@@ -2,26 +2,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/MathUtil.hpp"
 
-#include "MathTestSupport.hpp"
+#include "support/MathTestSupport.hpp"
 
 #include <cmath>
 #include <doctest/doctest.h>
 #include <initializer_list>
 
 using namespace kr::core;
-using namespace kr::core::mathtest;
+using namespace kr::test;
 
 // Compile-time checks: if a function loses its constexpr, the build stops here.
 static_assert(clamp(5.0f, 0.0f, 10.0f) == 5.0f);
 static_assert(lerp(0.0f, 10.0f, 0.5f) == 5.0f);
+static_assert(kHalfPi == 0.5f * kPi);
 static_assert(kTwoPi == 2.0f * kPi);
 
+TEST_SUITE("core/mathutil") {
 TEST_CASE("kPi is pi to float precision and kTwoPi is twice it")
 {
     // The nearest float to pi is within half an ulp (6e-8 at this magnitude) of it.
     CHECK(std::fabs(static_cast<double>(kPi) - 3.14159265358979323846) < 1e-7);
     CHECK(kTwoPi == 2.0f * kPi);
     CHECK(std::fabs(static_cast<double>(kTwoPi) - 6.28318530717958647692) < 2e-7);
+}
+
+TEST_CASE("kHalfPi is half of kPi, and so is pi / 2 to float precision")
+{
+    // Halving is exact, so the value is the same one det::atan2 and det::acos have always used.
+    CHECK(kHalfPi == 0.5f * kPi);
+    CHECK(std::fabs(static_cast<double>(kHalfPi) - 1.57079632679489661923) < 1e-7);
 }
 
 TEST_CASE("clamp limits a value to [lo, hi]")
@@ -80,3 +89,4 @@ TEST_CASE("lerp propagates NaN")
     CHECK(std::isnan(lerp(0.0f, 1.0f, kNaN)));
     CHECK(std::isnan(lerp(kNaN, 1.0f, 0.5f)));
 }
+} // TEST_SUITE("core/mathutil")

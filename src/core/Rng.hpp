@@ -38,13 +38,13 @@ class Rng {
     float nextFloat01();
 
     // The generator's two words, the same ones as the reference's pcg32_random_t, for snapshots and state hashes.
-    uint64_t state() const { return state_; }
-    uint64_t increment() const { return inc_; }
+    [[nodiscard]] uint64_t state() const { return state_; }
+    [[nodiscard]] uint64_t increment() const { return inc_; }
 
     // Restores a generator from the words state() and increment() returned. PCG requires an odd increment: an even one
     // shortens the generator's period. A real snapshot already has an odd one, so only a corrupt or hostile snapshot is
     // changed here, by setting the low bit.
-    static Rng fromRaw(uint64_t state, uint64_t increment);
+    [[nodiscard]] static Rng fromRaw(uint64_t state, uint64_t increment);
 
   private:
     Rng() = default; // for fromRaw only: a generator nobody seeded would have an even increment

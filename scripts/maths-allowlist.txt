@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Kart Rush contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The only libm references that Jolt's objects may have (ADR-002, simulation rule
+# 3), read by scripts/check-maths.sh. One "OBJECT SYMBOL" pair per line: OBJECT is
+# the object file's name as it appears in libJolt.a, SYMBOL the function it calls.
+# A reference that is not listed here fails the gate.
+#
+# Re-check the whole list on every Jolt upgrade: the gate reports an entry that no
+# longer matches anything, and fails on any new reference.
+
+# C requires fmod to be exact, so these cannot differ between libms. They are
+# linked in through RegisterTypes (which names these classes) but we never call
+# them.
+GearConstraint.cpp.o            fmodf
+PathConstraint.cpp.o            fmodf
+RackAndPinionConstraint.cpp.o   fmodf
+SkeletalAnimation.cpp.o         fmodf
+TrackedVehicleController.cpp.o  fmodf
+WheeledVehicleController.cpp.o  fmodf
+
+# Jolt compiles its hair simulation unconditionally (ruling R9). expf and powf are
+# not exact, so nothing of Hair may ever reach our binaries: check-maths.sh also
+# fails if any JPH::Hair symbol is in kartrush, kartrush-server or kr_tests.
+Hair.cpp.o                      expf
+Hair.cpp.o                      powf

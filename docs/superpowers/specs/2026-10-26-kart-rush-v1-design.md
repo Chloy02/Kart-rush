@@ -148,7 +148,7 @@ Deferred to v1.1: a multi-level fort with a moat.
 
 | Milestone | Delivers | Check at the end |
 |---|---|---|
-| **M0 Foundations** | Repo, CMake presets, vendored deps (from S0), `core`, doctest, `check-all.sh`; Linux, MinGW and Wine pipelines green from day one | `check-all.sh` passes in both containers |
+| **M0 Foundations** (done 2026-11-04) | Repo, CMake presets, vendored deps (from S0), `core`, doctest, `check-all.sh`; Linux, MinGW and Wine pipelines green from day one | `check-all.sh` passes in both containers |
 | **M1 Headless sim + netcode skeleton** | `sim-world`, `sim-kart` (from S1), `net-model`, the loopback transport, `net-server`, `net-client` | **8 scripted karts play through `MatchServer` and predicted clients over loopback with injected 150 ms latency and loss.** Determinism and rollback-with-quantisation tests pass; `--handling-test` output is pinned. **Step p95 ≤ 100 µs on S1's dense-deck scenario** (S1 measured 113 µs). |
 | **M2 First playable** | Window, arena and kart rendering, camera, input, minimal HUD; practice through the local server thread + loopback | **You drive around Proving Grounds;** R1's frame budget holds on your laptop |
 | **M3 Combat** | `sim-match`: HP, loot boxes, Stinger, Tri-Rockets, Pocket Mines, Spike Ring; respawn, scoring, 3-min FFA; event ledger; full HUD; particles; first sound effects | A full match against idle karts; event and confirmation tests |

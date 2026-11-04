@@ -25,6 +25,18 @@ The directories are `raylib/`, `jolt/`, `enet/`, `recastnavigation/` and `doctes
   - raylib and Jolt use their own CMake files (`raylib/CMakeLists.txt` and `jolt/Build/CMakeLists.txt`).
   - ENet, Recast, Detour and doctest are built from our own source-glob targets. Recast's own CMake forces `-Werror` and `-g`, so it is never used.
 
+## Toolchains
+
+These are the compilers and tools inside the build images, recorded on 2026-11-04 from the cached images (ADR-005). The Dockerfiles pin each base image by digest, but install packages without versions, so a fresh image build can bring newer ones. Package versions get pinned before the first release.
+
+| Image | Base | Toolchain |
+|---|---|---|
+| `kartrush-build:1` (`packaging/linux/Dockerfile`) | AlmaLinux 8 | `gcc-toolset-13-gcc` 13.3.1-2.2.el8_10, cmake 3.26.5, ninja-build 1.8.2 |
+| `kartrush-win-build:1` (`packaging/windows/Dockerfile`) | Ubuntu 24.04 | `g++-mingw-w64-x86-64-posix` 13.2.0-6ubuntu1+26.1, `mingw-w64-x86-64-dev` 11.0.1, cmake 3.28.3, ninja 1.11.1, glslang-tools 15.1.0 |
+| `kartrush-wine-test:1` (`packaging/wine-test/Dockerfile`) | Ubuntu 24.04 | wine64 9.0 |
+
+Host builds (the `dev`, `asan` and `ci` presets) use the developer's own GCC 13 or newer, with the pinned CMake, Ninja, REUSE, clang-format and clang-tidy from `scripts/bootstrap-tools.sh`.
+
 ## Updating a dependency
 
 1. Download the new tarball with `curl -sSfL` into an empty directory outside the repository, and record its `sha256sum`.

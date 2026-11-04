@@ -12,30 +12,46 @@ Kart Rush (a working title) is an original 3D kart-battle arena game for native 
 
 It is written in C++20 on [raylib](https://www.raylib.com), [Jolt Physics](https://github.com/jrouwe/JoltPhysics), [ENet](https://github.com/lsalzman/enet) and [Recast/Detour](https://github.com/recastnavigation/recastnavigation). Every dependency is vendored in `third_party/` and builds offline.
 
-**Status: milestone M0 (foundations).** The game (`kartrush`) and the dedicated server (`kartrush-server`) are stubs that answer `--version` and `--help`. The game modes and the other commands below arrive during M0 and in later milestones.
+**Status: milestone M0 (foundations) is complete; M1 (the headless simulation and netcode skeleton) is next.** The game (`kartrush`) and the dedicated server (`kartrush-server`) are stubs that answer `--version` and `--help`.
 
 ## Build, test and run
 
-You need a C++20 compiler (GCC 13 or newer), Python 3 with `venv`, and the X11 and OpenGL development headers. The pinned CMake, Ninja, REUSE, clang-format and clang-tidy are installed into `.tools/venv`, so nothing else goes on your system:
+**You need:**
+- a C++20 compiler (GCC 13 or newer);
+- Python 3 with `venv`;
+- the X11 and OpenGL development headers;
+- for the container pipelines, Docker;
+- for `check-all.sh`, also bash 4.4+, GNU coreutils/awk/sed/find, binutils (`nm`, `readelf`, `objdump`) and rsync.
+
+The pinned CMake, Ninja, REUSE, clang-format and clang-tidy are installed into `.tools/venv`, so nothing else goes on your system:
 
 ```sh
 ./scripts/bootstrap-tools.sh               # one time; safe to re-run
 export PATH="$PWD/.tools/venv/bin:$PATH"   # use the pinned tools in this shell
 ```
 
-The project's commands:
+**Works today:**
 
 ```sh
-./run.sh                                   # build (RelWithDebInfo) and play; bootstraps pinned cmake/ninja
+./run.sh                                   # build (RelWithDebInfo) and start kartrush, a stub in M0
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
-./scripts/check-all.sh                     # pre-merge gate: tests, maths/include checks, shaders,
-                                           # Linux + MinGW container builds, Wine tests, server and netem tests
-./scripts/build-all.sh                     # AppImage, .deb, tarball, Windows zip, SHA256SUMS
-./build/dev/bin/kartrush --handling-test   # handling numbers as JSON
-./build/dev/bin/kartrush --sim-match --bots 8 --seconds 180   # headless soak, JSON stats
-./build/dev/bin/kartrush --script FILE --telemetry FILE       # automated play-tests (HillRush style)
-./build/dev/bin/kartrush-server --port 47831 --arenas lava-isle,sky-docks --bots fill
+./scripts/check-all.sh                     # the quality gate: format, REUSE, dev/asan/ci builds and tests,
+                                           # layering, determinism, init order, shaders, and both pipelines below
+./scripts/check-all.sh --quick             # the same without the two container pipelines
+./scripts/test-gates.sh                    # self-test of the gates; run it after editing any check script
+./scripts/build-linux.sh                   # AlmaLinux 8 container: portable release build (glibc ≤ 2.28) + tests
+./scripts/build-windows.sh && ./scripts/test-windows.sh   # MinGW cross-build, then the tests under Wine
+```
+
+**Planned (see the milestone table in the spec):**
+
+```sh
+./build/dev/bin/kartrush --handling-test   # M1: handling numbers as JSON
+./build/dev/bin/kartrush --sim-match --bots 8 --seconds 180   # M1: headless soak, JSON stats
+./build/dev/bin/kartrush --script FILE --telemetry FILE       # later: automated play-tests (HillRush style)
+./build/dev/bin/kartrush-server --port 47831 --arenas lava-isle,sky-docks --bots fill   # later: the server
+./scripts/build-all.sh                     # release packaging: AppImage, .deb, tarball, Windows zip, SHA256SUMS
 ```
 
 Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/bin/`:

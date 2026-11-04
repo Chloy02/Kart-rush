@@ -221,7 +221,7 @@ Produces the link-proof functions, which later milestones delete. Each header co
 |---|---|---|
 | `dev` | RelWithDebInfo | `KR_WERROR=OFF` |
 | `ci` | RelWithDebInfo | `KR_WERROR=ON` |
-| `asan` | Debug | `KR_SANITIZE=ON` (`-fsanitize=address,undefined -fno-omit-frame-pointer`) |
+| `asan` | Debug | `KR_SANITIZE=ON` (`-fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer`; a report fails the run even when `kr_tests` is started directly) |
 | `release` | Release | `KR_WERROR=ON`, `KR_STATIC_RUNTIME=ON` |
 | `mingw-release` | Release | toolchain file, `KR_WERROR=ON` |
 
@@ -480,7 +480,7 @@ using LogSink = void (*)(LogLevel, std::string_view message);
 void setLogSink(LogSink sink);            // nullptr -> default stderr sink "[INFO] message"
 void setMinLogLevel(LogLevel level);
 void logMessage(LogLevel level, const char* fmt, ...) __attribute__((format(printf, 2, 3)));   // not logf: that is libm's name
-// LOG_DEBUG/LOG_INFO/LOG_WARN/LOG_ERROR(fmt, ...) macros, as in HillRush
+// KR_LOG_DEBUG/KR_LOG_INFO/KR_LOG_WARN/KR_LOG_ERROR(fmt, ...) macros, as in HillRush but prefixed: raylib's TraceLogLevel enumerators are named LOG_*
 
 struct PathsEnv { std::optional<std::string> xdgDataHome, xdgConfigHome, home; };
 PathsEnv currentPathsEnv();                                   // reads the environment (POSIX)
@@ -502,7 +502,7 @@ bool writeFileAtomically(const std::filesystem::path& path, std::string_view byt
     - `XDG_DATA_HOME = "rel/dir"` → the same `HOME` fallback, because a relative path is ignored;
     - the same three cases for `userConfigDir` with `.config`.
   - **Atomic write:** `writeFileAtomically` into a fresh temp directory named `kr-tëst-Zoë-<random>`, then read back byte-equal; overwrite keeps the new content. This runs on Linux **and under Wine**, and covers Review Focus 2.
-  - **Logging:** with a capture sink, `LOG_WARN("x=%d", 7)` delivers `(Warn, "x=7")`; with `setMinLogLevel(Error)`, `LOG_INFO` delivers nothing.
+  - **Logging:** with a capture sink, `KR_LOG_WARN("x=%d", 7)` delivers `(Warn, "x=7")`; with `setMinLogLevel(Error)`, `KR_LOG_INFO` delivers nothing.
 - [ ] **Step 2: Confirm red.**
 - [ ] **Step 3: Implement.** Windows paths use `std::filesystem::path` built from `wchar_t` (no narrow `getenv("APPDATA")`), and link `shell32` and `ole32` on Windows.
 - [ ] **Step 4: Confirm green** in dev, ASan, the Linux container and Wine (in the task's copy). `wine-results.txt` must show the non-ASCII test passing.
@@ -593,8 +593,11 @@ Sequential, in the project tree, after Tasks 2–7 are integrated.
 
 - [ ] **Step 1:** Run `./scripts/check-all.sh` (full) in the project. Expected: every step passes.
 - [ ] **Step 2:** Update `CHANGELOG.md` with `## [0.1.0] - <date>`, listing under *Added*: the project skeleton, the core library, the build pipelines and the gates. Update `docs/README.md` (M0 done) and the spec's milestone table.
-- [ ] **Step 3:** Run a whole-milestone code review (superpowers:requesting-code-review) over every file M0 created, and fix its findings.
+- [ ] **Step 3:** Run a whole-milestone code review over every file M0 created, and fix its findings.
+  - Give the reviewer the Changed files list instead of a commit range.
+  - Skip any skill step that runs git: superpowers:requesting-code-review starts with `git rev-parse`.
 - [ ] **Step 4:** Hand-over to the owner:
   - the complete **Changed files** list for M0;
   - the `check-all.sh` summary;
+  - **before the first `git add`,** the owner creates `.gitignore` with at least `/build/`, `/.tools/` and `/scripts/env/`. The tree holds about 1.8 GB of build output and tools, and agents may not create git files (M0 milestone review, I3);
   - the suggestion that the owner commits and tags `v0.1.0` (the owner does all version control).

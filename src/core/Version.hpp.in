@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // CMake generates core/Version.hpp from this file into the build tree. The
-// values come from CMakeLists.txt (KR_PRODUCT_NAME, KR_PRODUCT_ID and
-// project(VERSION)), so each is set in exactly one place.
+// values come from CMakeLists.txt (KR_PRODUCT_NAME, KR_PRODUCT_ID,
+// KR_PRODUCT_FOLDER and project(VERSION)), so each is set in exactly one place.
 #pragma once
 
 #include <string>
@@ -13,9 +13,11 @@ namespace kr::core {
 
 inline constexpr std::string_view kProductName = "@KR_PRODUCT_NAME@";
 inline constexpr std::string_view kProductId = "@KR_PRODUCT_ID@";
+// The player's data folder inside %APPDATA% on Windows (PathsWindows.cpp); POSIX uses kProductId.
+inline constexpr std::string_view kProductFolder = "@KR_PRODUCT_FOLDER@";
 inline constexpr std::string_view kVersion = "@PROJECT_VERSION@";
 
 // "Kart Rush 0.1.0": what --version prints.
-std::string versionLine();
+[[nodiscard]] std::string versionLine();
 
 } // namespace kr::core

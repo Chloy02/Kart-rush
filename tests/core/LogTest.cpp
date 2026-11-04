@@ -102,11 +102,12 @@ class StderrCapture {
 
 } // namespace
 
-TEST_CASE("LOG_WARN formats its arguments and delivers the level with the text")
+TEST_SUITE("core/log") {
+TEST_CASE("KR_LOG_WARN formats its arguments and delivers the level with the text")
 {
     const CaptureLog capture;
 
-    LOG_WARN("x=%d", 7);
+    KR_LOG_WARN("x=%d", 7);
 
     REQUIRE(captured.size() == 1);
     CHECK(captured[0].level == LogLevel::Warn);
@@ -117,10 +118,10 @@ TEST_CASE("each log macro delivers its own level")
 {
     const CaptureLog capture;
 
-    LOG_DEBUG("d");
-    LOG_INFO("i");
-    LOG_WARN("w");
-    LOG_ERROR("e");
+    KR_LOG_DEBUG("d");
+    KR_LOG_INFO("i");
+    KR_LOG_WARN("w");
+    KR_LOG_ERROR("e");
 
     REQUIRE(captured.size() == 4);
     CHECK(captured[0].level == LogLevel::Debug);
@@ -137,8 +138,8 @@ TEST_CASE("printf conversions work, and a percent sign in an argument is not a c
 {
     const CaptureLog capture;
 
-    LOG_INFO("%s: %d%% of %5.2f", "load", 50, 3.14159);
-    LOG_INFO("%s", "100%d");
+    KR_LOG_INFO("%s: %d%% of %5.2f", "load", 50, 3.14159);
+    KR_LOG_INFO("%s", "100%d");
 
     REQUIRE(captured.size() == 2);
     CHECK(captured[0].message == "load: 50% of  3.14");
@@ -153,12 +154,12 @@ TEST_CASE("messages below the minimum level are not delivered")
     {
         setMinLogLevel(LogLevel::Error);
 
-        LOG_DEBUG("a");
-        LOG_INFO("b");
-        LOG_WARN("c");
+        KR_LOG_DEBUG("a");
+        KR_LOG_INFO("b");
+        KR_LOG_WARN("c");
         CHECK(captured.empty());
 
-        LOG_ERROR("d");
+        KR_LOG_ERROR("d");
         REQUIRE(captured.size() == 1);
         CHECK(captured[0].level == LogLevel::Error);
         CHECK(captured[0].message == "d");
@@ -167,9 +168,9 @@ TEST_CASE("messages below the minimum level are not delivered")
     {
         setMinLogLevel(LogLevel::Warn);
 
-        LOG_INFO("dropped");
-        LOG_WARN("kept");
-        LOG_ERROR("kept too");
+        KR_LOG_INFO("dropped");
+        KR_LOG_WARN("kept");
+        KR_LOG_ERROR("kept too");
 
         REQUIRE(captured.size() == 2);
         CHECK(captured[0].message == "kept");
@@ -178,9 +179,9 @@ TEST_CASE("messages below the minimum level are not delivered")
     SUBCASE("the minimum can be lowered again")
     {
         setMinLogLevel(LogLevel::Error);
-        LOG_DEBUG("dropped");
+        KR_LOG_DEBUG("dropped");
         setMinLogLevel(LogLevel::Debug);
-        LOG_DEBUG("kept");
+        KR_LOG_DEBUG("kept");
 
         REQUIRE(captured.size() == 1);
         CHECK(captured[0].message == "kept");
@@ -200,7 +201,7 @@ TEST_CASE("messages of any length are delivered whole")
         const std::string text(length, 'a');
         captured.clear();
 
-        LOG_INFO("%s", text.c_str());
+        KR_LOG_INFO("%s", text.c_str());
 
         REQUIRE(captured.size() == 1);
         CHECK(captured[0].message.size() == length);
@@ -212,16 +213,16 @@ TEST_CASE("messages of any length are delivered whole")
 TEST_CASE("a message that cannot be formatted is delivered with a note, not dropped")
 {
     const CaptureLog capture;
-    // %ls with a character the locale cannot encode is what makes vsnprintf fail. This program never calls setlocale,
-    // so it runs in the "C" locale, where only ASCII can be encoded. A C library that copes with it has nothing to
-    // test.
+    // %ls with a character the locale cannot encode is what makes vsnprintf fail. This program never calls
+    // setlocale, so it runs in the "C" locale, where only ASCII can be encoded. A C library that copes with it has
+    // nothing to test.
     char probe[16];
     if (std::snprintf(probe, sizeof probe, "%ls", L"\x1F600") >= 0) {
         MESSAGE("this C library encodes the character, so no message can fail to format here");
         return;
     }
 
-    LOG_WARN("%ls", L"\x1F600");
+    KR_LOG_WARN("%ls", L"\x1F600");
 
     REQUIRE(captured.size() == 1);
     CHECK(captured[0].level == LogLevel::Warn);
@@ -234,12 +235,13 @@ TEST_CASE("the default sink writes [LEVEL] message lines to standard error")
     setLogSink(nullptr); // nullptr selects the default sink again, whatever was installed
     StderrCapture standardError;
 
-    LOG_DEBUG("d %d", 1);
-    LOG_INFO("hello");
-    LOG_WARN("w");
-    LOG_ERROR("e");
+    KR_LOG_DEBUG("d %d", 1);
+    KR_LOG_INFO("hello");
+    KR_LOG_WARN("w");
+    KR_LOG_ERROR("e");
 
     CHECK(standardError.text() == "[DEBUG] d 1\n[INFO] hello\n[WARN] w\n[ERROR] e\n");
     CHECK(captured.empty()); // the sink installed by CaptureLog really was replaced
 }
 #endif
+} // TEST_SUITE("core/log")

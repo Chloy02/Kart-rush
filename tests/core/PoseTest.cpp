@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/Pose.hpp"
 
-#include "MathTestSupport.hpp"
+#include "support/MathTestSupport.hpp"
 
 #include <cmath>
 #include <cstdint>
 #include <doctest/doctest.h>
 
 using namespace kr::core;
-using namespace kr::core::mathtest;
+using namespace kr::test;
 
 namespace {
 
@@ -77,6 +77,7 @@ float maxAbsDiff(Vec3 a, Vec3 b)
 static_assert(apply(Pose{Vec3{10, 20, 30}, Quat{0, 1, 0, 0}}, Vec3{1, 2, 3}) == Vec3{9, 22, 27});
 static_assert(inverse(Pose{}).position == Vec3{});
 
+TEST_SUITE("core/pose") {
 TEST_CASE("a default Pose is the identity")
 {
     const Vec3 p{1.5f, -2.5f, 3.5f};
@@ -179,3 +180,4 @@ TEST_CASE("apply propagates NaN instead of hiding it")
     CHECK(hasNaN(apply(Pose{Vec3{}, Quat{kNaN, 0, 0, 1}}, Vec3{1, 2, 3})));
     CHECK(hasNaN(apply(Pose{}, Vec3{1, kNaN, 3})));
 }
+} // TEST_SUITE("core/pose")

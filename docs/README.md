@@ -8,8 +8,8 @@ An original 3D online kart-battle arena game in the style of Smash Karts. It is 
 - ADR-001 waits on R1's real-GPU run with the owner; R1's off-screen checks passed.
 - ADR-007 (licensing) is **accepted:** GPL-3.0-or-later.
 - The v1 spec is **approved.**
-- **M0 (foundations) is in progress:** its tasks are integrated except the gate scripts, which are in a review-fix round.
-- **The M1 plan is adopted** and starts when M0 closes.
+- **M0 (foundations) is done** (2026-11-04): every task is integrated, and `./scripts/check-all.sh` passes all 12 steps.
+- **M1 is next:** its plan is adopted.
 
 ## Research
 
@@ -30,8 +30,8 @@ An original 3D online kart-battle arena game in the style of Smash Karts. It is 
 
 | Plan | Status |
 |---|---|
-| [M0: foundations](superpowers/plans/2026-10-26-m0-foundations.md): skeleton, core library, build pipelines, gates | **In progress** |
-| [M1: headless sim and netcode skeleton](superpowers/plans/2026-11-04-m1-sim-and-netcode.md): 29 tasks in 8 waves, loopback netcode with injected latency and loss | **Adopted** 2026-11-04, after three adversarial review cycles; starts when M0 closes |
+| [M0: foundations](superpowers/plans/2026-10-26-m0-foundations.md): skeleton, core library, build pipelines, gates | **Done** 2026-11-04 |
+| [M1: headless sim and netcode skeleton](superpowers/plans/2026-11-04-m1-sim-and-netcode.md): 29 tasks in 8 waves, loopback netcode with injected latency and loss | **Adopted** 2026-11-04, after three adversarial review cycles; next |
 
 ## Decisions
 

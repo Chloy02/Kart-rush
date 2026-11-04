@@ -10,6 +10,9 @@ project(kartrush VERSION 0.1.0 LANGUAGES C CXX)
 # The product's names, set once: Version.hpp (and later the packaging) read them.
 set(KR_PRODUCT_NAME "Kart Rush")
 set(KR_PRODUCT_ID "kartrush")
+# The player's data folder inside %APPDATA% on Windows: capitalised and without a space, unlike the
+# name and the id. ASCII only, because PathsWindows.cpp makes a path from it as a narrow string.
+set(KR_PRODUCT_FOLDER "KartRush")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,8 +30,15 @@ option(KR_STATIC_RUNTIME "Link libstdc++ and libgcc statically (portable Linux b
 
 if(KR_SANITIZE)
     # Set before the dependencies are added, so third-party code is instrumented too.
-    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
-    add_link_options(-fsanitize=address,undefined)
+    #  - GCC's UBSan checks recover by default: a report is printed, the process carries on and exits 0.
+    #    -fno-sanitize-recover=all makes any report fatal, so a direct run of build/asan/bin/kr_tests is a
+    #    gate on its own, whatever the test preset's UBSAN_OPTIONS say and whether or not the log is read.
+    #  - float-cast-overflow is not in GCC's "undefined" group. A float converted to an integer type that
+    #    cannot hold it is undefined behaviour, and the simulation's quantisation and tick arithmetic
+    #    convert floats to integers all the time.
+    add_compile_options(-fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all
+                        -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined,float-cast-overflow)
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
@@ -141,7 +151,9 @@ enable_testing()
 file(GLOB_RECURSE KR_TEST_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tests/*.cpp")
 add_executable(kr_tests ${KR_TEST_SOURCES})
 target_link_libraries(kr_tests PRIVATE kr_net kr_bots kr_cpucheck kr_game_proof doctest)
-target_compile_definitions(kr_tests PRIVATE KR_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
+# tests/ is on the include path, so that any test includes the shared helpers as "support/<Name>.hpp".
+target_include_directories(kr_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+target_compile_definitions(kr_tests PRIVATE KR_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures")
 kr_configure_executable(kr_tests)
 
 # One CTest test per test file, named after it (for example core/VersionTest),

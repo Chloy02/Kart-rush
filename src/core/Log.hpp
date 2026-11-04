@@ -34,9 +34,10 @@ void logMessage(LogLevel level, const char* fmt, ...) __attribute__((format(prin
 
 } // namespace kr::core
 
-// What the rest of the code calls: LOG_INFO("loaded %d karts", count). The format string is checked against its
-// arguments at compile time.
-#define LOG_DEBUG(...) ::kr::core::logMessage(::kr::core::LogLevel::Debug, __VA_ARGS__)
-#define LOG_INFO(...) ::kr::core::logMessage(::kr::core::LogLevel::Info, __VA_ARGS__)
-#define LOG_WARN(...) ::kr::core::logMessage(::kr::core::LogLevel::Warn, __VA_ARGS__)
-#define LOG_ERROR(...) ::kr::core::logMessage(::kr::core::LogLevel::Error, __VA_ARGS__)
+// What the rest of the code calls: KR_LOG_INFO("loaded %d karts", count). The format string is checked against its
+// arguments at compile time. The KR_ prefix keeps these names apart from raylib.h's global TraceLogLevel enumerators
+// (LOG_DEBUG, LOG_INFO, LOG_WARNING, LOG_ERROR), which every game file sees beside this header (ADR-001).
+#define KR_LOG_DEBUG(...) ::kr::core::logMessage(::kr::core::LogLevel::Debug, __VA_ARGS__)
+#define KR_LOG_INFO(...) ::kr::core::logMessage(::kr::core::LogLevel::Info, __VA_ARGS__)
+#define KR_LOG_WARN(...) ::kr::core::logMessage(::kr::core::LogLevel::Warn, __VA_ARGS__)
+#define KR_LOG_ERROR(...) ::kr::core::logMessage(::kr::core::LogLevel::Error, __VA_ARGS__)

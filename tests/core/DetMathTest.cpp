@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/DetMath.hpp"
 
-#include "MathTestSupport.hpp"
 #include "core/FpEnv.hpp"
 #include "core/Hash.hpp"
 #include "core/MathUtil.hpp"
+#include "support/MathTestSupport.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
@@ -30,7 +29,7 @@
 #endif
 
 using namespace kr::core;
-using namespace kr::core::mathtest;
+using namespace kr::test;
 
 // The header says kSinCosMaxArg is the last whole number below 65535.5 quadrants of pi/2, the most the reduction can
 // take. Both bounds are worked out here in double, independently of the code.
@@ -38,19 +37,6 @@ static_assert(static_cast<double>(det::kSinCosMaxArg) < 65535.5 * 1.570796326794
 static_assert(static_cast<double>(det::kSinCosMaxArg) + 1.0 > 65535.5 * 1.5707963267948966);
 
 namespace {
-
-constexpr float kHalfPi = 0.5f * kPi;
-constexpr uint32_t kSignBit = 0x80000000u;
-
-uint32_t bitsOf(float v) noexcept
-{
-    return std::bit_cast<uint32_t>(v);
-}
-
-float fromBits(uint32_t bits) noexcept
-{
-    return std::bit_cast<float>(bits);
-}
 
 // The quiet NaN 0x7FC00000, which the header promises for every NaN result.
 bool isCanonicalNaN(float v)
@@ -104,6 +90,7 @@ float atan2Coordinate(int i)
 
 } // namespace
 
+TEST_SUITE("core/detmath") {
 // ---------------------------------------------------------------------------------------------------------------
 // Accuracy, against the C library's answer in long double
 // ---------------------------------------------------------------------------------------------------------------
@@ -319,9 +306,9 @@ TEST_CASE("exp(0) is exactly 1")
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Degenerate input: NaN, infinities and huge values. Converting such a float to an integer is undefined behaviour in
-// C++, and these are the inputs that would reach such a conversion. (GCC's -fsanitize=undefined does not report it;
-// -fsanitize=float-cast-overflow does.)
+// Degenerate input: NaN, infinities and huge values. Converting such a float to an integer is undefined behaviour
+// in C++, and these are the inputs that would reach such a conversion. (GCC's -fsanitize=undefined does not report
+// it; -fsanitize=float-cast-overflow does.)
 // ---------------------------------------------------------------------------------------------------------------
 
 namespace {
@@ -458,8 +445,8 @@ TEST_CASE("exp overflows to +infinity and underflows to +0")
 
 TEST_CASE("exp's domain ends at 88.7 and -87.3, and the results beside the ends are normal floats")
 {
-    // 88.7 is where the result is about 3.3e38 (the largest float is 3.4e38) and -87.3 where it is about 1.2e-38 (the
-    // smallest normal float is 1.18e-38), so no result is a denormal, and none is nearly one.
+    // 88.7 is where the result is about 3.3e38 (the largest float is 3.4e38) and -87.3 where it is about 1.2e-38
+    // (the smallest normal float is 1.18e-38), so no result is a denormal, and none is nearly one.
     constexpr float kTop = 88.7f;
     constexpr float kBottom = -87.3f;
     const float atTop = det::exp(kTop);
@@ -550,8 +537,8 @@ std::string hex16(uint64_t value)
     return text;
 }
 
-// The fixture's lines are "name 16-hex-digits"; blank lines and lines that start with '#' (its SPDX header, and notes)
-// are skipped.
+// The fixture's lines are "name 16-hex-digits"; blank lines and lines that start with '#' (its SPDX header, and
+// notes) are skipped.
 std::map<std::string, std::string> readFixture(const std::string& path)
 {
     std::ifstream in(path);
@@ -609,3 +596,4 @@ TEST_CASE("det maths is bit-identical across platforms")
         CHECK(found->second == hash);
     }
 }
+} // TEST_SUITE("core/detmath")

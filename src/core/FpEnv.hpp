@@ -11,7 +11,9 @@
 // are known to. So the simulation sets the state at the start of every step and asserts it; tests and tools that run
 // simulation code on their own threads use ScopedSimFpState.
 //
-// MXCSR belongs to one thread: setting it here changes nothing for any other.
+// MXCSR belongs to one thread: setting it here changes nothing for any other. A new thread does not reliably start in
+// this state: Linux threads inherit their creator's MXCSR, Windows threads start at 0x1F80. Every thread that runs
+// simulation code opens its own ScopedSimFpState.
 #pragma once
 
 #include <cstdint>
@@ -27,7 +29,7 @@ inline constexpr uint32_t kSimMxcsr = 0x9FC0;
 void setSimFpState();
 
 // Whether the calling thread is in it now: every MXCSR bit except the sticky flags equals kSimMxcsr's.
-bool simFpStateActive();
+[[nodiscard]] bool simFpStateActive();
 
 // Puts the calling thread into the simulation's state for the lifetime of the object, then back into the MXCSR it
 // found, so that code outside the simulation (a render call, a test) is not left flushing denormals. Scopes nest.
@@ -37,7 +39,9 @@ bool simFpStateActive();
 // operations too.
 class ScopedSimFpState {
   public:
-    ScopedSimFpState();
+    // [[nodiscard]]: a discarded temporary, ScopedSimFpState{}; or ScopedSimFpState();, sets the state and puts it back
+    // at the end of that same statement. The guard needs a name that lasts: ScopedSimFpState scope;
+    [[nodiscard]] ScopedSimFpState();
     ~ScopedSimFpState();
 
     ScopedSimFpState(const ScopedSimFpState&) = delete;

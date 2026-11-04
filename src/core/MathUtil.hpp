@@ -8,13 +8,17 @@
 
 namespace kr::core {
 
+// Halving and doubling a float is exact, so kHalfPi and kTwoPi are also the floats nearest to
+// pi / 2 and 2 pi. det::atan2 and det::acos are built on kHalfPi, so its value is part of their
+// bits (the golden hashes in the tests).
 inline constexpr float kPi = 3.14159265358979323846f;
+inline constexpr float kHalfPi = 0.5f * kPi;
 inline constexpr float kTwoPi = 2.0f * kPi;
 
 // Limits v to [lo, hi]; requires lo <= hi. A NaN v comes back as NaN (neither comparison is
 // true) instead of silently becoming a bound, so "NaN in, NaN out" holds for callers that
 // clamp an argument, such as det::acos.
-constexpr float clamp(float v, float lo, float hi)
+[[nodiscard]] constexpr float clamp(float v, float lo, float hi)
 {
     return v < lo ? lo : (hi < v ? hi : v);
 }
@@ -23,7 +27,7 @@ constexpr float clamp(float v, float lo, float hi)
 // outside [0, 1] extrapolates. At t = 1 the result can be one rounding error away from b.
 // Not std::lerp: the standard leaves its algorithm to the library, and the simulation needs
 // the same bits on every platform.
-constexpr float lerp(float a, float b, float t)
+[[nodiscard]] constexpr float lerp(float a, float b, float t)
 {
     return a + (b - a) * t;
 }

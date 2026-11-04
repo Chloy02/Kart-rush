@@ -6,12 +6,16 @@
 // computes the same value. It spots divergence (a desync, a changed result); it is not meant to resist an attacker.
 #pragma once
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
 
 namespace kr::core {
+
+// Multi-byte values are hashed in memory order, so they hash alike on every target only if all are little-endian.
+static_assert(std::endian::native == std::endian::little);
 
 // The hash of no bytes, and the default seed.
 inline constexpr uint64_t kFnvOffset = 0xcbf29ce484222325ULL;
@@ -32,8 +36,8 @@ inline constexpr uint64_t kFnvPrime = 0x100000001b3ULL;
 // as hashing "foobar".
 //
 // Hash serialised values, not raw struct memory: padding bytes are indeterminate (ADR-002 rule 6). Multi-byte values
-// are hashed in memory order, which is little-endian on every target we ship.
-inline uint64_t fnv1a64(std::span<const std::byte> bytes, uint64_t seed = kFnvOffset)
+// are hashed in memory order, which is little-endian on every target we ship (the static_assert at the top checks it).
+[[nodiscard]] inline uint64_t fnv1a64(std::span<const std::byte> bytes, uint64_t seed = kFnvOffset)
 {
     uint64_t hash = seed;
     for (const std::byte b : bytes) {
@@ -45,7 +49,7 @@ inline uint64_t fnv1a64(std::span<const std::byte> bytes, uint64_t seed = kFnvOf
 }
 
 // The bytes of the characters. The view's size ends the input, not a terminating NUL.
-inline uint64_t fnv1a64Text(std::string_view s, uint64_t seed = kFnvOffset)
+[[nodiscard]] inline uint64_t fnv1a64Text(std::string_view s, uint64_t seed = kFnvOffset)
 {
     return fnv1a64(std::as_bytes(std::span{s.data(), s.size()}), seed);
 }

@@ -11,6 +11,7 @@
 
 #include <doctest/doctest.h>
 
+TEST_SUITE("linkproof/linkproof") {
 TEST_CASE("Jolt links: a box shape can be created")
 {
     CHECK(kr::sim::physicsLinkProof());
@@ -30,3 +31,4 @@ TEST_CASE("raylib links: TextLength works without a window")
 {
     CHECK(kr::game::rendererLinkProof() == 4);
 }
+} // TEST_SUITE("linkproof/linkproof")

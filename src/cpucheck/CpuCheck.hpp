@@ -20,17 +20,17 @@ struct CpuFeatures {
 };
 
 // Asks the CPU itself (CPUID leaf 1). Both false if the CPU cannot answer.
-CpuFeatures detectCpuFeatures();
+[[nodiscard]] CpuFeatures detectCpuFeatures();
 
 // The required features that `f` lacks, in a fixed order, joined by ", " (for
 // example "SSE4.2, POPCNT"); nullopt when nothing is missing.
-std::optional<std::string> missingFeatures(const CpuFeatures& f);
+[[nodiscard]] std::optional<std::string> missingFeatures(const CpuFeatures& f);
 
 // Whether failUnsupportedCpu opens a message box on Windows. A process with a console already
 // shows the text there, and a modal box would hold up a script or a server started from a
 // console. Only a process without one, such as a GUI-subsystem game started from the desktop,
 // has nowhere else to show it.
-bool shouldShowDialog(bool hasConsole);
+[[nodiscard]] bool shouldShowDialog(bool hasConsole);
 
 // Tells the user which features are missing, then ends the process with exit code 2.
 // The text goes to stderr; on Windows a process without a console also gets a message box

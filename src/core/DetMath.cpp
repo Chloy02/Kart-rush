@@ -36,7 +36,6 @@ namespace {
 
 constexpr float kQuietNaN = std::numeric_limits<float>::quiet_NaN();
 constexpr float kInfinity = std::numeric_limits<float>::infinity();
-constexpr float kHalfPi = 0.5f * kPi;
 constexpr uint32_t kSignBit = 0x80000000u;
 
 static_assert(std::bit_cast<uint32_t>(kQuietNaN) == 0x7FC00000u, "the header promises this NaN");

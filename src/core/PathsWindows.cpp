@@ -8,6 +8,7 @@
 // wchar_t form. A player's profile may well be named "Zoë" or in a script no ANSI code page holds, and the narrow
 // calls (and getenv("APPDATA")) turn such a name into question marks. Nothing here converts between encodings by hand.
 #include "core/Paths.hpp"
+#include "core/Version.hpp"
 
 #ifdef _WIN32
 
@@ -35,9 +36,13 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// The folder inside %APPDATA%. Windows folders are capitalised and have no space, unlike the lower-case product id
-// that names the POSIX directories.
-constexpr const wchar_t* kFolderName = L"KartRush";
+// The folder inside %APPDATA% is kProductFolder, which CMakeLists.txt sets (Version.hpp): Windows folders are
+// capitalised and have no space, unlike the lower-case product id that names the POSIX directories. A path reads a
+// narrow string in the current code page, so the name must be ASCII to come out the same on every machine. A rename
+// to anything else stops the build here, instead of making a folder with a mangled name.
+static_assert(std::all_of(kProductFolder.begin(), kProductFolder.end(),
+                          [](char c) { return static_cast<unsigned char>(c) < 0x80; }),
+              "KR_PRODUCT_FOLDER must be ASCII");
 
 // Writes all of `bytes`. WriteFile counts in 32 bits, so a larger buffer goes out in pieces.
 bool writeAll(HANDLE file, std::string_view bytes)
@@ -85,7 +90,7 @@ fs::path userDataDir()
     if (FAILED(result) || roaming == nullptr) {
         return {};
     }
-    return fs::path(roaming) / kFolderName;
+    return fs::path(roaming) / fs::path(kProductFolder);
 }
 
 bool writeFileAtomically(const fs::path& path, std::string_view bytes) noexcept

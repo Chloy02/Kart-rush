@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/Paths.hpp"
 
+#include "core/Version.hpp"
+
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -143,11 +145,12 @@ fs::path expectedFromPasswd(const char* subdirectory)
 
 } // namespace
 
+TEST_SUITE("core/paths") {
 #ifndef _WIN32
 
-// The XDG Base Directory rules: a variable holding an empty or a relative path is ignored, and the default under HOME
-// takes over. The two lookups share them and differ only in the variable and the default's name, so each rule is
-// checked for both.
+// The XDG Base Directory rules: a variable holding an empty or a relative path is ignored, and the default under
+// HOME takes over. The two lookups share them and differ only in the variable and the default's name, so each rule
+// is checked for both.
 
 TEST_CASE("userDataDir follows the XDG rules")
 {
@@ -231,7 +234,8 @@ TEST_CASE("currentPathsEnv reads XDG_DATA_HOME, XDG_CONFIG_HOME and HOME")
 
         const PathsEnv env = kr::core::currentPathsEnv();
 
-        // "<unset>" can never be a value here, so a variable that was read as not set fails these checks and says so.
+        // "<unset>" can never be a value here, so a variable that was read as not set fails these checks and says
+        // so.
         CHECK(env.xdgDataHome.value_or("<unset>") == "/x/data");
         CHECK(env.xdgConfigHome.value_or("<unset>").empty()); // set but empty is not the same as unset
         CHECK(env.home.value_or("<unset>") == "/home/u");
@@ -266,9 +270,11 @@ TEST_CASE("userDataDir is the KartRush folder in the roaming application data")
 
     REQUIRE_FALSE(dir.empty());
     CHECK(dir.is_absolute());
-    CHECK(dir.filename().native() == std::wstring(L"KartRush"));
-    // %APPDATA% is the same folder, read the way a user would; it is only compared when the session has it, and a run
-    // that could not compare says so, so that a quiet record means it was compared.
+    // It ends with the one name CMakeLists.txt sets, "KartRush" (VersionTest.cpp checks that). Read back as a
+    // narrow string, so that this does not use the narrow-to-wide conversion that made the path.
+    CHECK(dir.filename().string() == kr::core::kProductFolder);
+    // %APPDATA% is the same folder, read the way a user would; it is only compared when the session has it, and a
+    // run that could not compare says so, so that a quiet record means it was compared.
     if (const wchar_t* appData = _wgetenv(L"APPDATA")) {
         CHECK(dir.parent_path() == fs::path(appData));
     } else {
@@ -281,8 +287,8 @@ TEST_CASE("userDataDir is the KartRush folder in the roaming application data")
 TEST_CASE("writeFileAtomically writes into a directory whose name is not ASCII")
 {
     const TempDir dir;
-    // The file name goes beyond Latin-1 (Cyrillic, Han): a narrow call converts through the ANSI code page, which on a
-    // Western Windows cannot hold these, so it would write a file named with question marks, or none at all.
+    // The file name goes beyond Latin-1 (Cyrillic, Han): a narrow call converts through the ANSI code page, which
+    // on a Western Windows cannot hold these, so it would write a file named with question marks, or none at all.
     const fs::path target = dir.root() / fs::path(u8"sävé-Zoë-Ж-日本語.bin");
     // Bytes a text-mode write would damage: an embedded NUL, a CR LF pair, and bytes that are not UTF-8.
     const std::string bytes = "kart\0rush\r\n\xff\x80 end"s;
@@ -321,8 +327,8 @@ TEST_CASE("writeFileAtomically leaves nothing behind but the target")
 }
 
 // This is what makes the write atomic and not merely careful: the new bytes are built beside the target and swapped
-// in, so a reader (or a crash) sees the old file or the new one, never a half-written mix. A file rewritten in place
-// would show through every other name for it.
+// in, so a reader (or a crash) sees the old file or the new one, never a half-written mix. A file rewritten in
+// place would show through every other name for it.
 TEST_CASE("writeFileAtomically swaps the file in and does not rewrite it in place")
 {
     const TempDir dir;
@@ -406,3 +412,4 @@ TEST_CASE("writeFileAtomically returns false, and throws nothing, when it cannot
         CHECK(entryCount(dir.root()) == 0);
     }
 }
+} // TEST_SUITE("core/paths")

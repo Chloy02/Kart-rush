@@ -22,6 +22,7 @@ concept HashesAsPointerAndSize = requires { fnv1a64(std::declval<Pointer>(), std
 
 } // namespace
 
+TEST_SUITE("core/hash") {
 TEST_CASE("fnv1a64Text matches the published FNV-1a 64-bit test vectors")
 {
     CHECK(fnv1a64Text("") == 0xcbf29ce484222325ULL);
@@ -52,8 +53,8 @@ TEST_CASE("fnv1a64 hashes every byte as unsigned, NUL and bytes above 0x7f inclu
 
 TEST_CASE("fnv1a64 chains through its seed")
 {
-    // Passing the previous hash as the seed continues the same stream, so hashing a value in pieces equals hashing it
-    // whole.
+    // Passing the previous hash as the seed continues the same stream, so hashing a value in pieces equals hashing
+    // it whole.
     CHECK(fnv1a64Text("bar", fnv1a64Text("foo")) == fnv1a64Text("foobar"));
 
     // A seed replaces the offset basis; the default seed is kFnvOffset (values from an independent FNV-1a
@@ -78,8 +79,9 @@ TEST_CASE("fnv1a64 hashes a typed value through std::as_bytes")
 
 TEST_CASE("fnv1a64 has no pointer-and-number form")
 {
-    // fnv1a64(p, n) with a char pointer p used to bind to a string overload: strlen(p) bytes were hashed and n quietly
-    // became the seed. Text now has its own name, fnv1a64Text, and fnv1a64 takes only bytes, so none of these compiles.
+    // fnv1a64(p, n) with a char pointer p used to bind to a string overload: strlen(p) bytes were hashed and n
+    // quietly became the seed. Text now has its own name, fnv1a64Text, and fnv1a64 takes only bytes, so none of
+    // these compiles.
     static_assert(!HashesAsPointerAndSize<const char*>);
     static_assert(!HashesAsPointerAndSize<char*>);
     static_assert(!HashesAsPointerAndSize<char (&)[4]>);
@@ -89,3 +91,4 @@ TEST_CASE("fnv1a64 has no pointer-and-number form")
     // Control: the concept is true for the one thing fnv1a64 does take, so it can tell the two apart.
     CHECK(HashesAsPointerAndSize<std::span<const std::byte>>);
 }
+} // TEST_SUITE("core/hash")

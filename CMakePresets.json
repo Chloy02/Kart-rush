@@ -95,7 +95,6 @@
         "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
       }
     },
-    { "name": "release", "inherits": "test-base", "configurePreset": "release" },
-    { "name": "mingw-release", "inherits": "test-base", "configurePreset": "mingw-release" }
+    { "name": "release", "inherits": "test-base", "configurePreset": "release" }
   ]
 }

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Kart Rush contributors
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: CC0-1.0
 #
 # Golden hashes of the kr::core::det results, checked by the test case "det maths is bit-identical across platforms"
 # (tests/core/DetMathTest.cpp). Each value is the FNV-1a 64 hash of the bit patterns of one function's results over a

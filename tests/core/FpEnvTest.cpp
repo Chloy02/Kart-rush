@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/FpEnv.hpp"
 
-#include <bit>
+#include "support/MathTestSupport.hpp"
+
 #include <cfloat>
 #include <cstdint>
 #include <doctest/doctest.h>
@@ -12,6 +13,7 @@
 #include <xmmintrin.h>
 
 using namespace kr::core;
+using kr::test::bitsOf;
 
 static_assert(!std::is_copy_constructible_v<ScopedSimFpState>);
 static_assert(!std::is_copy_assignable_v<ScopedSimFpState>);
@@ -40,11 +42,6 @@ class MxcsrRestorer {
   private:
     unsigned int saved_;
 };
-
-uint32_t bitsOf(float v)
-{
-    return std::bit_cast<uint32_t>(v);
-}
 
 // FLT_MIN * 0.5 is 2^-127, a denormal: only flush-to-zero turns it into 0. The operand and the result are volatile so
 // that the compiler can neither fold the product at compile time, where MXCSR does not exist, nor move it to the other
@@ -84,6 +81,7 @@ bool activeWith(uint32_t value)
 
 } // namespace
 
+TEST_SUITE("core/fpenv") {
 TEST_CASE("kSimMxcsr is round-to-nearest with FTZ and DAZ on and every exception masked")
 {
     CHECK(kSimMxcsr == 0x9FC0u);
@@ -149,8 +147,9 @@ TEST_CASE("setSimFpState also fixes a state that differs in the rounding mode")
 {
     MxcsrRestorer restore;
 
-    // Round toward zero with FTZ but not DAZ: the kind of mix a driver might leave behind. The exceptions stay masked,
-    // because a thread that raises an unmasked one dies of SIGFPE, and this must fail as a test, not as a crash.
+    // Round toward zero with FTZ but not DAZ: the kind of mix a driver might leave behind. The exceptions stay
+    // masked, because a thread that raises an unmasked one dies of SIGFPE, and this must fail as a test, not as a
+    // crash.
     _mm_setcsr(0x7F80u | kFtzBit);
     CHECK_FALSE(simFpStateActive());
     setSimFpState();
@@ -241,3 +240,4 @@ TEST_CASE("ScopedSimFpState puts the state back when an exception leaves its sco
     CHECK(caught);
     CHECK((_mm_getcsr() & kControlBits) == kDefaultMxcsr);
 }
+} // TEST_SUITE("core/fpenv")
