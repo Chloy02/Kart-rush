@@ -8,7 +8,9 @@
 #
 #   scripts/check-all.sh           the full gate (the two container builds take minutes)
 #   scripts/check-all.sh --quick   the same steps up to and including the shader check,
-#                                  without the container builds: for use between changes
+#                                  without the container builds, and with the real-time
+#                                  tests (*RealtimeTest.cpp) left out of the dev and asan
+#                                  ctest runs: for use between changes
 #
 # The steps, in order (each gate is also a script of its own in scripts/):
 #   bootstrap-tools  the pinned tools in .tools/venv
@@ -38,7 +40,7 @@ logs=build/check
 usage() {
     echo "usage: scripts/check-all.sh [--quick]"
     echo "  no option  every step, including the Linux and Windows container builds"
-    echo "  --quick    stop after the shader check, leaving out the container builds"
+    echo "  --quick    stop after the shader check, leaving out the container builds and the real-time tests"
 }
 
 quick=0
@@ -83,9 +85,19 @@ what[windows]="MinGW build and tests under Wine"
 for step in format reuse dev asan ci; do needs[$step]="bootstrap-tools"; done
 for step in maths initorder; do needs[$step]="ci"; done
 
+# --quick leaves out the real-time tests: the ctest tests named *Realtime*, one per
+# *RealtimeTest.cpp. They run on the wall clock and want a quiet machine, so only the
+# full gate, run where nothing else is building, judges them. The table says so.
+ctest_filter=()
+if ((quick)); then
+    ctest_filter=(-E Realtime)
+    what[dev]+=", no real-time tests"
+    what[asan]+=", no real-time tests"
+fi
+
 # build_and_test PRESET: configure, build and run the tests of one preset.
 build_and_test() {
-    cmake --preset "$1" && cmake --build --preset "$1" && ctest --preset "$1"
+    cmake --preset "$1" && cmake --build --preset "$1" && ctest --preset "$1" "${ctest_filter[@]}"
 }
 
 # One function per step, named after it. Each ends in the status of what it ran, so

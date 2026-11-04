@@ -72,10 +72,10 @@ The same direction of dependency as HillRush, plus a server executable:
 
 ```
 src/core    math (Vec3/Quat/Pose), deterministic maths, RNG, log, paths        (no dependencies)
-src/sim     match rules, karts, weapons, arenas, entity collision             (Jolt private to sim/*.cpp)
-src/net     protocol, transport interface, lobby, MatchServer,                (ENet private to net/*.cpp)
+src/sim     match rules, karts, weapons, arenas, entity collision             (Jolt private to .cpp under sim/)
+src/net     protocol, transport interface, lobby, MatchServer,                (ENet private to .cpp under net/)
             client prediction and interpolation
-src/bots    navmesh, driving, combat; runs inside MatchServer only           (Recast private to bots/*.cpp; depends on sim)
+src/bots    navmesh, driving, combat; runs inside MatchServer only           (Recast private to .cpp under bots/; depends on sim)
 src/game    app, screens, render/, HUD, UI, input, audio, camera, automation (raylib)
 src/server  main() for the headless dedicated server                          (links sim + net only)
 ```
@@ -84,7 +84,7 @@ src/server  main() for the headless dedicated server                          (l
 
 - **No physics-engine or ENet types** in any public header.
 - **`core` has no dependencies.** Its deterministic maths is our own implementation; ADR-002 says what is allowed.
-- **A build check enforces the boundaries:** it fails if a Jolt include appears outside `sim/*.cpp` or an ENet include outside `net/*.cpp`. A physics-engine swap then really does touch `sim/*.cpp` only.
+- **A build check enforces the boundaries:** it fails if a Jolt include appears outside a `.cpp` file under `src/sim/` (at any depth) or an ENet include outside a `.cpp` file under `src/net/`. Headers never carry them. A physics-engine swap then really does touch `src/sim`'s `.cpp` files only.
 
 ### Content is defined in code, as in HillRush's `Defs`
 

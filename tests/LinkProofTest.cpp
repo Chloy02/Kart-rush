@@ -3,20 +3,16 @@
 //
 // One case per vendored engine library: each proves that the library compiles,
 // links and runs on this platform (Wine included). Deleted with the link proofs.
+// Jolt has none any more: PhysicsWorld (M1 Task 2) builds and queries a real
+// Jolt world, and its tests are the Jolt link proof.
 #include "bots/LinkProof.hpp"
 
 #include "game/LinkProof.hpp"
 #include "net/LinkProof.hpp"
-#include "sim/LinkProof.hpp"
 
 #include <doctest/doctest.h>
 
 TEST_SUITE("linkproof/linkproof") {
-TEST_CASE("Jolt links: a box shape can be created")
-{
-    CHECK(kr::sim::physicsLinkProof());
-}
-
 TEST_CASE("ENet links: the library initialises and shuts down")
 {
     CHECK(kr::net::transportLinkProof());

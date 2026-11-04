@@ -111,7 +111,15 @@ The fixed checks:
 
 **Why the cross-OS checks only track:** under ADR-004 the server is authoritative. A last-bit difference between Linux and Windows costs extra corrections, not a broken match. Its budget: a Windows client on a Linux server may show at most **1.5×** a Linux client's correction rate (ADR-004). More than that is a bug.
 
-**Build fingerprint:** the network handshake carries one: the game version, a hash of the source tree computed by CMake at configure time (no git involved), the Jolt version and the determinism flags. Peers with different builds get a clear "different version" message. HillRush's hand-bumped protocol number alone doesn't guarantee identical builds.
+**Build fingerprint:** the network handshake carries one, computed by CMake at configure time (no git involved). It covers:
+- the game version;
+- a hash of the sources that define the simulation and the protocol: `src/core`, `src/sim` and `src/net`, with line endings normalised;
+- the Jolt version and its determinism options;
+- the arithmetic-affecting compiler flags, taken by whitelist.
+
+It deliberately leaves out the compiler, the build type and the platform: a Windows client and a Linux server built from the same sources must match. Whether they then agree bit for bit is what the golden and determinism tests check. The compiler details go into a separate diagnostic string for logs (amended 2026-11-04, after the M1 Task 1a review).
+
+Peers with different builds get a clear "different version" message. HillRush's hand-bumped protocol number alone doesn't guarantee identical builds.
 
 ## Alternatives considered
 

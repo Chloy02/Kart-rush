@@ -44,6 +44,7 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include(Dependencies)
 include(Warnings)
+include(BuildFingerprint)
 
 # Settings shared by our executables: output in build/<preset>/bin, and a
 # runtime that travels with the binary.
@@ -81,17 +82,28 @@ endif()
 kr_target_warnings(kr_core)
 
 # ---------------------------------------------------------------------------
-# kr_sim: game rules and physics. Jolt is private to src/sim/*.cpp.
+# core/BuildFingerprint.hpp: the fingerprint the network handshake compares, and
+# a diagnostic string beside it (cmake/BuildFingerprint.cmake, ADR-002). Computed
+# after kr_core, whose compile options it reads. Only the code that sends or
+# checks Hello includes the header, so that an edit, which changes the
+# fingerprint, recompiles only a couple of files.
 # ---------------------------------------------------------------------------
-file(GLOB KR_SIM_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/sim/*.cpp")
+kr_build_fingerprint(KR_BUILD_FINGERPRINT KR_BUILD_INFO)
+message(STATUS "Build fingerprint: ${KR_BUILD_FINGERPRINT} (${KR_BUILD_INFO})")
+configure_file(src/core/BuildFingerprint.hpp.in "${CMAKE_BINARY_DIR}/generated/core/BuildFingerprint.hpp" @ONLY)
+
+# ---------------------------------------------------------------------------
+# kr_sim: game rules and physics. Jolt is private to src/sim/**/*.cpp.
+# ---------------------------------------------------------------------------
+file(GLOB_RECURSE KR_SIM_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/sim/*.cpp")
 add_library(kr_sim STATIC ${KR_SIM_SOURCES})
 target_link_libraries(kr_sim PUBLIC kr_core PRIVATE Jolt)
 kr_target_warnings(kr_sim)
 
 # ---------------------------------------------------------------------------
-# kr_net: the transport and the netcode. ENet is private to src/net/*.cpp.
+# kr_net: the transport and the netcode. ENet is private to src/net/**/*.cpp.
 # ---------------------------------------------------------------------------
-file(GLOB KR_NET_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/net/*.cpp")
+file(GLOB_RECURSE KR_NET_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/net/*.cpp")
 add_library(kr_net STATIC ${KR_NET_SOURCES})
 target_link_libraries(kr_net PUBLIC kr_sim PRIVATE enet)
 if(WIN32)
@@ -154,6 +166,11 @@ target_link_libraries(kr_tests PRIVATE kr_net kr_bots kr_cpucheck kr_game_proof 
 # tests/ is on the include path, so that any test includes the shared helpers as "support/<Name>.hpp".
 target_include_directories(kr_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
 target_compile_definitions(kr_tests PRIVATE KR_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures")
+if(KR_SANITIZE)
+    # The sanitizers make the long cases (whole matches, determinism runs) many
+    # times slower, so under KR_SANITIZE they run shorter versions of themselves.
+    target_compile_definitions(kr_tests PRIVATE KR_SANITIZE=1)
+endif()
 kr_configure_executable(kr_tests)
 
 # One CTest test per test file, named after it (for example core/VersionTest),
@@ -168,4 +185,10 @@ foreach(test_source IN LISTS KR_TEST_SOURCES)
     # A filter that matches nothing makes doctest exit 0 having run nothing.
     # Fail instead, so that a mistyped or moved file is never a silent pass.
     set_tests_properties("${test_name}" PROPERTIES FAIL_REGULAR_EXPRESSION "test cases: +0 \\|")
+    # The cases of a *RealtimeTest.cpp run on the wall clock, and only here: a
+    # direct kr_tests run (the Linux container, Wine) lacks KR_REALTIME=1, so
+    # their KR_REALTIME_ONLY() skips them (tests/support/Realtime.hpp, M4).
+    if(test_name MATCHES "Realtime")
+        set_tests_properties("${test_name}" PROPERTIES ENVIRONMENT KR_REALTIME=1)
+    endif()
 endforeach()

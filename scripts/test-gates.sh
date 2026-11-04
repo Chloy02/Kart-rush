@@ -192,6 +192,25 @@ test_boundaries() {
         'Recast and Detour headers'
     bcase "a raylib include in src/net" 1 src/net/Plant.cpp '#include <raylib.h>' 'raylib headers may be included only under src/game/'
     bcase "a raymath include in src/core" 1 src/core/Plant.hpp '#include <raymath.h>' 'raylib headers may be included'
+
+    # Jolt and ENet are allowed in the .cpp files of their tree at any depth (M1's src/sim/world/, src/net/tools/...),
+    # never in a header wherever it is, and never in the other tree or in one that only starts with the same name.
+    local jolt='#include <Jolt/Jolt.h>' enet='#include <enet/enet.h>'
+    bcase "a Jolt include in src/sim/world/Plant.cpp passes" 0 src/sim/world/Plant.cpp "$jolt" 'check-boundaries: PASS'
+    bcase "a Jolt include two levels down, in src/sim/tools/deep/Plant.cpp, passes" 0 src/sim/tools/deep/Plant.cpp \
+        "$jolt" 'check-boundaries: PASS'
+    bcase "a Jolt include in the nested header src/sim/world/Plant.hpp" 1 src/sim/world/Plant.hpp "$jolt" \
+        "Jolt headers $why src/sim/\*\.cpp and src/sim/\*\*/\*\.cpp" 'src/sim/world/Plant\.hpp:1: '
+    bcase "a Jolt include in src/net/tools/Plant.cpp" 1 src/net/tools/Plant.cpp "$jolt" "Jolt headers $why" \
+        'src/net/tools/Plant\.cpp:1: '
+    bcase "a Jolt include in src/simx/Plant.cpp (not src/sim/)" 1 src/simx/Plant.cpp "$jolt" "Jolt headers $why" \
+        'src/simx/Plant\.cpp:1: '
+    bcase "an ENet include in src/net/tools/Plant.cpp passes" 0 src/net/tools/Plant.cpp "$enet" 'check-boundaries: PASS'
+    bcase "an ENet include in the nested header src/net/model/Plant.hpp" 1 src/net/model/Plant.hpp "$enet" \
+        "ENet headers $why src/net/\*\.cpp and src/net/\*\*/\*\.cpp" 'src/net/model/Plant\.hpp:1: '
+    bcase "an ENet include in src/sim/world/Plant.cpp" 1 src/sim/world/Plant.cpp "$enet" "ENet headers $why" \
+        'src/sim/world/Plant\.cpp:1: '
+
     bcase "struct Mesh {} and struct BoundingBox {} (only the derived list has the second)" 1 src/core/PlantNames.hpp \
         $'namespace kr::core {\nstruct Mesh {};\nstruct BoundingBox {};\n}' \
         'PlantNames\.hpp:2: struct Mesh' 'PlantNames\.hpp:3: struct BoundingBox' 'FAIL \(2 violation'
@@ -259,13 +278,17 @@ cxx() {
     g++ -std=c++20 -O2 -g -DNDEBUG -ffp-contract=off "$@"
 }
 
-# archive DIR SOURCEDIR LIB: every .cpp in SOURCEDIR becomes the object FILE.o, and all
-# of them go into the archive LIB, the way CMake names the members of libkr_core.a.
+# archive DIR SOURCEDIR LIB [recursive]: every .cpp in SOURCEDIR becomes the object FILE.o,
+# and all of them go into the archive LIB, the way CMake names the members of libkr_core.a.
+# With "recursive", so do the .cpp files of its subdirectories, as kr_sim's GLOB_RECURSE
+# takes them; their members keep bare names, as in CMake's archives.
 archive() {
-    local dir=$1 sources=$2 lib=$3 source objects=()
+    local dir=$1 sources=$2 lib=$3 source objects=() files depth=(-maxdepth 1)
+    [[ "${4:-}" != recursive ]] || depth=()
     mkdir -p "$(dirname "$lib")" "$dir/build/ci/obj"
     rm -f "$lib"
-    for source in "$sources"/*.cpp; do
+    mapfile -d '' -t files < <(find "$sources" "${depth[@]}" -name '*.cpp' -print0 | sort -z)
+    for source in "${files[@]}"; do
         cxx -c "$source" -o "$dir/build/ci/obj/$(basename "$source").o" || return 1
         objects+=("$dir/build/ci/obj/$(basename "$source").o")
     done
@@ -290,9 +313,11 @@ binaries() {
 # it compile_commands.json. A case changes a flag by editing units.txt with sed and
 # calling render_db.
 compile_db() {
-    local b="$1/build/ci" source flags
+    local b="$1/build/ci" source flags sim_sources
+    # As in the real build, kr_sim's sources are found at any depth, the others in one directory.
+    mapfile -d '' -t sim_sources < <(find "$1/src/sim" -name '*.cpp' -print0 | sort -z)
     : >"$b/units.txt"
-    for source in "$1"/src/core/*.cpp "$1"/src/sim/*.cpp "$1"/third_party/jolt/Jolt/Fake/*.cpp \
+    for source in "$1"/src/core/*.cpp "${sim_sources[@]}" "$1"/third_party/jolt/Jolt/Fake/*.cpp \
         "$1"/src/cpucheck/*.cpp "$1"/src/game/*.cpp; do
         case "$source" in
         */src/core/*) flags=$core_flags ;;
@@ -369,7 +394,8 @@ int main() { kr::cpucheck::requireSupportedCpu(); return 0; }'
     put "$d/src/game/Other.cpp" <<<'#include <cstdio>
 namespace { struct Init { Init() { std::puts("a static initialiser, like Jolt'\''s"); } } init; }'
     cpucheck_source '__attribute__((constructor(101)))' '' '    std::puts("cpu ok");' | put "$d/src/cpucheck/CpuCheck.cpp"
-    archive "$d" "$d/src/core" "$d/build/ci/libkr_core.a" && archive "$d" "$d/src/sim" "$d/build/ci/libkr_sim.a" &&
+    archive "$d" "$d/src/core" "$d/build/ci/libkr_core.a" &&
+        archive "$d" "$d/src/sim" "$d/build/ci/libkr_sim.a" recursive &&
         archive "$d" "$d/third_party/jolt/Jolt/Fake" "$d/build/ci/third_party/jolt/libJolt.a" && binaries "$d" ||
         die "cannot build the fake ci tree with g++"
     compile_db "$d"
@@ -379,7 +405,7 @@ namespace { struct Init { Init() { std::puts("a static initialiser, like Jolt'\'
 # rebuild_core: the archives of the case, from what src/core and src/sim hold now.
 rebuild_core() {
     archive "$case_dir" "$case_dir/src/core" "$case_dir/build/ci/libkr_core.a" &&
-        archive "$case_dir" "$case_dir/src/sim" "$case_dir/build/ci/libkr_sim.a" || die "cannot compile the plant"
+        archive "$case_dir" "$case_dir/src/sim" "$case_dir/build/ci/libkr_sim.a" recursive || die "cannot compile the plant"
     compile_db "$case_dir"
 }
 rebuild_binaries() { binaries "$case_dir" || die "cannot link the plant"; }
@@ -410,6 +436,14 @@ test_maths() {
     plant_case "a run-time std::sin is caught, by the objects and by the source rule" 1 PlantSin.cpp \
         "$sin"$'\nnamespace kr::core { float f(int a) { return std::sin(static_cast<float>(a)); } }' \
         'libkr_core\.a PlantSin\.cpp\.o sinf' 'src/core/PlantSin\.cpp:2: .*std::sin\(' 'FAIL \(2 check'
+
+    # kr_sim takes its sources from subdirectories too (M1's src/sim/world/, src/sim/kart/...): so must the gate.
+    fresh ci
+    printf '%s\n' "$sin" 'namespace kr::sim { float f(float x) { return std::sin(x); } }' |
+        put "$case_dir/src/sim/world/PlantSin.cpp"
+    rebuild_core
+    mcase "a run-time std::sin in a subdirectory, src/sim/world/, is caught by the objects and by the source rule" 1 \
+        'libkr_sim\.a PlantSin\.cpp\.o sinf' 'src/sim/world/PlantSin\.cpp:2: .*std::sin\(' 'FAIL \(2 check'
     plant_case "a std::sin of a constant, folded away, is caught by the source rule alone" 1 PlantSin.cpp \
         "$sin"$'\nnamespace kr::core { float f(int a) { return std::sin(1.0f) + static_cast<float>(a); } }' \
         'src/core/PlantSin\.cpp:2: .*std::sin\(1\.0f\)' '!libkr_core\.a PlantSin' 'FAIL \(1 check'
@@ -642,7 +676,8 @@ EOF
     done
     printf '#!/bin/sh\n[ "$1 $2" = "--preset ci" ] && [ -e "$(dirname "$0")/../../../fail-ci" ] && exit 1\nexit 0\n' \
         >"$d/.tools/venv/bin/cmake"
-    printf '#!/bin/sh\nexit 0\n' >"$d/.tools/venv/bin/ctest"
+    # A ctest that notes its arguments in the project, for the cases about the real-time tests.
+    printf '#!/bin/sh\necho "ctest $*" >>"$(dirname "$0")/../../../ctest-args.txt"\n' >"$d/.tools/venv/bin/ctest"
     chmod +x "$d/.tools/venv/bin/ctest"
 
     acase() { # NAME STATUS MARKER OPTION REGEX...: check-all.sh OPTION in a project with the file MARKER
@@ -669,6 +704,19 @@ EOF
     acase "a gate that passed because it had nothing to check says so in the table" 0 zero-shaders --quick \
         '10  shaders +PASS .*checked nothing \(0 shaders\)'
     acase "an unknown option is a usage error" 2 "" --bogus 'usage: scripts/check-all\.sh'
+
+    ccase() { # NAME OPTION REGEX...: check-all.sh OPTION passes, judged by what its ctest runs were given
+        local name=$1 option=$2
+        shift 2
+        fresh all
+        run "$case_dir" ./scripts/check-all.sh $option
+        ((status != 0)) || output=$(cat "$case_dir/ctest-args.txt" 2>&1)
+        verdict "check-all: $name" 0 "$@"
+    }
+    ccase "--quick leaves the real-time tests out of both ctest runs (M4)" --quick \
+        'ctest --preset dev -E Realtime' 'ctest --preset asan -E Realtime'
+    ccase "the full run gives ctest no filter, so the real-time tests run too" "" \
+        'ctest --preset dev' 'ctest --preset asan' '!-E' '!Realtime'
 }
 
 test_format

@@ -3,8 +3,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Dependency-boundary gate over src/. Fails if
-#   - a Jolt header is included from anywhere but src/sim/*.cpp,
-#   - an ENet header is included from anywhere but src/net/*.cpp,
+#   - a Jolt header is included from anywhere but a .cpp file under src/sim/, at any
+#     depth (src/sim/**/*.cpp: the sim's world/, kart/ and tools/ too),
+#   - an ENet header is included from anywhere but a .cpp file under src/net/, at any
+#     depth (src/net/**/*.cpp),
 #   - a Recast or Detour header is included from anywhere but src/bots/*.cpp,
 #   - a raylib header (raylib.h, rlgl.h, raymath.h, ...) is included from outside src/game/,
 #   - or any type of ours is declared with the name of a global type that
@@ -87,10 +89,12 @@ check_rule() {
 }
 
 include='^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"]'
-check_rule "Jolt headers may be included only from src/sim/*.cpp" \
-    "${include}Jolt/" '^src/sim/[^/]+\.cpp$'
-check_rule "ENet headers may be included only from src/net/*.cpp" \
-    "${include}enet/" '^src/net/[^/]+\.cpp$'
+# Public headers expose only our own types, so a header never includes Jolt or ENet,
+# whatever directory it is in.
+check_rule "Jolt headers may be included only from src/sim/*.cpp and src/sim/**/*.cpp" \
+    "${include}Jolt/" '^src/sim/.+\.cpp$'
+check_rule "ENet headers may be included only from src/net/*.cpp and src/net/**/*.cpp" \
+    "${include}enet/" '^src/net/.+\.cpp$'
 check_rule "Recast and Detour headers may be included only from src/bots/*.cpp" \
     "${include}"'([^>"]*/)?(Recast|Detour)[A-Za-z]*\.h[>"]' '^src/bots/[^/]+\.cpp$'
 check_rule "raylib headers may be included only under src/game/" \

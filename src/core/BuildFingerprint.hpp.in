@@ -1,0 +1,28 @@
+// SPDX-FileCopyrightText: 2026 Kart Rush contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// CMake generates core/BuildFingerprint.hpp from this file into the build tree, with the values that
+// cmake/BuildFingerprint.cmake computes at configure time. Only the code that sends or checks the handshake's Hello
+// includes it: the fingerprint changes with every edit under src/core, src/sim and src/net, and so then does this
+// header, which recompiles whatever includes it.
+#pragma once
+
+#include <cstdint>
+#include <string_view>
+
+namespace kr::core {
+
+// Names the simulation and the protocol this build runs, for the network handshake (ADR-002, amended 2026-11-04):
+// peers whose fingerprints differ refuse to play together. 64 bits of a SHA-256 over the version; Jolt's version and
+// its determinism options; the compiler flags that change floating-point results (a whitelist); and the sources under
+// src/core, src/sim and src/net, with line endings normalised. It leaves out the compiler, the build type and the
+// platform on purpose: a Windows client and a Linux server built from the same sources must match, and whether they
+// then agree bit for bit is for the determinism tests to say.
+inline constexpr uint64_t kBuildFingerprint = 0x@KR_BUILD_FINGERPRINT@ULL;
+
+// What the fingerprint leaves out: the compiler and its version, the build type, the platform and the other flags,
+// such as "GNU 13.3.0, RelWithDebInfo, Linux x86_64, -O2 -g -DNDEBUG -pthread". For logs and the Reject message; no
+// peer compares it.
+inline constexpr std::string_view kBuildInfo = "@KR_BUILD_INFO@";
+
+} // namespace kr::core

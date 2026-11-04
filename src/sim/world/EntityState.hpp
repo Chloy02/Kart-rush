@@ -1,0 +1,70 @@
+// SPDX-FileCopyrightText: 2026 Kart Rush contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Entities: everything in the world that is neither a kart nor the arena (projectiles, traps, deployables). Their kinds
+// are data (kindDef); their state is plain data inside WorldState. M1 has test kinds only; M3 adds the weapons.
+#pragma once
+
+#include "core/Vec3.hpp"
+#include "sim/SimTypes.hpp"
+
+#include <compare>
+#include <cstdint>
+#include <type_traits>
+
+namespace kr::sim {
+
+enum class EntityKind : uint8_t { None = 0, TestRocket = 1, TestBouncer = 2, TestMine = 3, TestTurret = 4 };
+enum class EntityClass : uint8_t { Projectile, Trap, Deployable };
+
+struct EntityKindDef {
+    EntityClass cls;
+    float radius;       // m
+    float gravityScale; // times the handling's gravity
+    uint16_t lifetimeTicks;
+    bool bouncesOffArena; // otherwise an arena hit despawns it
+    bool harmlessToOwner;
+};
+
+// The definition of kind k:
+//   TestRocket  {Projectile, 0.25, 0,   180,  false, false}   TestBouncer {Projectile, 0.25, 0.5, 600, true,  false}
+//   TestMine    {Trap,       0.40, 0,   1800, false, true }   TestTurret  {Deployable, 0.50, 0,   600, false, true }
+// Total: None, and any value no kind has (as a corrupt snapshot could carry), give the all-zero definition rather than
+// read past the table.
+[[nodiscard]] const EntityKindDef& kindDef(EntityKind k);
+
+// An entity's stable id (ADR-004): the owner's seat, the low 16 bits of the spawn tick and the slot within that tick,
+// as (owner << 24) | ((tick & 0xFFFF) << 8) | slot. Ids order by owner, then tick, then slot.
+struct EntityId {
+    uint32_t value = 0;
+    friend auto operator<=>(const EntityId&, const EntityId&) = default;
+};
+
+[[nodiscard]] constexpr EntityId makeEntityId(uint8_t ownerSeat, Tick spawnTick, uint8_t slot)
+{
+    return EntityId{(uint32_t{ownerSeat} << 24) | ((spawnTick & 0xFFFFu) << 8) | uint32_t{slot}};
+}
+
+[[nodiscard]] constexpr uint8_t ownerOf(EntityId id)
+{
+    return static_cast<uint8_t>(id.value >> 24);
+}
+
+[[nodiscard]] constexpr uint8_t slotOf(EntityId id)
+{
+    return static_cast<uint8_t>(id.value & 0xFFu);
+}
+
+// One entity slot. All-zero bytes is an empty slot (kind None).
+struct EntityState {
+    core::Vec3 position;
+    core::Vec3 velocity;
+    uint32_t id = 0;                 // EntityId::value
+    uint32_t spawnTick = 0;          // the full tick, for evicting the oldest
+    uint16_t ticksLeft = 0, aux = 0; // aux: a per-kind payload, for M3
+    EntityKind kind = EntityKind::None;
+    uint8_t ownerSeat = 0, bounces = 0, flags = 0;
+};
+static_assert(sizeof(EntityState) == 40 && std::is_trivially_copyable_v<EntityState>);
+
+} // namespace kr::sim
