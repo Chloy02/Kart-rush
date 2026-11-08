@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Kart Rush contributors
+# SPDX-License-Identifier: CC0-1.0
+#
+# Golden hash of the sorted cast results over the proving grounds' 177 Jolt bodies, checked by the test case "query
+# golden (tracked)" (tests/sim/PhysicsWorldTest.cpp, suite sim/world). The value is the FNV-1a 64 hash, over the fields
+# of every hit as raw bits, of 1,000 seeded casts: wheel, chassis and sphere shapes started over 17 regions of the arena
+# (every feature of it), 2 m of displacement at most, every fifth with back faces. The queries come from core::Rng seeded
+# (0x6b72'7461'736b, 1), with core::det maths for the poses, so every build asks the same questions.
+#
+# It is a hard gate on Linux, native and in the release container. Under Windows (Wine) a difference is reported as a
+# line starting "TRACKED linux-vs-wine query hash" and does not fail the test (ADR-002: the Linux-vs-Windows check is a
+# tracked metric). It was generated once, by the native dev build, and is not edited to make a platform pass. Regenerate
+# it only for a deliberate change to the arena, the query shapes or the query settings: the test prints the new line.
+#
+# One "name value" per line; blank lines and lines starting with # are skipped.
+casts 71f50a82e58b1d55

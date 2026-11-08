@@ -39,9 +39,9 @@ inline constexpr core::Vec3 kOpenSiteCentre{-120.0f, 0.0f, 0.0f}, kDeckSiteCentr
 
 } // namespace proving
 
-// The proving grounds as data. Its spawn table is S1's open-site grid, which every version keeps: seat i at
-// (kOpenX − 9 + 6·(i % 4), 0, −6 + 12·(i / 4)), facing yaw 0.8·i.
-// PLACEHOLDER (M1 Task 1a): one 400 m floor box and the spawn table; Task 2 builds S1's whole arena.
+// The proving grounds as data: S1's whole arena, 177 bodies in S1's creation order (ProvingGrounds.cpp). Its spawn
+// table is S1's open-site grid, which every version keeps: seat i at (kOpenX − 9 + 6·(i % 4), 0, −6 + 12·(i / 4)),
+// facing yaw 0.8·i.
 [[nodiscard]] ArenaDef provingGrounds();
 
 } // namespace kr::sim
