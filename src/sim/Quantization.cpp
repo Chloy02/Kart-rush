@@ -10,6 +10,7 @@
 #include "core/MathUtil.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -25,7 +26,9 @@ constexpr float kRotationSteps = 1023.0f;         // 10 bits: codes 0 to 1023
 
 // floor(x + 0.5): halves round up, -0.5 to 0 and -1.5 to -1. It is done as a floor and a comparison of the fraction,
 // because x + 0.5f in float arithmetic can round up to a whole number for an x just below a half (0.49999997f + 0.5f is
-// 1.0f), which would put the error above half a step. The fraction x - floor(x) is exact, so this is the true rounding.
+// 1.0f), which would put the error above half a step. The fraction x - floor(x) is not always exact (for a small
+// negative x, 1 - 0.3f rounds), but 0.5 is representable and rounding cannot cross it, so the comparison against 0.5 is
+// still exact and this is the true rounding.
 //
 // A NaN gives 0 and a value outside int32's range saturates, because the conversion of such a float is undefined and a
 // peer that fed us corrupt state must still get the same code on every platform.
@@ -220,9 +223,13 @@ QuantizedWorld quantize(const WorldState& w)
     for (size_t i = 0; i < liveEntities(w.entityCount); ++i) {
         q.entities[i] = quantizeEntity(w.entities[i]);
     }
+    // Only the upper triangle is carried and dequantize writes both halves back, so a sim that wrote one half only (or
+    // a diagonal) would be silently made symmetric at the first snapshot tick. The asserts catch it in the Debug build.
     size_t pair = 0;
     for (size_t i = 0; i < kMaxKarts; ++i) {
+        assert(w.pairCooldown[i][i] == 0);
         for (size_t j = i + 1; j < kMaxKarts; ++j) {
+            assert(w.pairCooldown[i][j] == w.pairCooldown[j][i]);
             q.pairCooldown[pair++] = w.pairCooldown[i][j];
         }
     }

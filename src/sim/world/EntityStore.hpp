@@ -54,7 +54,9 @@ SpawnResult spawnEntity(WorldState& w, const SpawnRequest& r, EventBuffer& event
 void despawnEntity(WorldState& w, EntityId id, EventBuffer& events, EventKind why = EventKind::EntityDespawned);
 
 // Binary search over entities[0, entityCount); nullptr when absent. The pointer is valid until the next spawn or
-// despawn, which shift the array.
+// despawn, which shift the array (a spawn at the owner's cap shifts it too, through its eviction). A phase that
+// despawns while it iterates must iterate by index and not advance after a removal, because the next entity has moved
+// into the slot, or collect the ids first and despawn them afterwards.
 [[nodiscard]] EntityState* findEntity(WorldState& w, EntityId id);
 [[nodiscard]] const EntityState* findEntity(const WorldState& w, EntityId id);
 

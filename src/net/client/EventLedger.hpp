@@ -30,9 +30,13 @@ struct LedgerAction {
 };
 
 // How far past its tick an unconfirmed predicted event may stay before the client gives up on it (the delivery bound of
-// the event outbox, Task 9b: every event reaches the client within 1.5 s of its tick).
+// the event outbox: the gated model bound of Task 9b's seeded capacity test, 1.5 s from an event's tick, not a
+// guarantee).
 inline constexpr sim::Tick kEventCancelHorizonTicks = 90; // 1.5 s at 60 Hz
 // The ticks forgetBefore's horizon trails the client's history by (2 s, m23: the client passes predicted - 64 - 120).
+// Why that is enough: a replay or resync keeps its snapshot S >= predicted - 63 (an older one is no longer in the
+// history, so the client resyncs instead), so the forget horizon predicted - 184 is at most S - 120, which is below the
+// cancel horizon S - 90: a key is cancelled before it can be forgotten.
 inline constexpr sim::Tick kLedgerForgetMarginTicks = 120;
 // A key must be cancelled before it is forgotten, or a mispredicted event would never fade.
 static_assert(kEventCancelHorizonTicks < kLedgerForgetMarginTicks);
@@ -52,8 +56,9 @@ class EventLedger {
     // Does nothing when no replay is open.
     void endReplay();
     // Predicted keys older than the replay window are never re-judged by a replay; only the server can confirm them.
-    // The client (Task 21) cancels them once the outbox's seeded delivery bound has passed: every event reaches
-    // the client within 1.5 s of its tick (Task 9b), so an older unconfirmed key was mispredicted.
+    // The client (Task 21) cancels them once the outbox's gated delivery bound has passed (Task 9b's seeded capacity
+    // gate holds every event to 1.5 s from its tick in the model: a bound it is tested against, not a guarantee), so
+    // an older unconfirmed key is taken to have been mispredicted.
     // Predicted, unconfirmed keys with tick < horizon -> Cancel, in key order; each such key is then erased,
     // so a confirmation that still arrives later gives Play, then Confirm. The horizon is exclusive, and a confirmed
     // key is never cancelled. The caller passes `S - kEventCancelHorizonTicks` for a processed snapshot at S; a horizon

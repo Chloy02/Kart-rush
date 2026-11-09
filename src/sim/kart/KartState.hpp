@@ -26,7 +26,7 @@ enum KartFlag : uint8_t {
     kWheel3 = 8,
     kGrounded = 16,
     kWallContact = 32,   // the chassis touched a wall this tick
-    kChassisGround = 64, // the chassis bottomed out on a floor this tick
+    kChassisGround = 64, // the chassis bottomed out on a non-wall surface (floor or ceiling) this tick
     kBumped = 128,       // the kart received a bump from another kart this tick
 };
 

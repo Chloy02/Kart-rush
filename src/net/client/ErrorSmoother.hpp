@@ -26,6 +26,8 @@ inline constexpr float kSnapDistance = 2.0f, kIgnoreDistance = 0.1f;
 inline constexpr float kDecayPerTick = 0.9f;
 // ADR-004: a "visible correction" is a jump of more than 0.5 m.
 inline constexpr float kVisibleJump = 0.5f;
+// What lets visibleJumps() count only snaps: a smoothed correction's largest per-tick move is below a visible jump.
+static_assert((1.0f - kDecayPerTick) * kSnapDistance < kVisibleJump);
 
 class ErrorSmoother {
   public:
@@ -35,8 +37,8 @@ class ErrorSmoother {
     //  - |new offset| > kSnapDistance: the offset becomes 0 (a snap): the rendered position jumps by the whole error,
     //    and that counts in visibleJumps().
     //  - |new offset| < kIgnoreDistance: the offset becomes 0; the jump is too small to see.
-    // A seat out of range, or a position with a non-finite component, is a snap rather than undefined behaviour:
-    // NaN fails every comparison, so the test is written as "not within the snap distance".
+    // A seat out of range is ignored. A position with a non-finite component is a snap rather than undefined
+    // behaviour: NaN fails every comparison, so the test is written as "not within the snap distance".
     void onCorrection(uint8_t seat, core::Vec3 simBefore, core::Vec3 simAfter);
 
     // One simulated tick has passed: every offset decays by kDecayPerTick. An offset that has become too small to see
@@ -47,10 +49,11 @@ class ErrorSmoother {
     // The position to draw: the simulation's position plus the seat's offset. A seat out of range gives simPosition.
     [[nodiscard]] core::Vec3 renderPosition(uint8_t seat, core::Vec3 simPosition) const;
 
-    // Corrections after which the rendered position jumped by more than kVisibleJump in a single tick. Only a snap can
-    // do it: a smoothed correction leaves the rendered position where it was, and the decay moves it by at most
-    // (1 − kDecayPerTick) × kSnapDistance = 0.2 m per tick. This is the counter ADR-004's "at most one visible
-    // correction per 10 s" gate reads.
+    // Corrections after which the rendered position jumped by more than kVisibleJump in a single tick (per tick, not
+    // per rendered frame: a frame that spans several ticks can show a larger move). Only a snap can do it: a smoothed
+    // correction leaves the rendered position where it was, and the decay moves it by at most (1 − kDecayPerTick) ×
+    // kSnapDistance = 0.2 m per tick. This is the counter ADR-004's "at most one visible correction per 10 s" gate
+    // reads.
     [[nodiscard]] uint32_t visibleJumps(uint8_t seat) const;
 
   private:

@@ -76,6 +76,9 @@ struct LinkPairStats {
 //              counted as lateDropped, as ENet's sequenced channels do.
 //   Snapshots  unreliable and unsequenced: every packet that is not lost is delivered, in arrival order, so the two
 //              halves of a full snapshot survive reordering.
+//   Disconnect (either end's disconnect(), or its destroyed endpoint) reaches the other end one latency later, after
+//              the Reliable packets sent before it, and nothing follows it (what would land later is discarded, counted
+//              lost). The closer hears nothing more. send returns false at once on both ends, before the far end polls.
 class LoopbackHub {
   public:
     explicit LoopbackHub(const Clock& clock);

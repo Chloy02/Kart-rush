@@ -476,21 +476,33 @@ TEST_CASE("worlds on two threads agree")
     const std::vector<Query> casts = makeCasts(kCastCount);
     const std::vector<Query> overlaps = makeOverlaps(kOverlapCount);
 
+    // Two sphere radii the owning thread asks for, so that its world caches them, and one it never does.
+    constexpr std::array<float, 3> kRadii = {0.25f, 0.4f, 0.37f};
+    constexpr size_t kOwnerRadii = 2;
+    const Vec3 sphereFrom{40.0f, 0.5f, 20.0f};
+    const Vec3 down{0.0f, -1.0f, 0.0f};
+
     struct Result {
         std::unique_ptr<PhysicsWorld> world;
         uint64_t castHash = 0;
         uint64_t overlapHash = 0;
+        std::array<uint64_t, kOwnerRadii> sphereHash{};
     };
     std::array<Result, 2> results;
     std::vector<std::thread> threads;
     for (Result& r : results) {
-        threads.emplace_back([&r, &casts, &overlaps] {
+        threads.emplace_back([&r, &casts, &overlaps, &sphereFrom, &down, &kRadii] {
             // A new thread does not reliably start in the simulation's floating-point state (it inherits its
             // creator's on Linux and starts at 0x1F80 on Windows), so it opens its own.
             const ScopedSimFpState simState;
             r.world = std::make_unique<PhysicsWorld>(provingGrounds(), HandlingDef{});
             r.castHash = runAll(*r.world, casts, false).hash;
             r.overlapHash = runAll(*r.world, overlaps, true).hash;
+            for (size_t i = 0; i < kOwnerRadii; ++i) {
+                HitList hits;
+                r.world->castSphere(kRadii[i], sphereFrom, down, hits);
+                r.sphereHash[i] = mix(kFnvOffset, hits);
+            }
         });
     }
     for (std::thread& t : threads) {
@@ -515,6 +527,24 @@ TEST_CASE("worlds on two threads agree")
     CHECK(results[0].world->ownerThreadViolations() == 1);
     CHECK(results[1].world->ownerThreadViolations() == 0);
     CHECK(out.count > 0); // counted, not refused: the query itself still answers
+
+    // castSphere from this thread, which does not own the world: the two radii its owner cached and one it did not.
+    // This thread gets no cache, so each cast makes its own sphere, and the hits are still bit for bit the owner's.
+    // Every call is counted, the cached radii and the new one alike.
+    for (size_t i = 0; i < kRadii.size(); ++i) {
+        HitList theirs;
+        HitList reference;
+        results[0].world->castSphere(kRadii[i], sphereFrom, down, theirs);
+        mine.castSphere(kRadii[i], sphereFrom, down, reference);
+        INFO("radius " << kRadii[i]);
+        REQUIRE(reference.count > 0);
+        CHECK(mix(kFnvOffset, theirs) == mix(kFnvOffset, reference));
+        if (i < kOwnerRadii) {
+            CHECK(mix(kFnvOffset, theirs) == results[0].sphereHash[i]);
+        }
+        CHECK(results[0].world->ownerThreadViolations() == 2 + i);
+    }
+    CHECK(results[1].world->ownerThreadViolations() == 0);
     CHECK(mine.ownerThreadViolations() == 0);
 }
 

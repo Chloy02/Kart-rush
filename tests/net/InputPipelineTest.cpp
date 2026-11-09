@@ -3,19 +3,20 @@
 //
 // The tick-tagged input pipeline (Task 7): the client's InputSender and the server's SeatInputBuffer: exact
 // application, the repeat rule, late edges that merge once, the lead measurement, and what a hostile or broken peer
-// can and cannot do. The bit packing and the message formats are in BitPackingTest.cpp.
+// can and cannot do. The bit packing and the command coding are in BitPackingTest.cpp, and the message formats in
+// InputMessagesTest.cpp.
 #include "net/model/InputPipeline.hpp"
 
 #include "core/Rng.hpp"
 #include "net/model/Wire.hpp"
 #include "sim/SimTypes.hpp"
+#include "support/InputTestSupport.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <doctest/doctest.h>
-#include <initializer_list>
 #include <limits>
 #include <span>
 #include <vector>
@@ -27,68 +28,12 @@ using kr::sim::kFireHeld;
 using kr::sim::kFirePressed;
 using kr::sim::kFireReleased;
 using kr::sim::Tick;
-
-namespace {
-
-constexpr uint8_t kHeldPressed = kFireHeld | kFirePressed;
-
-InputCmd cmd(int steer, int throttle, uint8_t buttons = 0, uint8_t charge = 0)
-{
-    return InputCmd{static_cast<int8_t>(steer), static_cast<int8_t>(throttle), buttons, charge};
-}
-
-// A different, canonical command for every tick, with a press now and then and a release at the end of each hold, so
-// that a mix-up of ticks, or a lost edge, shows.
-InputCmd cmdFor(Tick t)
-{
-    const int steer = static_cast<int>(t % 200) - 100;
-    const int throttle = 127 - static_cast<int>(t % 50);
-    switch (t % 4) {
-    case 0:
-        return cmd(steer, throttle, kHeldPressed);
-    case 1:
-        return cmd(steer, throttle, kFireHeld);
-    case 2:
-        return cmd(steer, throttle, kFireReleased, static_cast<uint8_t>(t % 250));
-    default:
-        return cmd(steer, throttle);
-    }
-}
-
-InputRun runOf(Tick firstTick, std::initializer_list<InputCmd> cmds)
-{
-    InputRun run;
-    run.firstTick = firstTick;
-    for (const InputCmd& c : cmds) {
-        run.cmds[static_cast<size_t>(run.count++)] = c;
-    }
-    return run;
-}
-
-// The commands of ticks first to last, as cmdFor makes them. At most 12 ticks.
-InputRun runFor(Tick first, Tick last)
-{
-    InputRun run;
-    run.firstTick = first;
-    for (Tick t = first; t <= last && run.count < kMaxInputsPerPacket; ++t) {
-        run.cmds[static_cast<size_t>(run.count++)] = cmdFor(t);
-        if (t == last) {
-            break; // last may be the largest tick: ++t would wrap to 0 and loop on
-        }
-    }
-    return run;
-}
-
-// Equal in the commands that count: a run's first tick means nothing without commands.
-bool sameRun(const InputRun& a, const InputRun& b)
-{
-    if (a.count != b.count || (a.count > 0 && a.firstTick != b.firstTick)) {
-        return false;
-    }
-    return std::equal(a.cmds.begin(), a.cmds.begin() + a.count, b.cmds.begin());
-}
-
-} // namespace
+using kr::test::cmd;
+using kr::test::cmdFor;
+using kr::test::kHeldPressed;
+using kr::test::runFor;
+using kr::test::runOf;
+using kr::test::sameRun;
 
 TEST_SUITE("net/inputs") {
 // ---- InputSender ----
@@ -326,6 +271,26 @@ TEST_CASE("SeatInputBuffer: late releases that merge into one tick keep the larg
     }
 }
 
+TEST_CASE("SeatInputBuffer: a late input merges its edges only, never its held level")
+{
+    // The levels of a late input are stale, and the repeat rule has stood in for them since. Only an edge is an event
+    // that a late packet could still lose, so only the edges are merged.
+    SeatInputBuffer held;
+    (void)held.take(14);
+    (void)held.take(15);
+    held.receive(runOf(15, {cmd(0, 0, kFireHeld)}), 16);
+    CHECK(held.take(16).cmd.buttons == 0);
+    CHECK(held.take(17).cmd.buttons == 0);
+
+    // A late press that was also held merges as the press alone: the kart was not holding fire before it.
+    SeatInputBuffer pressed;
+    (void)pressed.take(14);
+    (void)pressed.take(15);
+    pressed.receive(runOf(15, {cmd(0, 0, kHeldPressed)}), 16);
+    CHECK(pressed.take(16).cmd.buttons == kFirePressed);
+    CHECK(pressed.take(17).cmd.buttons == 0);
+}
+
 TEST_CASE("SeatInputBuffer: a late edge merges once, however many redundant copies arrive")
 {
     SeatInputBuffer buffer;
@@ -516,6 +481,18 @@ TEST_CASE("lead: the report is the minimum over the window, and an old low sampl
         (void)buffer.take(t);
     }
     CHECK(buffer.leadTicks() == 3); // the sample at 50 is more than 30 ticks old
+}
+
+TEST_CASE("lead: runs that arrive at one server tick report the lowest lead, not the last")
+{
+    // After a stall one pump can drain several InputUps at one server tick. Each newer run is a sample of its own, and
+    // the lead reported for the tick is the lowest of them: the one that says how close to late the client ran.
+    SeatInputBuffer buffer;
+    buffer.receive(runFor(105, 105), 100); // lead 5
+    buffer.receive(runFor(110, 110), 100); // lead 10, at the same server tick
+    CHECK(buffer.leadTicks() == 5);
+    (void)buffer.take(100);
+    CHECK(buffer.leadTicks() == 5);
 }
 
 TEST_CASE("lead samples saturate: they never wrap and never equal the unknown value")

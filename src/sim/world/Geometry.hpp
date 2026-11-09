@@ -64,8 +64,8 @@ struct Segment {
 //
 // A term is truncated toward zero at 2^-32, so tiny terms vanish: a sum is exact only to about that per term. A
 // component beyond ±2^20 saturates to it, and NaN counts as 0, because the conversion of a float to an integer that
-// cannot hold it is undefined behaviour (the ASan build traps it). That leaves room for 2^11 saturated terms before an
-// int64 wraps; the simulation adds a few dozen at most.
+// cannot hold it is undefined behaviour (the ASan build traps it). That leaves room for 2^11 - 1 saturated terms
+// before an int64 wraps (2^11 terms of 2^52 would be exactly 2^63); the simulation adds a few dozen at most.
 struct FixedAccumulator3 {
     int64_t x = 0, y = 0, z = 0;
 

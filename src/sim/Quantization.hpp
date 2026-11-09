@@ -7,9 +7,10 @@
 // maths gate watches; kr_net only moves the integers.
 //
 // Quantise once per snapshot tick. quantize(dequantize(q)) is not always q: a kart's rotation is stored as its three
-// smallest components, and the decoded rotation of a kart at yaw +-90 degrees (where two components are equal in size)
-// can pick another component as the largest, so another code. A state that was restored from a snapshot is therefore
-// already quantised, and must not be quantised again.
+// smallest components, and the decoded rotation of a kart whose two largest components are nearly equal in size (yaw
+// +-90 degrees is the exact tie, but any near-tie within about a code step does it) can pick the other one as the
+// largest, so another code. A state that was restored from a snapshot is therefore already quantised, and must not be
+// quantised again.
 //
 // Canonical empty slots: an inactive kart quantises to all-zero, and so does every entity slot at or beyond
 // entityCount. dequantize turns them back into all-zero bytes, so the zero forms survive a round trip.

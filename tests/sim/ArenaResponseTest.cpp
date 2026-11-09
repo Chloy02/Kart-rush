@@ -82,6 +82,20 @@ TEST_CASE("respondToArenaContacts: a floor sets kChassisGround and takes no pena
     CHECK((k.flags & kWallContact) == 0);
 }
 
+TEST_CASE("respondToArenaContacts: a ceiling sets kChassisGround as well, being a surface that is not a wall")
+{
+    const ScopedSimFpState fpState;
+    const HandlingDef h;
+    // A kart driving up into an underside, such as the proving grounds' bridge slab: the normal (0, -1, 0) is no wall,
+    // so the contact takes the floor's branch, which is S1's rule for any non-wall surface. The flag keeps its name,
+    // and a test pins it because nothing reads it yet.
+    KartState k = kartMoving(h, {0, 3, 0});
+    respondToArenaContacts(h, k, sweepOf({{0, -1, 0}}), true);
+    CHECK(k.velocity == Vec3{0, 0, 0});
+    CHECK((k.flags & kChassisGround) != 0);
+    CHECK((k.flags & kWallContact) == 0);
+}
+
 TEST_CASE("respondToArenaContacts: the wall-or-floor split is at a normal height of 0.7, and a slope is a floor")
 {
     const ScopedSimFpState fpState;

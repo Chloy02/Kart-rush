@@ -48,7 +48,9 @@ class EventOutbox {
     // The snapshot of `snapshotTick` went out at `nowUs` with the first `count` events of the last dueEvents call; the
     // others stay due, still ahead of newer events (deferral, M1). Call it for every snapshot sent, with 0 when it
     // carried none, because the ack of any snapshot is a round-trip sample. It refers to the last dueEvents call only:
-    // a second markSent for the same call carries nothing.
+    // a second markSent for the same call carries nothing. The pairing is by call order: one dueEvents(S) for each
+    // markSent, so a second dueEvents in between replaces the first one's list, and no markSent for a snapshot that was
+    // not sent. `snapshotTick` must be the S that was given to dueEvents, and `nowUs` on the clock that onAck is given.
     void markSent(sim::Tick snapshotTick, int64_t nowUs, int count);
 
     // The client acknowledged the snapshot of `ackedSnapshot`, at `nowUs`: every event that snapshot carried is

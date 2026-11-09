@@ -326,6 +326,25 @@ TEST_CASE("an event remembers its last four carrying snapshots")
     CHECK(box.pending() == 0);
 }
 
+TEST_CASE("marking an event twice under one snapshot counts that snapshot once among its four")
+{
+    EventOutbox box;
+    int64_t now = 1'000'000;
+    box.push(makeEvent(1, 1));
+    // Sent in snapshots 10, 20, 30, 30 again, 40 and 50, each after the previous timeout. The second mark of 30 adds no
+    // carrier, so the event still remembers 20, 30, 40 and 50. If it counted twice, it would remember 30, 30, 40 and 50
+    // and the ack of 20 would deliver nothing.
+    for (const Tick snapshot : std::array<Tick, 6>{10, 20, 30, 30, 40, 50}) {
+        REQUIRE(dueAt(box, snapshot, now).count == 1);
+        box.markSent(snapshot, now, 1);
+        now += kInitialRttUs + kResendSlackUs + 1'000'000;
+    }
+    box.onAck(10, now); // the fifth most recent carrier: forgotten
+    CHECK(box.pending() == 1);
+    box.onAck(20, now);
+    CHECK(box.pending() == 0);
+}
+
 TEST_CASE("the round-trip time is learnt from the first ack of each snapshot")
 {
     EventOutbox box;
@@ -494,6 +513,8 @@ TEST_CASE("clear forgets every pending event and the round-trip time, but not th
     box.onAck(2, t0 + 150'000);
     REQUIRE(box.resendTimeoutUs() == 183'334);
     REQUIRE(box.overflow() == 1);
+    // A snapshot that was marked and never acked: its record must go with the clear, or its late ack would be a sample.
+    box.markSent(4, t0 + 1, 0);
 
     box.clear();
     CHECK(box.pending() == 0);
@@ -504,8 +525,11 @@ TEST_CASE("clear forgets every pending event and the round-trip time, but not th
     CHECK(box.overflow() == 1);
     CHECK(box.pendingHighWater() == 256);
 
-    // Acks and marks that arrive for the old client's snapshots change nothing.
+    // Acks and marks that arrive for the old client's snapshots change nothing: the ack of snapshot 4, which was only
+    // marked, gives no round-trip sample (20 s later, it would put the timeout at about 20 s).
     box.onAck(2, t0 + 20'000'000);
+    box.onAck(4, t0 + 20'000'000);
+    CHECK(box.resendTimeoutUs() == kInitialRttUs + kResendSlackUs);
     box.markSent(4, t0 + 20'000'000, kMaxEventsPerSnapshot);
     CHECK(box.pending() == 0);
     CHECK(box.resendTimeoutUs() == kInitialRttUs + kResendSlackUs);

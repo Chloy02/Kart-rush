@@ -423,7 +423,11 @@ TEST_CASE("FixedAccumulator3: NaN, infinity and huge values saturate instead of 
 {
     const ScopedSimFpState fpState;
     FixedAccumulator3 acc;
-    acc.add({kNaN, kInf, -kInf});
+    // The NaN goes through a volatile, because a constant NaN is folded by the optimiser: GCC makes the conversion of a
+    // compile-time NaN to an integer 0, so the test would pass without the isnan guard, which only the ASan build's
+    // float-cast-overflow check would catch.
+    volatile float nan = kNaN;
+    acc.add({nan, kInf, -kInf});
     const Vec3 got = acc.get();
     CHECK_FALSE(hasNaN(got));
     CHECK(std::isfinite(got.x));
@@ -432,6 +436,9 @@ TEST_CASE("FixedAccumulator3: NaN, infinity and huge values saturate instead of 
     CHECK(got.x == 0.0f);
     CHECK(got.y > 0.0f);
     CHECK(got.z < 0.0f);
+    // An infinity saturates at exactly 2^20, so a wider or narrower limit is noticed.
+    CHECK(got.y == 1048576.0f);
+    CHECK(got.z == -1048576.0f);
     // Many saturated additions still cannot wrap: sums of the largest accepted value stay within int64.
     FixedAccumulator3 many;
     for (int i = 0; i < 1000; ++i) {

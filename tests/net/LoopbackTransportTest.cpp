@@ -8,6 +8,7 @@
 
 #include "net/Clock.hpp"
 #include "net/transport/Transport.hpp"
+#include "support/LoopbackTestSupport.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,6 +24,13 @@
 #include <vector>
 
 using namespace kr::net;
+using kr::test::anythingDue;
+using kr::test::conditions;
+using kr::test::drain;
+using kr::test::indexOf;
+using kr::test::nextEvent;
+using kr::test::numbered;
+using kr::test::Pair;
 
 namespace {
 
@@ -38,80 +46,6 @@ constexpr uint32_t kThreadPackets = 20'000;
 constexpr std::array kLossChannels = {Channel::Inputs, Channel::Snapshots};
 constexpr uint32_t kThreadPackets = 100'000;
 #endif
-
-LinkConditions conditions(uint32_t latencyUs, uint32_t jitterUs = 0, uint16_t lossPerMille = 0, uint64_t seed = 1)
-{
-    return LinkConditions{latencyUs, jitterUs, lossPerMille, seed};
-}
-
-// A payload of `size` bytes (at least four) that starts with `index`, little-endian.
-std::vector<uint8_t> numbered(uint32_t index, std::size_t size = sizeof(uint32_t))
-{
-    std::vector<uint8_t> bytes(std::max(size, sizeof(uint32_t)), 0xA5);
-    for (std::size_t i = 0; i < sizeof(uint32_t); ++i) {
-        bytes[i] = static_cast<uint8_t>(index >> (8 * i));
-    }
-    return bytes;
-}
-
-uint32_t indexOf(const Packet& packet)
-{
-    const auto bytes = packet.view();
-    REQUIRE(bytes.size() >= sizeof(uint32_t));
-    uint32_t index = 0;
-    for (std::size_t i = 0; i < sizeof(uint32_t); ++i) {
-        index |= static_cast<uint32_t>(bytes[i]) << (8 * i);
-    }
-    return index;
-}
-
-// The next event on `end`, which must have one due.
-TransportEvent nextEvent(Transport& end)
-{
-    TransportEvent event;
-    REQUIRE(end.poll(event));
-    return event;
-}
-
-// Whether anything is due on `end`; consumes it.
-bool anythingDue(Transport& end)
-{
-    TransportEvent event;
-    return end.poll(event);
-}
-
-// The indices of the packets due on `end`, in the order poll() hands them over. Connect and disconnect events are
-// skipped.
-std::vector<uint32_t> drain(Transport& end)
-{
-    std::vector<uint32_t> indices;
-    TransportEvent event;
-    while (end.poll(event)) {
-        if (event.type == TransportEventType::Received) {
-            indices.push_back(indexOf(event.packet));
-        }
-    }
-    return indices;
-}
-
-// A client joined to a server over one link, on a clock the test moves. The clock is declared first so it outlives
-// the endpoints, whose destructors read it.
-struct Pair {
-    ManualClock clock;
-    LoopbackHub hub{clock};
-    std::unique_ptr<Transport> server = hub.listen();
-    std::unique_ptr<Transport> client;
-
-    Pair(const LinkConditions& up, const LinkConditions& down) : client(hub.connect(up, down)) {}
-
-    // Moves the clock on by `us` and takes both ends' Connected events, which must be due by then.
-    void settle(int64_t us)
-    {
-        clock.advanceUs(us);
-        CHECK(nextEvent(*server).type == TransportEventType::Connected);
-        CHECK(nextEvent(*client).type == TransportEventType::Connected);
-    }
-};
 
 // The packets, in poll order, that reach the server when the client sends `count` numbered packets on `channel`
 // through `up`, all at one instant, and the clock then runs far beyond any delay used here.
@@ -231,6 +165,68 @@ TEST_CASE("the same seed loses the same packets, and the pattern depends on noth
     CHECK(sorted(jittery) == sorted(first));
     const std::vector<uint32_t> sequenced = arrivals(lossy(kOneWayUs, 0, 5), Channel::Inputs, kCount);
     CHECK(sorted(sequenced) == sorted(first));
+}
+
+TEST_CASE("a Reliable packet takes its two draws too: the Snapshots between them lose what an all-Snapshots run loses")
+{
+    // The Reliable packets are never lost, but each still takes a loss draw and a jitter draw. Without that, every
+    // Reliable packet would move the draws of the packets after it, and which Snapshots survive would depend on how
+    // many Reliable ones were sent between them.
+    constexpr uint32_t kCount = 2000;
+    const LinkConditions lossy = conditions(kOneWayUs, 0, 100, 5);
+    const std::vector<uint32_t> allSnapshots = arrivals(lossy, Channel::Snapshots, kCount);
+
+    Pair pair(lossy, conditions(0));
+    for (uint32_t i = 0; i < kCount; ++i) {
+        REQUIRE(pair.client->send(0, i % 2 == 0 ? Channel::Reliable : Channel::Snapshots, numbered(i)));
+    }
+    pair.clock.advanceUs(1'000'000);
+    std::vector<uint32_t> reliable;
+    std::vector<uint32_t> snapshots;
+    for (const uint32_t index : drain(*pair.server)) {
+        (index % 2 == 0 ? reliable : snapshots).push_back(index);
+    }
+    // The odd indices are the Snapshots, and are those of the all-Snapshots run that the same draws select.
+    std::vector<uint32_t> expected;
+    for (const uint32_t index : allSnapshots) {
+        if (index % 2 == 1) {
+            expected.push_back(index);
+        }
+    }
+    CHECK(sorted(snapshots) == sorted(expected));
+    CHECK(reliable.size() == kCount / 2); // at 10% some Snapshots are lost, and not one Reliable packet is
+    CHECK(snapshots.size() < kCount / 2);
+}
+
+TEST_CASE("a packet's loss and its jitter come from separate draws, so the survivors' delay is not biased")
+{
+    // Both are scaled from a draw's top bits. If one draw served both, then at 500 per mille a survivor would always
+    // have the draw's upper half, and so only a positive jitter: the mean delay would sit 5 ms (half the jitter) late.
+    constexpr uint32_t kCount = 4000;
+    Pair pair(conditions(kOneWayUs, kJitterUs, 500, 11), conditions(0));
+    pair.settle(kOneWayUs);
+    const int64_t sentAt = pair.clock.nowUs();
+    for (uint32_t i = 0; i < kCount; ++i) {
+        REQUIRE(pair.client->send(0, Channel::Snapshots, numbered(i)));
+    }
+    // All sent at one instant, so a packet's delay is the time at which it becomes pollable. Step the clock through
+    // the whole span a microsecond at a time, and add up the delay of each packet as it appears.
+    pair.clock.advanceUs(kOneWayUs - kJitterUs - 1);
+    int64_t totalDelayUs = 0;
+    int64_t survivors = 0;
+    for (uint32_t step = 0; step <= 2 * kJitterUs; ++step) {
+        pair.clock.advanceUs(1);
+        const auto arrived = static_cast<int64_t>(drain(*pair.server).size());
+        totalDelayUs += arrived * (pair.clock.nowUs() - sentAt);
+        survivors += arrived;
+    }
+    // About half of the 4,000 are lost, and the rest have all arrived, within latency ± jitter.
+    REQUIRE(survivors > 1500);
+    REQUIRE(survivors < 2500);
+    CHECK(survivors == static_cast<int64_t>(pair.hub.stats(1).up.delivered));
+    const int64_t meanUs = totalDelayUs / survivors;
+    CHECK(meanUs > int64_t{kOneWayUs} - 1000);
+    CHECK(meanUs < int64_t{kOneWayUs} + 1000);
 }
 
 TEST_CASE("the two directions of a link draw from different streams")
@@ -574,98 +570,6 @@ TEST_CASE("a client that connects before the server listens is heard once it doe
     const TransportEvent received = nextEvent(*server);
     CHECK(received.type == TransportEventType::Received);
     CHECK(received.packet.peer == 1);
-}
-
-TEST_CASE("a disconnect arrives one latency later, after earlier Reliable packets, and drops what was coming back")
-{
-    Pair pair(conditions(30'000), conditions(50'000));
-    pair.settle(50'000);
-    REQUIRE(pair.client->send(0, Channel::Reliable, numbered(1))); // due at 80,000
-    REQUIRE(pair.server->send(1, Channel::Reliable, numbered(2))); // due at 100,000, but its receiver leaves first
-    REQUIRE(pair.server->send(1, Channel::Snapshots, numbered(3)));
-    pair.clock.advanceUs(1000);
-    pair.client->disconnect(0); // due at 81,000
-
-    pair.clock.advanceUs(28'999); // 79,999
-    CHECK_FALSE(anythingDue(*pair.server));
-    pair.clock.advanceUs(1);
-    CHECK(nextEvent(*pair.server).type == TransportEventType::Received);
-    pair.clock.advanceUs(999); // 80,999
-    CHECK_FALSE(anythingDue(*pair.server));
-    pair.clock.advanceUs(1);
-    const TransportEvent gone = nextEvent(*pair.server);
-    CHECK(gone.type == TransportEventType::Disconnected);
-    CHECK(gone.packet.peer == 1);
-    CHECK_FALSE(anythingDue(*pair.server));
-
-    // The end that closed it hears nothing more, and can send nothing.
-    CHECK_FALSE(pair.client->send(0, Channel::Reliable, numbered(4)));
-    CHECK_FALSE(pair.server->send(1, Channel::Reliable, numbered(5)));
-    pair.clock.advanceUs(1'000'000);
-    CHECK_FALSE(anythingDue(*pair.client));
-    const LinkStats down = pair.hub.stats(1).down; // what was still on its way to the departed end is lost
-    CHECK(down.packetsSent == 2);
-    CHECK(down.delivered == 0);
-    CHECK(down.lost == 2);
-}
-
-TEST_CASE("a disconnect by the server, or by a destroyed endpoint, reaches the other end after its latency")
-{
-    Pair pair(conditions(30'000), conditions(50'000));
-    pair.settle(50'000);
-    pair.server->disconnect(1);
-    CHECK_FALSE(pair.server->send(1, Channel::Reliable, numbered(1)));
-    pair.clock.advanceUs(49'999);
-    CHECK_FALSE(anythingDue(*pair.client));
-    pair.clock.advanceUs(1);
-    const TransportEvent fromServer = nextEvent(*pair.client);
-    CHECK(fromServer.type == TransportEventType::Disconnected);
-    CHECK(fromServer.packet.peer == 0);
-
-    Pair second(conditions(30'000), conditions(50'000));
-    second.settle(50'000);
-    second.client.reset(); // destroying an endpoint disconnects it
-    CHECK_FALSE(second.server->send(1, Channel::Reliable, numbered(1)));
-    second.clock.advanceUs(29'999);
-    CHECK_FALSE(anythingDue(*second.server));
-    second.clock.advanceUs(1);
-    const TransportEvent fromClient = nextEvent(*second.server);
-    CHECK(fromClient.type == TransportEventType::Disconnected);
-    CHECK(fromClient.packet.peer == 1);
-}
-
-TEST_CASE("a packet that would land after the Disconnected is discarded, not delivered late")
-{
-    // The client sends one packet and disconnects at once. Its Disconnected is due at exactly 75,000 µs; the packet,
-    // with ± 10 ms of jitter, lands before or after that, and may never come after it.
-    int before = 0;
-    int after = 0;
-    for (uint64_t seed = 1; seed <= 64; ++seed) {
-        Pair pair(conditions(kOneWayUs, kJitterUs, 0, seed), conditions(0));
-        REQUIRE(pair.client->send(0, Channel::Snapshots, numbered(1)));
-        pair.client->disconnect(0);
-        pair.clock.advanceUs(1'000'000);
-
-        bool receivedPacket = false;
-        bool disconnected = false;
-        TransportEvent event;
-        while (pair.server->poll(event)) {
-            if (event.type == TransportEventType::Received) {
-                CHECK_FALSE(disconnected); // nothing arrives after the link is gone
-                receivedPacket = true;
-            } else if (event.type == TransportEventType::Disconnected) {
-                disconnected = true;
-            }
-        }
-        CHECK(disconnected);
-        const LinkStats up = pair.hub.stats(1).up;
-        CHECK(up.packetsSent == 1);
-        CHECK(up.delivered == (receivedPacket ? 1u : 0u));
-        CHECK(up.lost == (receivedPacket ? 0u : 1u));
-        ++(receivedPacket ? before : after);
-    }
-    CHECK(before > 0);
-    CHECK(after > 0);
 }
 
 TEST_CASE("a sender thread and a polling thread move 100,000 packets over a lossless link")

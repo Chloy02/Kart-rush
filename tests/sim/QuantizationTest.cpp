@@ -25,9 +25,9 @@
 #include <cstring>
 #include <doctest/doctest.h>
 #include <initializer_list>
-#include <ios>
 #include <limits>
 #include <span>
+#include <string>
 #include <type_traits>
 #include <vector>
 #include <xmmintrin.h>
@@ -190,6 +190,18 @@ class MxcsrRestorer {
   private:
     unsigned int saved_;
 };
+
+// An MXCSR value as hex text, "0x5F80". doctest's INFO stream does not apply std::hex, so a plain number would print in
+// decimal ("{?}24448") in a failure report, where the hex is what anyone comparing it with the manual looks for.
+[[nodiscard]] std::string mxcsrText(uint32_t csr)
+{
+    static constexpr char kDigits[] = "0123456789ABCDEF";
+    std::string text = "0x0000";
+    for (size_t i = text.size(); i > 2; --i, csr >>= 4u) {
+        text[i - 1] = kDigits[csr & 0xFu];
+    }
+    return text;
+}
 
 [[nodiscard]] double distance(float a, float b)
 {
@@ -604,7 +616,7 @@ TEST_CASE("quantisation ignores the caller's MXCSR")
 
     // Round up (the setting that moves a result the most), down, toward zero, and everything on (FTZ and DAZ too).
     for (const uint32_t csr : {0x5F80u, 0x3F80u, 0x7F80u, 0xFFC0u}) {
-        INFO("MXCSR " << std::hex << csr);
+        INFO("MXCSR " << mxcsrText(csr));
         const MxcsrRestorer restorer;
         _mm_setcsr(csr);
         bool sameQuantized = true;
@@ -688,7 +700,7 @@ TEST_CASE("packQuat under a hostile MXCSR gives the default's code at every half
     // Round up (0x5F80, the one a GL driver is known to leave), round down, toward zero, and FTZ + DAZ with toward
     // zero.
     for (const uint32_t csr : {0x5F80u, 0x3F80u, 0x7F80u, 0xFFC0u}) {
-        INFO("MXCSR " << std::hex << csr);
+        INFO("MXCSR " << mxcsrText(csr));
         _mm_setcsr(csr);
         size_t differing = 0;
         for (const Probe& probe : probes) {

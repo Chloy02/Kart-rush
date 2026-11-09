@@ -19,6 +19,13 @@ constexpr int64_t kRelayOffsetMin = -128;
 constexpr int64_t kRelayOffsetMax = 127;
 constexpr uint64_t kTickMax = std::numeric_limits<sim::Tick>::max();
 
+// The field widths above are tied to the constants they must hold, so that raising a constant fails the build instead
+// of truncating on the wire: the relay's seat mask is a u8 (writeBits(mask, 8)), an InputUp's count is a u4, and a
+// relay run's count is stored as count - 1 in a u2.
+static_assert(sim::kMaxKarts <= 8);
+static_assert(kMaxInputsPerPacket < (1 << kInputUpCountBits));
+static_assert(kMaxRelayInputsPerSeat <= (1 << kRelayCountBits));
+
 [[nodiscard]] constexpr uint8_t typeByte(MessageType type)
 {
     return static_cast<uint8_t>(type);
