@@ -353,12 +353,13 @@ TEST_CASE("the lead is the minimum over the last 30 ticks, unknown when there we
     }
     SUBCASE("a run 200 ticks late is -127")
     {
-        // No acks, so full sets go out on every 60th tick, 300 among them: a seat that has sampled nothing before.
-        rig.runToTick(300);
-        c.sendUp(runFor(88, 99)); // the newest is 99: 201 behind the next tick
-        rig.runToTick(301);
-        CHECK(c.snap(300).content.header.inputLead == -127);
-        CHECK(c.snap(300).content.header.ackedInputTick == std::nullopt); // every one was too old to take
+        // No acks, so full sets go out on every 18th tick (R19: every 283.3 ms, before the first ack), 288 among them:
+        // a seat that has sampled nothing before.
+        rig.runToTick(288);
+        c.sendUp(runFor(76, 87)); // the newest is 87: 201 behind the next tick
+        rig.runToTick(289);
+        CHECK(c.snap(288).content.header.inputLead == -127);
+        CHECK(c.snap(288).content.header.ackedInputTick == std::nullopt); // every one was too old to take
         CHECK(rig.server->linkStats().at(0).droppedInputs == 12);
     }
 }
@@ -366,17 +367,17 @@ TEST_CASE("the lead is the minimum over the last 30 ticks, unknown when there we
 TEST_CASE("the newest held input is acknowledged only when it is within 127 ticks of the snapshot")
 {
     Rig rig(2);
-    FakeClient& a = rig.join(); // no acks, so full sets at 0, 60, 120, 180 and 240
+    FakeClient& a = rig.join(); // no acks, so full sets on every 18th tick (R19): 0, 18, ..., 180, ..., 252
     FakeClient& b = rig.join();
     rig.runToTick(40);
     a.sendUp(runFor(50, 53));
     b.sendUp(runFor(49, 52));
-    rig.runToTick(241);
+    rig.runToTick(253);
     CHECK(a.snap(0).content.header.ackedInputTick == std::nullopt); // nothing yet: newestReceived() is 0
-    CHECK(a.snap(60).content.header.ackedInputTick == 53u);
+    CHECK(a.snap(72).content.header.ackedInputTick == 53u);
     CHECK(a.snap(180).content.header.ackedInputTick == 53u);          // S - 127: the last the wire holds
     CHECK(b.snap(180).content.header.ackedInputTick == std::nullopt); // S - 128 is its "none"
-    CHECK(a.snap(240).content.header.ackedInputTick == std::nullopt);
+    CHECK(a.snap(252).content.header.ackedInputTick == std::nullopt);
 }
 
 TEST_CASE("the decoded state of every snapshot is the server's state at that tick: quantised once")

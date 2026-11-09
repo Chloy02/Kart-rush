@@ -674,6 +674,17 @@ EOF
         cp "$d/scripts/stub" "$d/scripts/$step.sh"
         chmod +x "$d/scripts/$step.sh"
     done
+    # The soak step runs the dev build's kartrush: a stub that notes its arguments in the project, and fails when the
+    # project holds a file "fail-soak".
+    put "$d/build/dev/bin/kartrush" <<'EOF2'
+#!/bin/sh
+echo "kartrush $*" >>"$(dirname "$0")/../../../soak-args.txt"
+if [ -e "$(dirname "$0")/../../../fail-soak" ]; then
+    echo "stub kartrush: failing on purpose" >&2
+    exit 1
+fi
+EOF2
+    chmod +x "$d/build/dev/bin/kartrush"
     printf '#!/bin/sh\n[ "$1 $2" = "--preset ci" ] && [ -e "$(dirname "$0")/../../../fail-ci" ] && exit 1\nexit 0\n' \
         >"$d/.tools/venv/bin/cmake"
     # A ctest that notes its arguments in the project, for the cases about the real-time tests.
@@ -688,21 +699,25 @@ EOF
         run "$case_dir" ./scripts/check-all.sh $option
         verdict "check-all: $name" "$want" "$@"
     }
-    acase "--quick runs 10 steps and stops after the shader check" 0 "" --quick \
-        'check-all --quick: 10 steps' '10  shaders +PASS' '!linux' '!windows' 'check-all: PASS: all 10 steps of --quick'
-    acase "the full run has 12 steps, the container ones included" 0 "" "" \
-        'check-all: 12 steps' '11  linux +PASS' '12  windows +PASS' 'check-all: PASS: all 12 steps passed'
+    acase "--quick runs 11 steps and stops after the shader check" 0 "" --quick \
+        'check-all --quick: 11 steps' '11  shaders +PASS' ' 5  soak +PASS' '!linux' '!windows' \
+        'check-all: PASS: all 11 steps of --quick'
+    acase "the full run has 13 steps, the container ones included" 0 "" "" \
+        'check-all: 13 steps' '12  linux +PASS' '13  windows +PASS' 'check-all: PASS: all 13 steps passed'
     acase "a failing step is FAIL, its log is shown, the exit status is 1, the other steps still run" 1 \
         fail-check-format --quick ' 2  format +FAIL' ' 4  dev +PASS' '---- format failed' \
-        'stub check-format: failing on purpose' 'check-all: FAIL: 1 of 10 steps failed \(format\)'
+        'stub check-format: failing on purpose' 'check-all: FAIL: 1 of 11 steps failed \(format\)'
+    acase "a failing soak is FAIL, its log is shown, and the steps after it still run" 1 fail-soak --quick \
+        ' 4  dev +PASS' ' 5  soak +FAIL' ' 6  asan +PASS' '---- soak failed' 'stub kartrush: failing on purpose' \
+        'check-all: FAIL: 1 of 11 steps failed \(soak\)'
     acase "when the ci build fails, maths and initorder are SKIP, which is a failure too" 1 fail-ci --quick \
-        ' 6  ci +FAIL' ' 8  maths +SKIP +- +needs ci' ' 9  initorder +SKIP' '10  shaders +PASS' \
-        'check-all: FAIL: 1 of 10 steps failed \(ci\), 2 skipped \(maths initorder\)'
+        ' 7  ci +FAIL' ' 9  maths +SKIP +- +needs ci' '10  initorder +SKIP' '11  shaders +PASS' \
+        'check-all: FAIL: 1 of 11 steps failed \(ci\), 2 skipped \(maths initorder\)'
     acase "when the tools cannot be installed, everything that needs them is SKIP" 1 fail-bootstrap-tools --quick \
-        ' 1  bootstrap-tools +FAIL' ' 2  format +SKIP' ' 5  asan +SKIP' ' 7  boundaries +PASS' \
-        '7 skipped \(format reuse dev asan ci maths initorder\)'
+        ' 1  bootstrap-tools +FAIL' ' 2  format +SKIP' ' 6  asan +SKIP' ' 8  boundaries +PASS' \
+        '8 skipped \(format reuse dev soak asan ci maths initorder\)'
     acase "a gate that passed because it had nothing to check says so in the table" 0 zero-shaders --quick \
-        '10  shaders +PASS .*checked nothing \(0 shaders\)'
+        '11  shaders +PASS .*checked nothing \(0 shaders\)'
     acase "an unknown option is a usage error" 2 "" --bogus 'usage: scripts/check-all\.sh'
 
     ccase() { # NAME OPTION REGEX...: check-all.sh OPTION passes, judged by what its ctest runs were given
@@ -717,6 +732,17 @@ EOF
         'ctest --preset dev -E Realtime' 'ctest --preset asan -E Realtime'
     ccase "the full run gives ctest no filter, so the real-time tests run too" "" \
         'ctest --preset dev' 'ctest --preset asan' '!-E' '!Realtime'
+
+    # The soak is the 8-client, 60 s virtual-time match of the dev build, in --quick too.
+    scase() { # NAME OPTION: check-all.sh OPTION passes, and the soak ran with exactly the plan's arguments
+        local name=$1 option=$2
+        fresh all
+        run "$case_dir" ./scripts/check-all.sh $option
+        ((status != 0)) || output=$(cat "$case_dir/soak-args.txt" 2>&1)
+        verdict "check-all: $name" 0 '^kartrush --sim-match --clients 8 --seconds 60$'
+    }
+    scase "--quick runs the soak: kartrush --sim-match --clients 8 --seconds 60" --quick
+    scase "the full run runs the soak too" ""
 }
 
 test_format

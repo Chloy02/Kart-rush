@@ -17,6 +17,7 @@
 #   format           clang-format over src/ and tests/            check-format.sh
 #   reuse            REUSE licence compliance                     check-reuse.sh
 #   dev              dev preset: build, then every test
+#   soak             kartrush --sim-match, 8 clients for 60 s of virtual time, exit status 0
 #   asan             asan preset (ASan and UBSan): build, then every test
 #   ci               ci preset: build with warnings as errors
 #   boundaries       dependency boundaries and raylib names       check-boundaries.sh
@@ -65,7 +66,7 @@ export PATH="$root/.tools/venv/bin:$PATH"
 
 # --- the steps -----------------------------------------------------------
 
-order=(bootstrap-tools format reuse dev asan ci boundaries maths initorder shaders linux windows)
+order=(bootstrap-tools format reuse dev soak asan ci boundaries maths initorder shaders linux windows)
 last_quick_step=shaders
 
 declare -A what needs
@@ -73,6 +74,7 @@ what[bootstrap-tools]="pinned tools in .tools/venv"
 what[format]="clang-format over src/ and tests/"
 what[reuse]="REUSE licence compliance"
 what[dev]="dev preset: build and ctest"
+what[soak]="8 clients, 60 s of virtual time: kartrush --sim-match"
 what[asan]="asan preset (ASan, UBSan): build and ctest"
 what[ci]="ci preset: build, warnings are errors"
 what[boundaries]="dependency boundaries, raylib type names"
@@ -84,6 +86,8 @@ what[windows]="MinGW build and tests under Wine"
 # A step that needs another one is skipped when that one did not pass.
 for step in format reuse dev asan ci; do needs[$step]="bootstrap-tools"; done
 for step in maths initorder; do needs[$step]="ci"; done
+# The soak runs the binary that the dev step built, so a failed dev step leaves it nothing to run.
+needs[soak]="dev"
 
 # --quick leaves out the real-time tests: the ctest tests named *Realtime*, one per
 # *RealtimeTest.cpp. They run on the wall clock and want a quiet machine, so only the
@@ -106,6 +110,9 @@ step_bootstrap_tools() { scripts/bootstrap-tools.sh; }
 step_format() { scripts/check-format.sh; }
 step_reuse() { scripts/check-reuse.sh; }
 step_dev() { build_and_test dev; }
+# The M1 soak: a whole 8-client match on the loopback, with the report's gates behind the exit status (budgets, no resync,
+# events that agree). Virtual time, so it takes seconds and gives the same answer every run.
+step_soak() { build/dev/bin/kartrush --sim-match --clients 8 --seconds 60; }
 step_asan() { build_and_test asan; }
 step_ci() { cmake --preset ci && cmake --build --preset ci; }
 step_boundaries() { scripts/check-boundaries.sh; }

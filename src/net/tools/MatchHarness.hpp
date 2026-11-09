@@ -1,0 +1,162 @@
+// SPDX-FileCopyrightText: 2026 Kart Rush contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The loopback match harness (Task 22a): a MatchServer and up to eight PredictedClients, each client on its own link of
+// the loopback hub, driven by scripted drivers through a whole match, and what the match showed: the corrections and
+// replays, the bandwidth of the worst second, the audits of MatchAudit.hpp. The M1 exit gates (Task 22b), `kartrush
+// --sim-match` and the bots' local matches all run through it.
+//
+// Two ways to run it, from one thread of the caller's:
+//   virtual   a ManualClock, and this thread pumps the server and every client every kVirtualPumpStepUs: the match is
+//             reproducible, and the same seed gives the same report to the last digit;
+//   realtime  a MatchServerThread on a SteadyClock, and this thread pumps the clients every millisecond: how the game
+//             runs, with the run's figures no longer reproducible.
+#pragma once
+
+#include "net/client/PredictedClient.hpp"
+#include "net/server/MatchServer.hpp"
+#include "net/tools/MatchAudit.hpp"
+#include "net/transport/LoopbackTransport.hpp"
+#include "sim/SimTypes.hpp"
+#include "sim/WorldState.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace kr::net {
+
+// ADR-004: one projectile per 15 ticks per seat, the cadence the sustained bandwidth gate (256 kbps) is stated at (M1).
+// A faster fire is a stress run: its caps, event channel and packet limit are gated, and its bandwidth only reported.
+inline constexpr uint16_t kGatedFireCadenceTicks = 15;
+// Virtual mode pumps the server and every client every millisecond of match time (m11): the server catches up at most
+// eight ticks per pump, and a client's RTT samples are suppressed when it goes 50 ms between two pumps.
+inline constexpr int64_t kVirtualPumpStepUs = 1'000;
+
+struct MatchRunOptions {
+    int clients = 8, serverSeats = 0; // clients + serverSeats <= 8; server seats use the bot hook with ScriptedDriver
+    double seconds = 60;
+    bool realtime = false; // MatchServerThread + SteadyClock; otherwise one thread on a ManualClock
+    // 150 +- 20 ms RTT, 2% loss (ADR-005's netem profile); the seeds are set per client, below.
+    LinkConditions up{75'000, 10'000, 20, 0}, down{75'000, 10'000, 20, 0};
+    uint16_t firePressEveryTicks = 120;
+    uint64_t seed = 1;
+};
+// Client i's links, in connect order, use the seeds seed x 1000 + 2i (up) and seed x 1000 + 2i + 1 (down): two links
+// with one seed lose the same packets (finding 24).
+
+// The ceilings of budgetsOk() (the plan's shared numbers, ADR-004 as revised on 2026-11-04). Per client, in the worst 1
+// s window, in wire bytes.
+inline constexpr double kDownKbpsGate = 256.0, kUpKbpsGate = 48.0;
+// The replay of a correction at 250 ms is 18 ticks, so 19 leaves one tick of margin.
+inline constexpr float kReplayTicksP95Gate = 19.0f;
+
+struct MatchRunReport {
+    sim::Tick serverTicks = 0;
+    uint32_t clientsSynced = 0, resyncs = 0, stalls = 0, corrections = 0;
+    uint32_t spuriousCorrections = 0, excludedWindows = 0, botGuesses = 0;
+    // The own kart's raw move per correction, pooled over the clients (95th percentile, nearest rank); and the worst
+    // client's jumps of more than 0.5 m after smoothing, per 10 s of match; and the replay length of every replay
+    // (corrections and resyncs), pooled the same way.
+    float correctionP95Meters = 0, visibleJumpsPer10s = 0, replayTicksP95 = 0;
+    // The worst 1 s window of any client, in wire bytes (payload + 40 B per packet).
+    double downKbpsPeak = 0, upKbpsPeak = 0;
+    bool eventsAgree = false;
+    uint32_t eventOverflow = 0, eventsDropped = 0, oversizePackets = 0;
+    uint32_t oversizeFallbacks = 0, deferredEvents = 0, skippedSnapshots = 0; // summed over clients (M1, m3)
+    size_t pendingEventsHighWater = 0;
+    uint64_t ownerThreadViolations = 0; // the server's and every client's
+
+    // The run's own bookkeeping, beyond the JSON: the number of clients, so that "every client synced" has a count to
+    // meet, and the client-direction pairs whose link carried no packet, which a mis-mapped peer id gives and which
+    // would otherwise pass the bandwidth gate with a peak of zero. Both are 0 in a report built by hand, which passes.
+    uint32_t clients = 0, silentLinkDirections = 0;
+
+    // The hard gates: every client synced; no resync, no spurious correction; the events agree; the worst second's
+    // bandwidth within kDownKbpsGate and kUpKbpsGate; the replay P95 within kReplayTicksP95Gate; no packet over the
+    // limit; no off-thread physics query; no event lost (outbox overflow, the step's buffer, a client's buffer); and
+    // the outbox's pending high water within kOutboxHighWaterGate. Drives --sim-match's exit code.
+    [[nodiscard]] bool budgetsOk() const;
+    // correctionP95Meters < 0.5 and visibleJumpsPer10s <= 1: reported, never gated (finding 23).
+    [[nodiscard]] bool provisionalTargetsMet() const;
+    // snake_case keys, in this order (m10): one object, one key per line.
+    [[nodiscard]] std::string toJson() const;
+};
+
+// What one client of a run saw, for the tests that prove the harness measured what it claims to.
+struct MatchClientDetail {
+    uint8_t seat = sim::kNoSeat;
+    bool synced = false;
+    uint64_t pumps = 0;
+    LinkConditions up, down;                 // exactly as connected, seeds included
+    uint64_t upPackets = 0, downPackets = 0; // packets the links carried, lost ones included
+    double upKbpsPeak = 0, downKbpsPeak = 0;
+    ClientStats stats;
+    uint32_t visibleJumps = 0;  // the own kart's, after smoothing
+    size_t confirmedEvents = 0; // distinct events the client's ledger confirmed
+    // The ticks of every replay, corrections and resyncs: their sum is stats.replayedTicks.
+    std::vector<uint32_t> replayLengths;
+    ClientLinkStats serverSide; // what the server counted for this client's link, found by seat
+};
+
+struct MatchRunDetail {
+    uint64_t serverPumps = 0; // virtual mode only: the real-time server pumps itself, on its thread
+    int64_t elapsedUs = 0;    // the clock's reading at the end: serverPumps x kVirtualPumpStepUs in virtual mode
+    size_t serverEvents = 0;
+    std::vector<MatchClientDetail> clients; // in connect order
+    AuditInput audit;                       // everything the audit saw
+    // In virtual mode only, as a real-time server is gone with its thread: the server's world when the run ended, and
+    // the farthest any kart was from the open site's centre, on any tick (the scripted drivers herd the karts to it:
+    // 36.4 m is the worst a 12-tick-late brain reaches, so a bound of 50 m is the check that the loop closes).
+    std::optional<sim::WorldState> serverFinal;
+    float farthestFromCentreM = 0;
+};
+
+// Runs a match. MatchConfig::expectedSeats is clients + serverSeats, so the tick clock starts when everyone is seated.
+// Options that cannot run (no seat, more than eight) log an error and return a report that fails budgetsOk(). `detail`,
+// if given, receives what the report was made from.
+[[nodiscard]] MatchRunReport runLoopbackMatch(const MatchRunOptions& o, MatchRunDetail* detail = nullptr);
+
+// The most a link carried in any 1 s window, from the cumulative wire-byte count sampled as time goes on (nowUs is the
+// clock's reading, and the counts never go down). The counters are settled when a packet is sent, lost ones included,
+// so this is a send-side figure, conservative against what the receiver gets (Task 6's link statistics).
+class PeakMeter {
+  public:
+    void sample(int64_t nowUs, uint64_t cumulativeBytes);
+    // kbit/s of the worst full second seen; of samples that span less than one, everything they carried, taken as one
+    // second's.
+    [[nodiscard]] double peakKbps() const;
+
+  private:
+    std::deque<std::pair<int64_t, uint64_t>> samples_; // the window: one at or before its start, then every later one
+    uint64_t firstBytes_ = 0, lastBytes_ = 0;
+    double peak_ = 0;
+    bool sawFullWindow_ = false;
+};
+
+// Two figures of the report, on their own so that a test checks them on numbers it chose.
+// The 95th percentile by nearest rank: the smallest value that at least 95% of the sample is at or below; 0 for none.
+[[nodiscard]] float percentile95(std::vector<float> values);
+// `jumps` per 10 s of a match of `matchTicks` ticks; 0 for a match of none.
+[[nodiscard]] float jumpsPer10s(uint32_t jumps, sim::Tick matchTicks);
+
+// The command line of `kartrush --sim-match` (SimMatch.cpp):
+//   --seconds N (180)  --bots N (0)  --clients N (8 - bots)  --rtt-ms N (150)  --jitter-ms N (20, so +-10 each way)
+//   --loss-pct N (2)  --fire-every N (120; 0 never fires)  --realtime  --seed N (1)
+// A bad flag or value gives nullopt and a message in `error`.
+[[nodiscard]] std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_view> args,
+                                                               std::string& error);
+// Where the command's output goes: called with consecutive pieces of text.
+using TextSink = std::function<void(std::string_view)>;
+// Runs it and prints the report's JSON to `out`: 0 when budgetsOk(), 1 when not, 2 for a usage error (the message goes
+// to the log, and nothing to `out`). --help prints the usage to `out` and gives 0.
+[[nodiscard]] int runSimMatchTo(std::span<const std::string_view> args, const TextSink& out);
+
+} // namespace kr::net

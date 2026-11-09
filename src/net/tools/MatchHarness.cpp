@@ -1,0 +1,581 @@
+// SPDX-FileCopyrightText: 2026 Kart Rush contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "net/tools/MatchHarness.hpp"
+
+#include "core/FpEnv.hpp"
+#include "core/Log.hpp"
+#include "net/Clock.hpp"
+#include "net/client/EventLedger.hpp"
+#include "net/server/EventOutbox.hpp"
+#include "net/server/MatchServer.hpp"
+#include "net/server/MatchServerThread.hpp"
+#include "sim/WorldState.hpp"
+#include "sim/kart/KartState.hpp"
+#include "sim/tools/ScriptedDriver.hpp"
+#include "sim/world/PhysicsWorld.hpp"
+#include "sim/world/ProvingGrounds.hpp"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <deque>
+#include <memory>
+#include <optional>
+#include <span>
+#include <system_error>
+#include <thread>
+#include <type_traits>
+#include <utility>
+
+namespace kr::net {
+
+namespace {
+
+constexpr int64_t kUsPerSecond = 1'000'000;
+// Real-time mode waits this long for the first tick: the server builds its Jolt world on its thread first, and every
+// client has to be seated before the clock starts.
+constexpr int64_t kRealtimeStartTimeoutUs = 60 * kUsPerSecond;
+constexpr std::chrono::milliseconds kRealtimePumpInterval{1};
+constexpr int kMaxSeats = sim::kMaxKarts;
+
+// The client's input source: S1's scripted driver for its seat, made on the first call because the seat is known only
+// after Welcome. The driver is made empty and moved in, so that a std::function copy never copies one that has run (a
+// copy forks the LCG).
+[[nodiscard]] LocalInputSource scriptedLocalInput(uint16_t firePressEveryTicks)
+{
+    return [driver = std::optional<sim::ScriptedDriver>{}, firePressEveryTicks](const sim::WorldState& predicted,
+                                                                                uint8_t seat, sim::Tick tick) mutable {
+        if (!driver) {
+            driver.emplace(sim::mixedDriverFor(seat, sim::Site::Open, firePressEveryTicks));
+        }
+        return driver->think(predicted, seat, tick);
+    };
+}
+
+// A server-side seat: a fresh driver of its own, per seat and per run. The match is on the open-site grid, which the
+// driver's site has to agree with.
+[[nodiscard]] SeatBrain scriptedBrain(uint8_t seat, uint16_t firePressEveryTicks)
+{
+    return
+        [driver = sim::mixedDriverFor(seat, sim::Site::Open, firePressEveryTicks)](
+            const sim::WorldState& w, uint8_t s, sim::Tick planTick) mutable { return driver.think(w, s, planTick); };
+}
+
+// What one client of the run collects. Held by pointer: the logs' callbacks keep its address.
+struct ClientRun {
+    std::unique_ptr<Transport> end;
+    std::unique_ptr<PredictedClient> client;
+    LinkConditions up, down;
+    PeerId serverPeer = 0; // the server-side peer id of this client: the hub numbers them 1, 2, ... in connect() order
+    PeakMeter upMeter, downMeter;
+    uint64_t pumps = 0;
+    AuditInput::Client audit;
+
+    // The replays, by length. A replay logs its ticks under one pass number, in the pump that ran it; the same pass
+    // number also tags the ticks that a backward resync later makes the clock run again, in later pumps, which are not
+    // part of it.
+    std::vector<uint32_t> replayLengths;
+    uint32_t replayPass = 0, replayCount = 0;
+    uint64_t replayPump = 0;
+
+    void noteTick(const TickLogEntry& entry)
+    {
+        audit.ticks.push_back(entry);
+        if (entry.pass == 0) {
+            return;
+        }
+        if (entry.pass != replayPass) {
+            flushReplay();
+            replayPass = entry.pass;
+            replayPump = pumps;
+        }
+        if (pumps == replayPump) {
+            ++replayCount;
+        }
+    }
+    void flushReplay()
+    {
+        if (replayPass != 0) {
+            replayLengths.push_back(replayCount);
+        }
+        replayPass = 0;
+        replayCount = 0;
+    }
+    // The next pump clears the previous one's ledger actions, so they are read after every pump.
+    void harvestConfirmed()
+    {
+        for (const LedgerAction& action : client->ledger().actions()) {
+            if (action.kind == LedgerActionKind::Confirm) {
+                audit.confirmed.push_back(action.event);
+            }
+        }
+    }
+};
+
+struct ServerFigures {
+    sim::Tick ticks = 0;
+    std::vector<ClientLinkStats> links;
+    uint32_t eventsDropped = 0;
+    uint64_t ownerThreadViolations = 0;
+    std::optional<sim::WorldState> finalState;
+};
+
+[[nodiscard]] bool runnable(const MatchRunOptions& o)
+{
+    const bool seatsOk = o.clients >= 0 && o.serverSeats >= 0 && o.clients + o.serverSeats >= 1 &&
+                         o.clients + o.serverSeats <= kMaxSeats;
+    // 1 is no cadence: a press with no release before the next (ScriptedDriver).
+    const bool fireOk = o.firePressEveryTicks != 1;
+    const bool secondsOk = o.seconds > 0 && o.seconds <= 86'400;
+    return seatsOk && fireOk && secondsOk;
+}
+
+[[nodiscard]] size_t distinctCount(std::vector<sim::SimEvent> events)
+{
+    std::sort(events.begin(), events.end());
+    return static_cast<size_t>(std::unique(events.begin(), events.end()) - events.begin());
+}
+
+// One run's moving parts: the hub with the server's end and the clients', the logs of every side, and the figures taken
+// from them at the end. The caller owns the clock and the server, which differ between the two modes, and gives the
+// rig the server's figures once it has stopped.
+class MatchRig {
+  public:
+    MatchRig(const MatchRunOptions& o, const Clock& clock) : o_(o), clock_(clock), hub_(clock)
+    {
+        serverEnd_ = hub_.listen();
+        for (int i = 0; i < o.clients; ++i) {
+            auto c = std::make_unique<ClientRun>();
+            // Every link has its own random stream: one seed for two links loses the same packets on both (finding 24).
+            c->up = o.up;
+            c->up.seed = o.seed * 1000 + 2 * static_cast<uint64_t>(i);
+            c->down = o.down;
+            c->down.seed = o.seed * 1000 + 2 * static_cast<uint64_t>(i) + 1;
+            c->end = hub_.connect(c->up, c->down);
+            c->serverPeer = static_cast<PeerId>(i + 1);
+            c->client = std::make_unique<PredictedClient>(ClientConfig{}, *c->end, clock,
+                                                          scriptedLocalInput(o.firePressEveryTicks));
+            ClientRun* run = c.get();
+            run->client->setTickLog([run](const TickLogEntry& entry) { run->noteTick(entry); });
+            run->client->setReconcileLog([run](const ReconcileRecord& r) { run->audit.reconciles.push_back(r); });
+            clients_.push_back(std::move(c));
+        }
+    }
+
+    MatchRig(const MatchRig&) = delete;
+    MatchRig& operator=(const MatchRig&) = delete;
+
+    [[nodiscard]] Transport& serverEnd() { return *serverEnd_; }
+
+    [[nodiscard]] MatchConfig serverConfig() const
+    {
+        MatchConfig cfg;
+        cfg.matchSeed = o_.seed;
+        cfg.maxSeats = static_cast<uint8_t>(kMaxSeats);
+        cfg.expectedSeats = static_cast<uint8_t>(o_.clients + o_.serverSeats);
+        return cfg;
+    }
+
+    // The brains and the observer, which the server takes before its first pump (MatchServer and MatchServerThread both
+    // refuse them after).
+    template <typename Server> void arm(Server& server)
+    {
+        for (int seat = 0; seat < o_.serverSeats; ++seat) {
+            const auto s = static_cast<uint8_t>(seat);
+            server.setSeatBrain(s, scriptedBrain(s, o_.firePressEveryTicks));
+        }
+        server.setTickObserver([this, &server](const ServerTickRecord& record, std::span<const sim::SimEvent> events) {
+            capture_.serverTicks.push_back(record);
+            capture_.serverEvents.insert(capture_.serverEvents.end(), events.begin(), events.end());
+            // Only the virtual-mode server is read from here: the real-time one is the thread's, and not for this one.
+            if constexpr (std::is_same_v<Server, MatchServer>) {
+                noteDistancesFromCentre(server.state());
+            }
+        });
+    }
+
+    // The start of the links' meters: every counter is 0 at the clock's reading now.
+    void startMeters()
+    {
+        const int64_t now = clock_.nowUs();
+        for (auto& c : clients_) {
+            c->upMeter.sample(now, 0);
+            c->downMeter.sample(now, 0);
+        }
+    }
+
+    // Each client once, then every link's counters at the same reading.
+    void pumpClients()
+    {
+        for (auto& c : clients_) {
+            ++c->pumps;
+            c->client->pump();
+            c->harvestConfirmed();
+        }
+        const int64_t now = clock_.nowUs();
+        for (auto& c : clients_) {
+            const LinkPairStats s = hub_.stats(c->serverPeer);
+            c->upMeter.sample(now, s.up.wireBytes());
+            c->downMeter.sample(now, s.down.wireBytes());
+        }
+    }
+
+    // Everything the run measured, from the server's figures and the clients' logs. Reads the links, so the caller
+    // keeps the endpoints alive until it has returned.
+    [[nodiscard]] MatchRunReport finish(ServerFigures server, uint64_t serverPumps, MatchRunDetail* detail)
+    {
+        MatchRunReport r;
+        r.serverTicks = server.ticks;
+        r.clients = static_cast<uint32_t>(clients_.size());
+        r.eventsDropped = server.eventsDropped;
+        r.ownerThreadViolations = server.ownerThreadViolations;
+        for (const ClientLinkStats& link : server.links) {
+            r.oversizeFallbacks += link.oversizeFallbacks;
+            r.deferredEvents += link.deferredEvents;
+            r.skippedSnapshots += link.skippedSnapshots;
+            r.eventOverflow += link.eventOverflow;
+            r.pendingEventsHighWater = std::max(r.pendingEventsHighWater, link.pendingEventsHighWater);
+        }
+
+        AuditInput audit;
+        audit.serverTicks = std::move(capture_.serverTicks);
+        audit.serverEvents = std::move(capture_.serverEvents);
+        audit.endTick = server.ticks;
+        for (int seat = 0; seat < o_.serverSeats; ++seat) {
+            audit.serverDrivenSeats = static_cast<uint8_t>(audit.serverDrivenSeats | (1u << seat));
+        }
+        const size_t serverEventCount = audit.serverEvents.size();
+
+        std::vector<float> correctionMeters;
+        std::vector<float> replayLengths;
+        std::vector<MatchClientDetail> details;
+        uint32_t mostJumps = 0;
+        for (auto& c : clients_) {
+            c->flushReplay();
+            const PredictedClient& client = *c->client;
+            const ClientStats& stats = client.stats();
+            const uint8_t seat = client.seat();
+            r.clientsSynced += client.synced() ? 1 : 0;
+            r.resyncs += stats.resyncs;
+            r.stalls += stats.stalls;
+            r.corrections += stats.corrections;
+            r.eventsDropped += stats.eventsDropped;
+            r.ownerThreadViolations += client.simulation().physics()->ownerThreadViolations();
+            correctionMeters.insert(correctionMeters.end(), stats.localCorrectionMeters.begin(),
+                                    stats.localCorrectionMeters.end());
+            for (const uint32_t length : c->replayLengths) {
+                replayLengths.push_back(static_cast<float>(length));
+            }
+            const uint32_t jumps = seat < sim::kMaxKarts ? client.smoother().visibleJumps(seat) : 0;
+            mostJumps = std::max(mostJumps, jumps);
+
+            // The link's own count: a client whose peer id was read wrong sees stats(0) or another's, so a direction
+            // that carried nothing is a failure of the measurement, not a quiet client.
+            const LinkPairStats link = hub_.stats(c->serverPeer);
+            r.oversizePackets += static_cast<uint32_t>(link.up.oversizeRejected + link.down.oversizeRejected);
+            r.silentLinkDirections += (link.up.packetsSent == 0 ? 1u : 0u) + (link.down.packetsSent == 0 ? 1u : 0u);
+            r.upKbpsPeak = std::max(r.upKbpsPeak, c->upMeter.peakKbps());
+            r.downKbpsPeak = std::max(r.downKbpsPeak, c->downMeter.peakKbps());
+
+            MatchClientDetail d;
+            d.seat = seat;
+            d.synced = client.synced();
+            d.pumps = c->pumps;
+            d.up = c->up;
+            d.down = c->down;
+            d.upPackets = link.up.packetsSent;
+            d.downPackets = link.down.packetsSent;
+            d.upKbpsPeak = c->upMeter.peakKbps();
+            d.downKbpsPeak = c->downMeter.peakKbps();
+            d.stats = stats;
+            d.visibleJumps = jumps;
+            d.replayLengths = c->replayLengths;
+            d.confirmedEvents = distinctCount(c->audit.confirmed);
+            // The server counts a client's link by its seat, in seat order, and has none for a brain.
+            const auto serverSide = std::find_if(server.links.begin(), server.links.end(),
+                                                 [seat](const ClientLinkStats& s) { return s.seat == seat; });
+            if (serverSide != server.links.end()) {
+                d.serverSide = *serverSide;
+            }
+            details.push_back(std::move(d));
+
+            c->audit.seat = seat;
+            audit.clients.push_back(std::move(c->audit));
+        }
+
+        const AuditResult result = auditMatch(audit);
+        r.spuriousCorrections = result.spuriousCorrections;
+        r.excludedWindows = result.excludedWindows;
+        r.botGuesses = result.botGuesses;
+        r.eventsAgree = result.eventsAgree;
+        r.correctionP95Meters = percentile95(correctionMeters);
+        r.replayTicksP95 = percentile95(replayLengths);
+        r.visibleJumpsPer10s = jumpsPer10s(mostJumps, server.ticks);
+
+        if (detail != nullptr) {
+            detail->serverPumps = serverPumps;
+            detail->elapsedUs = clock_.nowUs();
+            detail->serverEvents = serverEventCount;
+            detail->clients = std::move(details);
+            detail->audit = std::move(audit);
+            detail->serverFinal = std::move(server.finalState);
+            detail->farthestFromCentreM = farthestFromCentreM_;
+        }
+        return r;
+    }
+
+  private:
+    void noteDistancesFromCentre(const sim::WorldState& w)
+    {
+        for (const sim::KartState& kart : w.karts) {
+            if (kart.active != 0) {
+                const float dx = kart.position.x - sim::proving::kOpenSiteCentre.x;
+                const float dz = kart.position.z - sim::proving::kOpenSiteCentre.z;
+                farthestFromCentreM_ = std::max(farthestFromCentreM_, std::sqrt(dx * dx + dz * dz));
+            }
+        }
+    }
+
+    struct Capture {
+        std::vector<ServerTickRecord> serverTicks;
+        std::vector<sim::SimEvent> serverEvents;
+    };
+
+    const MatchRunOptions& o_;
+    const Clock& clock_;
+    LoopbackHub hub_;
+    std::unique_ptr<Transport> serverEnd_;
+    std::vector<std::unique_ptr<ClientRun>> clients_;
+    // Written by the observer: on the server's thread in real-time mode, so read only after its stop().
+    Capture capture_;
+    float farthestFromCentreM_ = 0;
+};
+
+// Virtual time: this thread advances the clock and pumps the server and every client every kVirtualPumpStepUs.
+MatchRunReport runVirtual(const MatchRunOptions& o, MatchRunDetail* detail)
+{
+    ManualClock clock; // before the rig's hub, and so before every endpoint that reads it
+    MatchRig rig(o, clock);
+    // On the heap: the server is about 250 KB.
+    auto server = std::make_unique<MatchServer>(rig.serverConfig(), rig.serverEnd(), clock);
+    rig.arm(*server);
+    rig.startMeters();
+
+    // The count goes with the call, not with the loop's bound: it is what tests hold to "once per millisecond".
+    uint64_t serverPumps = 0;
+    const auto pumpServer = [&server, &serverPumps] {
+        server->pump();
+        ++serverPumps;
+    };
+    const auto steps = static_cast<int64_t>(o.seconds * 1000.0 + 0.5);
+    for (int64_t i = 0; i < steps; ++i) {
+        clock.advanceUs(kVirtualPumpStepUs);
+        pumpServer();
+        rig.pumpClients();
+    }
+
+    ServerFigures figures;
+    figures.ticks = server->tick();
+    figures.links = server->linkStats();
+    figures.eventsDropped = server->eventsDroppedInStep();
+    figures.ownerThreadViolations = server->ownerThreadViolations();
+    figures.finalState = server->state();
+    return rig.finish(std::move(figures), serverPumps, detail);
+}
+
+// Real time: the server on its own thread and the wall clock, and this thread pumping the clients every millisecond.
+MatchRunReport runRealtime(const MatchRunOptions& o, MatchRunDetail* detail)
+{
+    SteadyClock clock;
+    MatchRig rig(o, clock);
+    MatchServerThread thread(rig.serverConfig(), rig.serverEnd(), clock);
+    rig.arm(thread);
+    rig.startMeters();
+    thread.start();
+
+    // The match lasts o.seconds from its first tick, as the server's own real-time test measures it: the world is built
+    // on the new thread, and the clients are seated, before that.
+    const int64_t waitStartUs = clock.nowUs();
+    const auto matchUs = static_cast<int64_t>(o.seconds * static_cast<double>(kUsPerSecond));
+    int64_t firstTickUs = -1;
+    for (;;) {
+        rig.pumpClients();
+        const int64_t now = clock.nowUs();
+        if (firstTickUs < 0 && thread.tick() >= 1) {
+            firstTickUs = now;
+        }
+        if (firstTickUs >= 0 && now - firstTickUs >= matchUs) {
+            break;
+        }
+        if (firstTickUs < 0 && now - waitStartUs > kRealtimeStartTimeoutUs) {
+            KR_LOG_ERROR("match harness: the server did not start its clock within 60 s");
+            break;
+        }
+        std::this_thread::sleep_for(kRealtimePumpInterval);
+    }
+    // The server's figures are valid only once its thread is joined; the links are read before any endpoint goes.
+    thread.stop();
+
+    ServerFigures figures;
+    figures.ticks = thread.tick();
+    figures.links = thread.linkStats();
+    figures.eventsDropped = thread.eventsDroppedInStep();
+    figures.ownerThreadViolations = thread.ownerThreadViolations();
+    return rig.finish(std::move(figures), 0, detail);
+}
+
+// ---- JSON ----
+
+class JsonWriter {
+  public:
+    JsonWriter() : out_("{\n") {}
+
+    void integer(const char* key, uint64_t value)
+    {
+        std::array<char, 24> buffer{};
+        const char* end = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value).ptr;
+        field(key, std::string_view(buffer.data(), static_cast<size_t>(end - buffer.data())));
+    }
+    // Fixed notation through to_chars, never printf's %f (the same digits on Linux and MinGW). A value that is not a
+    // number, which no run makes, is written as null so that the object stays valid JSON.
+    void fixed(const char* key, double value, int digits)
+    {
+        std::array<char, 64> buffer{};
+        const auto result =
+            std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::fixed, digits);
+        const bool finite = value - value == 0.0; // false for NaN and for the infinities
+        if (result.ec != std::errc{} || !finite) {
+            field(key, "null");
+            return;
+        }
+        field(key, std::string_view(buffer.data(), static_cast<size_t>(result.ptr - buffer.data())));
+    }
+    void boolean(const char* key, bool value) { field(key, value ? "true" : "false"); }
+
+    [[nodiscard]] std::string finish()
+    {
+        out_ += "\n}";
+        return std::move(out_);
+    }
+
+  private:
+    // The comma goes before every field but the first, so the last has none.
+    void field(const char* key, std::string_view text)
+    {
+        if (!first_) {
+            out_ += ",\n";
+        }
+        first_ = false;
+        out_ += "  \"";
+        out_ += key;
+        out_ += "\": ";
+        out_ += text;
+    }
+
+    std::string out_;
+    bool first_ = true;
+};
+
+} // namespace
+
+void PeakMeter::sample(int64_t nowUs, uint64_t cumulativeBytes)
+{
+    if (samples_.empty()) {
+        firstBytes_ = cumulativeBytes;
+    }
+    lastBytes_ = cumulativeBytes;
+    samples_.emplace_back(nowUs, cumulativeBytes);
+    // Keep exactly one sample at or before the window's start: the baseline.
+    while (samples_.size() >= 2 && samples_[1].first <= nowUs - kUsPerSecond) {
+        samples_.pop_front();
+    }
+    const auto [startUs, startBytes] = samples_.front();
+    if (startUs <= nowUs - kUsPerSecond) {
+        const double seconds = static_cast<double>(nowUs - startUs) / static_cast<double>(kUsPerSecond);
+        peak_ = std::max(peak_, static_cast<double>(cumulativeBytes - startBytes) * 8.0 / 1000.0 / seconds);
+        sawFullWindow_ = true;
+    }
+}
+
+double PeakMeter::peakKbps() const
+{
+    return sawFullWindow_ ? peak_ : static_cast<double>(lastBytes_ - firstBytes_) * 8.0 / 1000.0;
+}
+
+float percentile95(std::vector<float> values)
+{
+    if (values.empty()) {
+        return 0.0f;
+    }
+    std::sort(values.begin(), values.end());
+    const size_t rank = (values.size() * 95 + 99) / 100; // ceil(0.95 n), 1-based
+    return values[rank - 1];
+}
+
+float jumpsPer10s(uint32_t jumps, sim::Tick matchTicks)
+{
+    return matchTicks == 0
+               ? 0.0f
+               : static_cast<float>(static_cast<double>(jumps) * 10.0 * sim::kTickHz / static_cast<double>(matchTicks));
+}
+
+bool MatchRunReport::budgetsOk() const
+{
+    // The comparisons are written so that a NaN fails them.
+    return clientsSynced >= clients && silentLinkDirections == 0 && resyncs == 0 && spuriousCorrections == 0 &&
+           eventsAgree && downKbpsPeak <= kDownKbpsGate && upKbpsPeak <= kUpKbpsGate &&
+           replayTicksP95 <= kReplayTicksP95Gate && oversizePackets == 0 && ownerThreadViolations == 0 &&
+           eventOverflow == 0 && eventsDropped == 0 &&
+           pendingEventsHighWater <= static_cast<size_t>(kOutboxHighWaterGate);
+}
+
+bool MatchRunReport::provisionalTargetsMet() const
+{
+    return correctionP95Meters < 0.5f && visibleJumpsPer10s <= 1.0f;
+}
+
+std::string MatchRunReport::toJson() const
+{
+    JsonWriter j;
+    j.integer("server_ticks", serverTicks);
+    j.integer("clients_synced", clientsSynced);
+    j.integer("resyncs", resyncs);
+    j.integer("stalls", stalls);
+    j.integer("corrections", corrections);
+    j.integer("spurious_corrections", spuriousCorrections);
+    j.integer("excluded_windows", excludedWindows);
+    j.integer("bot_guesses", botGuesses);
+    j.fixed("correction_p95_m", correctionP95Meters, 4);
+    j.fixed("visible_jumps_per_10s", visibleJumpsPer10s, 3);
+    j.fixed("replay_ticks_p95", replayTicksP95, 1);
+    j.fixed("down_kbps_peak", downKbpsPeak, 3);
+    j.fixed("up_kbps_peak", upKbpsPeak, 3);
+    j.boolean("events_agree", eventsAgree);
+    j.integer("event_overflow", eventOverflow);
+    j.integer("events_dropped", eventsDropped);
+    j.integer("oversize_packets", oversizePackets);
+    j.integer("oversize_fallbacks", oversizeFallbacks);
+    j.integer("deferred_events", deferredEvents);
+    j.integer("skipped_snapshots", skippedSnapshots);
+    j.integer("pending_events_high_water", pendingEventsHighWater);
+    j.integer("owner_thread_violations", ownerThreadViolations);
+    j.boolean("budgets_ok", budgetsOk());
+    j.boolean("provisional_targets_met", provisionalTargetsMet());
+    return j.finish();
+}
+
+MatchRunReport runLoopbackMatch(const MatchRunOptions& o, MatchRunDetail* detail)
+{
+    if (!runnable(o)) {
+        KR_LOG_ERROR("match harness: cannot run %d clients and %d server seats for %g s with a fire cadence of %u",
+                     o.clients, o.serverSeats, o.seconds, static_cast<unsigned>(o.firePressEveryTicks));
+        return {};
+    }
+    // This thread runs simulation code (the clients in both modes, the server in virtual mode): its own sim state.
+    const core::ScopedSimFpState fpState;
+    return o.realtime ? runRealtime(o, detail) : runVirtual(o, detail);
+}
+
+} // namespace kr::net

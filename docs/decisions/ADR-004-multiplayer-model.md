@@ -185,7 +185,11 @@ The netem gate (ADR-005) measures these **on the i7-1185G7 dev laptop**: wire by
   - A join full set lost on the wire left that client with no baseline. Under the one-per-second rule the server skipped about 33 snapshots (1.16 s), while the client's event outbox kept filling at about 8 events per tick in the fire-spam stress, so the outbox overflowed. That happened in about one run in three at 2% loss.
   - Clients whose join arrived matched the capacity model: about 87 events pending on average, with peaks of 137–178 against the 192 gate.
   - With the shorter retry, the failing runs measured 0 overflow and peaks of 156–161.
-- **Cost:** a client that never acknowledges (gone before the server times it out) receives a full set (about 2.2 KB in 2–3 parts) every resend timeout, at most 250 ms. That is about 70 kbps, within its 256 kbps budget, and lasts only until the join completes or the client times out.
+- **Cost:** a client that never acknowledges (gone before the server times it out) receives a full set (about 2.2 KB in 2–3 parts) every resend timeout.
+  - Before any RTT sample, that timeout is about 283 ms, which rounds up to 300 ms on the even-tick grid.
+  - That makes about 3.5 full sets a second, roughly 60 kbps, well within the client's 256 kbps budget.
+  - It lasts only until the join completes or the client times out.
+  - Measured in the Task FX review.
 
 ### Host loss and cheating
 

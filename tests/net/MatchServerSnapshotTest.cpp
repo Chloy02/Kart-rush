@@ -156,7 +156,7 @@ TEST_CASE("an oversize world falls back to full parts, with part 0's events mark
     }
 }
 
-TEST_CASE("with no ack, full parts go out once a second and the even ticks between are skipped")
+TEST_CASE("with no ack, full parts go out every min(1 s, resend timeout) (R19); the even ticks between are skipped")
 {
     Rig rig(2);
     rig.server->setSeatBrain(1, [d = sim::mixedDriverFor(1, sim::Site::Open, 2)](
@@ -164,19 +164,89 @@ TEST_CASE("with no ack, full parts go out once a second and the even ticks betwe
     FakeClient& c = rig.join(); // never acks
     rig.runToTick(150);
     const ClientLinkStats stats = rig.server->linkStats().at(0);
-    CHECK(stats.fullSnapshots == 3);
+    // The outbox has no RTT sample before the first ack, so its timeout is kInitialRttUs + kResendSlackUs = 283.3 ms:
+    // the first even tick that is that late after a full set is 18 ticks (300 ms) on, since 16 is only 266.7 ms.
+    constexpr Tick kSetEvery = 18;
+    static_assert(kSetEvery * 1'000'000 / 60 >= kInitialRttUs + kResendSlackUs);
+    static_assert((kSetEvery - 2) * 1'000'000 / 60 < kInitialRttUs + kResendSlackUs);
+    CHECK(stats.fullSnapshots == 9); // ticks 0, 18, ..., 144
     CHECK(stats.deltaSnapshots == 0);
-    CHECK(stats.skippedSnapshots == 72); // the 75 even ticks 0-148, less the full sets at 0, 60 and 120
-    REQUIRE(c.snaps.size() == 3);
-    for (size_t i = 0; i < 3; ++i) {
+    CHECK(stats.skippedSnapshots == 66); // the 75 even ticks 0-148, less the nine full sets
+    REQUIRE(c.snaps.size() == 9);
+    for (size_t i = 0; i < 9; ++i) {
         CHECK(c.snaps[i].full);
-        CHECK(c.snaps[i].content.header.tick == 60 * i);
+        CHECK(c.snaps[i].content.header.tick == kSetEvery * i);
         CHECK(c.snaps[i].content.header.baselineTick == kNoBaseline);
     }
     // The brain fires a rocket every other tick, and part 0 of a full set carries the events like a delta: the 32 that
     // a snapshot may, the rest waiting (the first set, on tick 0, had none yet).
     CHECK(c.snaps[0].content.eventCount == 0);
-    CHECK(c.snaps[1].content.eventCount == kMaxEventsPerSnapshot);
+    CHECK(c.snaps[8].content.eventCount == kMaxEventsPerSnapshot);
+}
+
+TEST_CASE("a client whose join full set is lost gets full parts again after the resend timeout, not a second (R19)")
+{
+    Rig rig(1);
+    FakeClient& c = rig.add();
+    c.hello();
+    // The pump that seats the client runs tick 0 as well, and sends snapshot 0 as a full set. Its parts are lost: the
+    // client does not read them, as if the link had dropped them (the later packets cross a clean link).
+    rig.clock.advanceUs(1000);
+    rig.server->pump();
+    TransportEvent lost;
+    while (c.end->poll(lost)) {
+    }
+    REQUIRE(rig.server->linkStats().at(0).fullSnapshots == 1);
+    REQUIRE(c.snaps.empty());
+
+    // 16 is as far as the retry may not go: 266.7 ms is less than kInitialRttUs + kResendSlackUs = 283.3 ms, and the
+    // old rule would have waited for tick 60.
+    c.autoAck = true;
+    rig.runToTick(18); // ticks 1-17 have run: 2-16 were skipped
+    CHECK(c.snaps.empty());
+    rig.runToTick(19);
+    REQUIRE(c.snaps.size() == 1);
+    CHECK(c.snaps[0].full);
+    CHECK(c.snaps[0].content.header.tick == 18);
+    CHECK(c.snaps[0].content.header.baselineTick == kNoBaseline);
+    CHECK(rig.server->linkStats().at(0).skippedSnapshots == 8); // 2, 4, ..., 16
+
+    // Its ack is the baseline: snapshot 20 is a delta against 18.
+    rig.runToTick(21);
+    const Snap& s20 = c.snap(20);
+    CHECK_FALSE(s20.full);
+    CHECK(s20.content.header.baselineTick == 18);
+    c.autoAck = false; // snapshot 20 is the last it acks
+
+    // Once it has acked, the one-full-set-per-second rule holds again: 20 leaves the ring at 84 and the next full set
+    // is a second later, at 144, not the 283 ms that the retry takes.
+    rig.runToTick(150);
+    CHECK(c.snap(84).full);
+    for (Tick t = 86; t <= 142; t += 2) {
+        CHECK(c.snapAt(t) == nullptr);
+    }
+    CHECK(c.snap(144).full);
+}
+
+TEST_CASE("a client that has acked and then lost its baseline gets one full set a second, not one per resend timeout")
+{
+    Rig rig;
+    FakeClient& c = rig.join();
+    c.autoAck = true;
+    rig.runToTick(21); // snapshots 0-20 are out, and acked as they arrived
+    c.autoAck = false; // ... and 20 is the last ack
+    rig.runToTick(215);
+    // Snapshot 20 leaves the ring at 84, so from there every snapshot is a full set or skipped. The outbox has an RTT
+    // sample (its timeout is about 50 ms), but the client has acked: R19 leaves it the one-per-second rule.
+    std::vector<Tick> sets;
+    for (const Snap& s : c.snaps) {
+        if (s.content.header.tick > 82) {
+            CHECK(s.full);
+            sets.push_back(s.content.header.tick);
+        }
+    }
+    CHECK(sets == std::vector<Tick>{84, 144, 204});
+    CHECK(rig.server->linkStats().at(0).skippedSnapshots == 63); // the 65 even ticks 86-214, less 144 and 204
 }
 
 TEST_CASE("a snapshot is a delta against the newest acked snapshot, until that has left the ring")

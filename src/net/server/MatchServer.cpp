@@ -440,9 +440,13 @@ void MatchServer::sendSnapshots(sim::Tick s, const std::array<AppliedInput, sim:
 void MatchServer::sendSnapshot(Seat& seat, sim::Tick s, int64_t nowUs)
 {
     const sim::QuantizedWorld* baseline = baselineFor(seat, s);
-    const bool fullAllowed = !seat.lastFullUs || nowUs - *seat.lastFullUs >= kUsPerSecond;
+    // At most one full set a second (ADR-004), except for a client that has never acked a snapshot (R19): the set that
+    // would have given it its baseline may have been lost, and it gets a full set again once the last is a resend
+    // timeout old (283 ms before its first RTT sample), or a second if that is sooner.
+    const int64_t gapUs = seat.acked ? kUsPerSecond : std::min(kUsPerSecond, seat.outbox.resendTimeoutUs());
+    const bool fullAllowed = !seat.lastFullUs || nowUs - *seat.lastFullUs >= gapUs;
     if (baseline == nullptr && !fullAllowed) {
-        ++seat.stats.skippedSnapshots; // no baseline, and a full set went out less than a second ago
+        ++seat.stats.skippedSnapshots; // no baseline, and a full set went out less than gapUs ago
         return;
     }
 

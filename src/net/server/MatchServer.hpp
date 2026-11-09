@@ -9,8 +9,8 @@
 //   1. every brain plans S + 12 into its seat's input buffer;
 //   2. each occupied seat's input for S is taken from its buffer;
 //   3. an even S is quantised, once, and each connected client gets a snapshot: a delta against the snapshot it last
-//      acked when the ring still holds it, otherwise full parts, at most one set per second (an oversize delta is the
-//      exception: it always becomes full parts);
+//      acked when the ring still holds it, otherwise full parts, at most one set per second, or per resend timeout for
+//      a client that has never acked (R19; an oversize delta is the exception: it always becomes full parts);
 //   4. the tick is advanced, the observer sees it, and its events go to every connected client's outbox;
 //   5. an odd S sends each client the other seats' new inputs.
 #pragma once
