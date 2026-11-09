@@ -29,8 +29,8 @@ constexpr uint64_t kUpStream = 0;
 constexpr uint64_t kDownStream = 1;
 
 // Whether a packet is lost: the draw's top bits scaled to [0, 1000) and compared with the per-mille probability. The
-// scaling is a multiply-shift without Lemire's rejection step, so that a packet always takes exactly one draw (see
-// LinkConditions); the bias is below 1000 / 2^32 per outcome.
+// scaling is a multiply-shift without Lemire's rejection step, so that a packet always takes exactly two draws, one for
+// loss and one for jitter (see LinkConditions); the bias is below 1000 / 2^32 per outcome.
 [[nodiscard]] bool isLost(uint32_t draw, uint16_t lossPerMille)
 {
     return ((uint64_t{draw} * 1000u) >> 32u) < lossPerMille;

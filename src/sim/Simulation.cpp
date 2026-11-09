@@ -1,35 +1,30 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
-//
-// PLACEHOLDER (M1 Task 1a), replaced in Task 16. Just enough motion for the walking skeleton's end-to-end test: no
-// physics world, no arena, no events. No test may depend on these kinematics.
 #include "sim/Simulation.hpp"
 
 #include "core/FpEnv.hpp"
-#include "core/Quat.hpp"
-#include "core/Vec3.hpp"
+#include "core/Log.hpp"
+#include "sim/Step.hpp"
+#include "sim/world/PhysicsWorld.hpp"
 
-#include <cstddef>
+#include <cassert>
 #include <utility>
 
 namespace kr::sim {
 
-namespace {
-
-// m/s² at full throttle.
-constexpr float kPlaceholderAccel = 10.0f;
-
-} // namespace
-
-Simulation::Simulation(const ArenaDef& /*arena*/, const HandlingDef& handling, uint64_t matchSeed)
-    : Simulation(std::shared_ptr<const PhysicsWorld>{}, handling, matchSeed)
+Simulation::Simulation(const ArenaDef& arena, const HandlingDef& handling, uint64_t matchSeed)
+    : Simulation(std::make_shared<const PhysicsWorld>(arena, handling), handling, matchSeed)
 {
 }
 
-// emptyWorld pins the simulation's MXCSR while it builds the state.
+// emptyWorld pins the simulation's MXCSR for the state it builds, in the initialiser list, and the guard below covers
+// the rest of the construction.
 Simulation::Simulation(std::shared_ptr<const PhysicsWorld> world, const HandlingDef& handling, uint64_t matchSeed)
     : world_(std::move(world)), handling_(handling), state_(emptyWorld(matchSeed))
 {
+    const core::ScopedSimFpState fpState;
+    assert(world_ != nullptr);
+    arenaSweeper_ = makeArenaSweeper(*world_, handling_);
 }
 
 Simulation::~Simulation() = default;
@@ -54,25 +49,51 @@ const PhysicsWorld* Simulation::physics() const
     return world_.get();
 }
 
-void Simulation::step(std::span<const InputCmd, kMaxKarts> inputs, EventBuffer& /*events*/, StepDiagnostics* /*diag*/)
+void Simulation::step(std::span<const InputCmd, kMaxKarts> inputs, EventBuffer& events, StepDiagnostics* diag)
 {
-    const core::ScopedSimFpState fpState;
-    for (std::size_t seat = 0; seat < state_.karts.size(); ++seat) {
-        KartState& kart = state_.karts[seat];
-        if (kart.active == 0) {
-            continue;
-        }
-        const core::Vec3 forward = core::rotate(kart.orientation, core::Vec3{0.0f, 0.0f, 1.0f});
-        const float accel = static_cast<float>(inputs[seat].throttle) / 127.0f * kPlaceholderAccel;
-        kart.velocity += forward * (accel * kDt);
-        kart.position += kart.velocity * kDt;
-    }
-    ++state_.tick;
+    const ChassisSweeper& sweeper = injectedSweeper_ != nullptr ? *injectedSweeper_ : *arenaSweeper_;
+    stepWorld(StepContext{*world_, handling_, sweeper}, state_, inputs, events, diag);
 }
 
 void Simulation::advance(std::span<const InputCmd, kMaxKarts> inputs, EventBuffer& events, StepDiagnostics* diag)
 {
+    const core::ScopedSimFpState fpState;
+    if (state_.tick % kQuantizeEveryTicks == 0 && quantizedAt_ != state_.tick) {
+        applyQuantization(state_);
+        quantizedAt_ = state_.tick;
+    }
     step(inputs, events, diag);
+}
+
+QuantizedWorld Simulation::quantizeNow()
+{
+    const core::ScopedSimFpState fpState;
+    assert(state_.tick % kQuantizeEveryTicks == 0);
+    if (state_.tick % kQuantizeEveryTicks != 0) {
+        // Applying it here would split this end from the clients, who quantise snapshot ticks and only those.
+        KR_LOG_ERROR("quantizeNow at tick %u, which is not a snapshot tick: the state is left as it is",
+                     static_cast<unsigned>(state_.tick));
+        return quantize(state_);
+    }
+    if (quantizedAt_ == state_.tick) {
+        return quantize(state_); // already quantised: never twice
+    }
+    const QuantizedWorld q = quantize(state_);
+    dequantize(q, state_);
+    quantizedAt_ = state_.tick;
+    return q;
+}
+
+void Simulation::restore(const QuantizedWorld& q)
+{
+    const core::ScopedSimFpState fpState;
+    dequantize(q, state_);
+    quantizedAt_ = q.tick;
+}
+
+void Simulation::setSweeper(const ChassisSweeper* sweeper)
+{
+    injectedSweeper_ = sweeper;
 }
 
 } // namespace kr::sim

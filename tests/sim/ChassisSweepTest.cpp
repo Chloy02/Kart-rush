@@ -78,8 +78,10 @@ struct Rig {
 };
 
 // The one rig for the cases that only ask questions of it, built on first use on the test thread. A sweep keeps no
-// state and the world is only queried, so no case can show in another's answer. The twin world of the broadphase case
-// is the one made privately, because it is built differently.
+// state and the world is only queried, so no case can show in another's answer. The world's diagnostics do accumulate
+// across cases, though: rawArrivalOrderHash(), ownerThreadViolations() and the sphere cache (the first 8 distinct
+// radii). A case that reads one of them needs its own world. The twin world of the broadphase case is the one made
+// privately, because it is built differently.
 const Rig& sharedRig()
 {
     static const Rig rig;

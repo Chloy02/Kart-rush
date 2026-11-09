@@ -40,8 +40,9 @@ class ScriptedDriver {
     // The seat's input for planTick, from the state w. An empty seat (or one past the last) gets the walk without the
     // herding. With firePressEveryTicks = N, seat s taps fire on the ticks where (planTick + s) % N == 0: Held and
     // Pressed on that tick, then Released (after one tick held) on the next call, so the history is a legal one: a
-    // release always follows a press. Seats are staggered by their number, as separate players' presses would be;
-    // N = 1 presses every tick.
+    // release always follows a press. Seats are staggered by their number, as separate players' presses would be.
+    // N must be at least 2: N = 1 would give Held | Pressed on every tick with no release between, which no input
+    // history has.
     [[nodiscard]] InputCmd think(const WorldState& w, uint8_t seat, Tick planTick);
 
   private:

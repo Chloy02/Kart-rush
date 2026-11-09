@@ -15,8 +15,7 @@
 //    flags; the timers' phase counts that down;
 //  - it rewrites kart.flags whole (the wheel bits and kGrounded), which is what clears last tick's wall, chassis-ground
 //    and bump bits before phases 3 and 4 set theirs, so it must run first, every tick;
-//  - it does not skip an inactive or wrecked kart: called on a canonical empty slot it would write state into it, so
-//  the
+//  - it does not skip an inactive or wrecked kart, and on a canonical empty slot it would write state into it, so the
 //    caller drives live karts only.
 #include "core/DetMath.hpp"
 #include "core/FpEnv.hpp"

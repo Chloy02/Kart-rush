@@ -19,8 +19,9 @@ struct MixedScenarioOptions {
 };
 
 // Fills w with the scenario. w should come from emptyWorld(); its karts are replaced and its entities discarded, so
-// calling it twice gives the same world as calling it once. It leaves the tick, the RNG and the pair cooldowns alone.
-// Pins the simulation's MXCSR for its duration (ADR-002 rule 4).
+// calling it twice gives the same world as calling it once. It leaves the tick, the RNG and the pair cooldowns alone,
+// so "the same world on a second call" holds only at tick 0: the non-stress bouncers spawn at w.tick (and carry it in
+// their ids), and the stress ones always at tick 0. Pins the simulation's MXCSR for its duration (ADR-002 rule 4).
 //
 // Karts: S1 setupMixed's eight positions and yaws for the site, at 8 m/s.
 //   Open: S1's spawn grid, on the floor. Deck: two rows of four on the bridge deck, facing each other in pairs.

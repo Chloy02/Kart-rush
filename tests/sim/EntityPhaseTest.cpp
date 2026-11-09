@@ -219,6 +219,23 @@ TEST_CASE("a rocket moving at 60 m/s through a parked kart is hit on the crossin
     CHECK(rig.count(EventKind::EntityHitKart) == 1);
 }
 
+TEST_CASE("a rocket that crosses two karts in one move reports the nearer one, not the lower seat or the farther")
+{
+    Rig rig;
+    rig.w.tick = 5;
+    rig.kart(6, {0.0f, 0.6f, 0.0f});
+    rig.kart(2, {1.4f, 0.6f, 0.0f});
+    rig.restKarts();
+    // 240 m/s is 4 m a tick, from x = -2 to x = 2: the side of seat 6's capsule is met at x = -0.70 (0.325 of the move)
+    // and seat 2's at x = 0.70 (0.675). The nearer kart is the one with the higher seat, so picking the lowest seat and
+    // picking the farthest kart both name seat 2.
+    const EntityId id = rig.spawn(EntityKind::TestRocket, 1, {-2.0f, 0.6f, 0.0f}, {240.0f, 0.0f, 0.0f});
+    rig.step();
+    CHECK(rig.find(id) == nullptr);
+    CHECK(rig.count(EventKind::EntityHitKart) == 1);
+    CHECK(rig.first(EventKind::EntityHitKart) == SimEvent{5, EventKind::EntityHitKart, 6, kNoSeat, 0, id.value});
+}
+
 TEST_CASE("in an arena-and-kart tie the kart wins, and an arena hit strictly before the kart wins over it")
 {
     {
@@ -295,6 +312,42 @@ TEST_CASE("a bouncer that meets a kart reports EntityHitKart and keeps flying, w
     CHECK(e->bounces == 0);
     CHECK(nearlyEqual(e->position.x, -0.5f, 1e-4f)); // it went on through, the whole move
     CHECK(e->ticksLeft == 599);
+}
+
+TEST_CASE("a bouncer that falls through a thin plate in one tick bounces at the plate, the first blocking hit")
+{
+    // A floor with its top at y = 0 and a plate above it with its top at y = 2.05. At 300 m/s the bouncer moves 5 m in
+    // the tick, from y = 4 to about y = -1, so the cast meets both: the plate at 0.34 of the move and the floor at
+    // 0.75.
+    ArenaDef arena = floorArena(50.0f);
+    arena.parts.emplace_back(BoxPart{{0.0f, 2.0f, 0.0f}, {5.0f, 0.05f, 5.0f}});
+    Rig rig(arena);
+    const EntityId id = rig.spawn(EntityKind::TestBouncer, 3, {0.0f, 4.0f, 0.0f}, {0.0f, -300.0f, 0.0f});
+    rig.step();
+    const EntityState* e = rig.find(id);
+    REQUIRE(e != nullptr);
+    CHECK(e->bounces == 1);
+    CHECK(nearlyEqual(e->position.y, 2.301f, 1e-3f)); // the plate's top, the sphere's radius and the 1 mm skin
+    CHECK(e->velocity.y > 290.0f);                    // reflected
+}
+
+TEST_CASE("a bouncer that goes through a kart into the floor in one tick reports the hit and also bounces")
+{
+    Rig rig;
+    rig.w.tick = 8;
+    rig.kart(2, {0.0f, 0.6f, 0.0f});
+    rig.restKarts();
+    // The move is about (1, -1): the capsule's side is met at 0.31 of it, the floor, once the centre is down to
+    // y = 0.25, at 0.75. The kart is earlier, so the bouncer reports it, and then the floor still turns it.
+    const EntityId id = rig.spawn(EntityKind::TestBouncer, 6, {-1.0f, 1.0f, 0.0f}, {60.0f, -60.0f, 0.0f});
+    rig.step();
+    const EntityState* e = rig.find(id);
+    REQUIRE(e != nullptr);
+    CHECK(rig.events.count == 1);
+    CHECK(rig.events.items[0] == SimEvent{8, EventKind::EntityHitKart, 2, kNoSeat, 0, id.value});
+    CHECK(e->bounces == 1);
+    CHECK(nearlyEqual(e->position.y, 0.251f, 1e-3f));
+    CHECK(e->velocity.y > 0.0f);
 }
 
 TEST_CASE("a mine triggers on the tick a kart sweeps across it, and never for its owner")

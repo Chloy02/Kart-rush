@@ -241,17 +241,23 @@ TEST_CASE("a kart far from the site centre and facing away steers fully towards 
                 }
                 const WorldState w = worldWithKart(2, position, yaw);
                 ScriptedDriver driver = mixedDriverFor(2, sc.site);
-                bool sawReverse = false, steerAlwaysFull = true;
+                bool sawReverse = false, sawNeutral = false, steerAlwaysFull = true, throttleOk = true;
                 for (Tick t = 0; t < kDraws; ++t) {
                     const InputCmd c = driver.think(w, 2, t);
                     // 30 m is beyond both radii, so every tick is herded: full steer towards the centre.
                     steerAlwaysFull = steerAlwaysFull && c.steer == (rightDot > 0.0f ? 127 : -127);
                     sawReverse = sawReverse || c.throttle < 0;
+                    sawNeutral = sawNeutral || c.throttle == 0;
+                    throttleOk = throttleOk && (c.throttle == 0 || c.throttle == 127);
                 }
                 CHECK_MESSAGE(steerAlwaysFull, "offset ", offsetStep, " yaw ", yawStep);
                 if (forwardDot < 0.0f) {
                     // Facing away, a reverse would drive the kart further off.
                     CHECK_MESSAGE(!sawReverse, "offset ", offsetStep, " yaw ", yawStep);
+                    // S1 replaces a reverse, and only a reverse, with full throttle: a neutral throttle stays neutral
+                    // (not turned into full throttle), and every other value is the full 127 (not a weaker one).
+                    CHECK_MESSAGE(sawNeutral, "offset ", offsetStep, " yaw ", yawStep);
+                    CHECK_MESSAGE(throttleOk, "offset ", offsetStep, " yaw ", yawStep);
                     ++checkedAway;
                 } else {
                     // The rule is for a kart facing away only: facing the centre, the walk still reverses, which

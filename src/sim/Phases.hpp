@@ -46,7 +46,7 @@ struct SweepResult {
     core::Vec3 position;
     std::array<SweepContact, kMaxSweepContacts> contacts{};
     int contactCount = 0;
-    int hitOverflow = 0; // contacts beyond kMaxSweepContacts, not kept
+    int hitOverflow = 0; // query hits beyond the 48-hit cap, summed over this sweep's casts and recovery passes
 };
 
 // Sweeps a chassis through the arena: phase 3, and the swept separations of phase 4. An interface so that tests, and

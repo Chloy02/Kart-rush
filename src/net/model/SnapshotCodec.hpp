@@ -14,7 +14,7 @@
 //                  inputs, events, match state, karts, all in full. Parts 1 and 2: u7 totalEntities · u7 firstIndex ·
 //                  u7 count, then that many full entities.
 // The section layouts are written out beside their codecs (SnapshotSections.cpp), and pinned bit for bit by
-// tests/net/SnapshotCodecTest.cpp.
+// tests/net/SnapshotLayoutTest.cpp.
 //
 // The packet limit is kept by mechanism, never by dropping state (ADR-004, revised):
 //   - Every snapshot is a complete world state: the encoder never leaves out a kart, an entity or a field.

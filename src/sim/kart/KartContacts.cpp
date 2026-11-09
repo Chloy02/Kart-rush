@@ -31,9 +31,9 @@ namespace {
 // Closest points nearer than this have no usable direction between them: the pair's normal comes from the karts'
 // centres instead.
 constexpr float kMinNormalDistance = 1.0e-5f;
-// The velocity response acts along the ground, so that a bump pushes and never launches. Only a normal whose
-// horizontal part is shorter than this, one kart on top of the other, is used as it is: there is no ground direction
-// to push along.
+// The velocity response acts along the ground, so that a bump pushes along it and does not launch. Only a normal whose
+// horizontal part is shorter than this, one kart on top of the other, is used as it is, and so kicks vertically (S1's
+// behaviour): there is no ground direction to push along.
 constexpr float kMinHorizontalNormal = 0.3f;
 // A pair that moved this fraction of a chassis radius relative to each other in one tick is sub-stepped (about 22 m/s
 // of closing speed at 60 Hz), since the end-of-tick closest points degenerate once the capsule axes overlap.

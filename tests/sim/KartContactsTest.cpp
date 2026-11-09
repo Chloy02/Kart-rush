@@ -9,6 +9,7 @@
 #include "core/FpEnv.hpp"
 #include "core/MathUtil.hpp"
 #include "core/Quat.hpp"
+#include "core/Rng.hpp"
 #include "core/Vec3.hpp"
 #include "sim/Events.hpp"
 #include "sim/Phases.hpp"
@@ -31,6 +32,7 @@
 
 using namespace kr::sim;
 using kr::core::Quat;
+using kr::core::Rng;
 using kr::core::ScopedSimFpState;
 using kr::core::Vec3;
 using kr::test::bitsOf;
@@ -281,6 +283,39 @@ TEST_CASE("response: one kart on top of another has a vertical normal, which the
     CHECK(nearlyEqual(s.kart(1).position.y, kRideY + 0.5f + 0.199f, 1e-4f));
 }
 
+TEST_CASE("response: a normal with a horizontal part of 0.14 is used as it is, one of 0.45 acts along the ground")
+{
+    const ScopedSimFpState fpState;
+    // Axes parallel along z, so the normal is the offset between them. The upper kart is at (dx, dy) from the lower
+    // one, falling at 3 m/s and coming in at 4 m/s from the right.
+    const auto run = [](float dx, float dy) {
+        Scene s;
+        s.put(0, {0, kRideY, 0}, 0.0f, {0, 0, 0});
+        s.put(1, {dx, kRideY + dy, 0}, 0.0f, {-4, -3, 0});
+        s.run(FreeSweeper{});
+        return s;
+    };
+    {
+        // 0.1 m across and 0.7 m up: the normal is (0.14, 0.99, 0). Its horizontal part is under 0.3, so it is used
+        // whole and the upper kart is thrown up: the exchange and the kick are about 3.9 m/s, almost all of it
+        // vertical.
+        Scene s = run(0.1f, 0.7f);
+        CHECK(s.diag.kartContacts == 1);
+        CHECK(s.kart(1).velocity.y > -1.0f);
+        CHECK(s.kart(0).velocity.y < -3.5f);
+    }
+    {
+        // 0.3 m across and 0.6 m up: the normal is (0.45, 0.89, 0). Its horizontal part is over 0.3, so only that part
+        // is used, along +X: nothing is thrown up or down, and the closing speed is the 4 m/s along x.
+        Scene s = run(0.3f, 0.6f);
+        CHECK(s.diag.kartContacts == 1);
+        CHECK(s.kart(1).velocity.y == -3.0f);
+        CHECK(s.kart(0).velocity.y == 0.0f);
+        CHECK(s.kart(1).velocity.x > -4.0f + 3.0f);
+        CHECK(s.kart(0).velocity.x < -3.0f);
+    }
+}
+
 TEST_CASE("positions: a head-on overlap is separated by Jacobi to the slop, along the normal")
 {
     const ScopedSimFpState fpState;
@@ -467,6 +502,43 @@ TEST_CASE("order independence: eight karts overlapping in a tight ring give the 
         CHECK(bitsOf(shuffled.scene.diag.maxPairPenetrationAfter) ==
               bitsOf(reference.scene.diag.maxPairPenetrationAfter));
     }
+}
+
+TEST_CASE("order independence: the penetration diagnostic is the same bits with the two seats swapped")
+{
+    const ScopedSimFpState fpState;
+    // Parallel, antiparallel and perpendicular axes are where the closest points are exact up to which kart is first,
+    // so only the orientation keeps the last bit of the figure from depending on the seats. Every pair overlaps (the
+    // axes are at most 0.85 m apart, the radii sum to 0.9) and is left at the slop, so the figure is about 0.002 m.
+    constexpr int kScenes = 600;
+    const std::array<float, 3> turns{0.0f, kr::core::kPi, kHalfPiRad};
+    Rng rng(0x7061'7261ULL, 1);
+    int inContact = 0;
+    for (int i = 0; i < kScenes; ++i) {
+        const float yaw = rng.nextFloat01() * kr::core::kTwoPi;
+        const float turn = turns[static_cast<size_t>(i) % turns.size()];
+        const Vec3 a{(rng.nextFloat01() - 0.5f) * 40.0f, kRideY, (rng.nextFloat01() - 0.5f) * 40.0f};
+        const Vec3 b =
+            a + Vec3{(rng.nextFloat01() - 0.5f) * 1.2f, 0.2f * rng.nextFloat01(), (rng.nextFloat01() - 0.5f) * 1.2f};
+        const Vec3 va{(rng.nextFloat01() - 0.5f) * 8.0f, 0.0f, (rng.nextFloat01() - 0.5f) * 8.0f};
+        const Vec3 vb{(rng.nextFloat01() - 0.5f) * 8.0f, 0.0f, (rng.nextFloat01() - 0.5f) * 8.0f};
+
+        Scene lowFirst, highFirst; // the kart at `a` in seat 0 or in seat 1
+        lowFirst.put(0, a, yaw, va);
+        lowFirst.put(1, b, yaw + turn, vb);
+        highFirst.put(1, a, yaw, va);
+        highFirst.put(0, b, yaw + turn, vb);
+        lowFirst.run(FreeSweeper{});
+        highFirst.run(FreeSweeper{});
+
+        inContact += lowFirst.diag.kartContacts;
+        INFO("scene " << i << ": " << lowFirst.diag.maxPairPenetrationAfter << " against "
+                      << highFirst.diag.maxPairPenetrationAfter);
+        CHECK(bitsOf(lowFirst.diag.maxPairPenetrationAfter) == bitsOf(highFirst.diag.maxPairPenetrationAfter));
+        CHECK(std::memcmp(&lowFirst.kart(0), &highFirst.kart(1), sizeof(KartState)) == 0);
+        CHECK(std::memcmp(&lowFirst.kart(1), &highFirst.kart(0), sizeof(KartState)) == 0);
+    }
+    CHECK(inContact == kScenes);
 }
 
 TEST_CASE("a blocked kart takes no separation: the one pushing it takes all of it, less the slop")

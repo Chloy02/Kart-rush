@@ -29,7 +29,8 @@ struct WorldState {
     uint64_t rngState, rngInc; // core::Rng's raw words; rngInc is always odd
     std::array<KartState, kMaxKarts> karts;
     std::array<EntityState, kMaxEntities> entities;
-    std::array<std::array<uint8_t, kMaxKarts>, kMaxKarts> pairCooldown; // symmetric bump cooldown, in ticks
+    // The bump cooldown of each pair, in ticks: symmetric, with a zero diagonal.
+    std::array<std::array<uint8_t, kMaxKarts>, kMaxKarts> pairCooldown;
 };
 static_assert(sizeof(WorldState) == 3448 && std::is_trivially_copyable_v<WorldState>);
 
