@@ -45,7 +45,6 @@
 
 namespace kr::test::client {
 
-using namespace kr::net;
 using kr::sim::EventKind;
 using kr::sim::InputCmd;
 using kr::sim::SimEvent;
@@ -116,7 +115,8 @@ inline uint64_t referenceHash(Tick to, const InputFn& own, const OthersFn& other
         std::array<InputCmd, kr::sim::kMaxKarts> inputs{};
         for (uint8_t seat = 0; seat < kr::sim::kMaxKarts; ++seat) {
             if (((kOccupied >> seat) & 1) != 0) {
-                inputs[seat] = seat == kSeat ? (t >= ownFrom ? canonicalInput(own(t)) : InputCmd{}) : others(seat, t);
+                inputs[seat] =
+                    seat == kSeat ? (t >= ownFrom ? kr::net::canonicalInput(own(t)) : InputCmd{}) : others(seat, t);
             }
         }
         events.clear();
@@ -130,7 +130,7 @@ inline uint64_t referenceHash(Tick to, const InputFn& own, const OthersFn& other
 // even ticks and relays on odd ones. The knobs bend what it says.
 class FakeServer {
   public:
-    FakeServer(const Clock& clock, std::unique_ptr<Transport> end)
+    FakeServer(const kr::net::Clock& clock, std::unique_ptr<kr::net::Transport> end)
         : clock_(clock), end_(std::move(end)), sim_(provingGroundsWorld(), kr::sim::HandlingDef{}, 1)
     {
         placeKarts(sim_);
@@ -152,7 +152,7 @@ class FakeServer {
     bool noAck = false;    // a snapshot never says which of the client's inputs the server holds
     int forwardAhead = 12; // how many ticks ahead of its own the server tells the client the other seats' inputs
 
-    std::vector<InputUpMsg> inputUps; // when recordInputUps
+    std::vector<kr::net::InputUpMsg> inputUps; // when recordInputUps
     uint32_t inputUpCount = 0;
     std::map<Tick, uint64_t> hashAt;             // the server's world at the start of each tick it ran
     std::vector<std::vector<uint8_t>> firstFull; // the parts of the first full snapshot sent
@@ -169,7 +169,7 @@ class FakeServer {
         startUs_ += clock_.nowUs() - pausedAt_; // the ticks it would have run are not run: it was never behind
         paused_ = false;
     }
-    bool sendRaw(Channel channel, std::span<const uint8_t> bytes) { return end_->send(peer_, channel, bytes); }
+    bool sendRaw(kr::net::Channel channel, std::span<const uint8_t> bytes) { return end_->send(peer_, channel, bytes); }
 
     void pump()
     {
@@ -177,15 +177,15 @@ class FakeServer {
             return;
         }
         const int64_t now = clock_.nowUs();
-        TransportEvent event;
+        kr::net::TransportEvent event;
         while (end_->poll(event)) {
-            if (event.type != TransportEventType::Received) {
+            if (event.type != kr::net::TransportEventType::Received) {
                 continue;
             }
-            const std::optional<MessageType> type = peekType(event.packet.view());
-            if (type == MessageType::Hello && !started_) {
+            const std::optional<kr::net::MessageType> type = kr::net::peekType(event.packet.view());
+            if (type == kr::net::MessageType::Hello && !started_) {
                 onHello(event.packet, now);
-            } else if (type == MessageType::InputUp) {
+            } else if (type == kr::net::MessageType::InputUp) {
                 onInputUp(event.packet.view());
             }
         }
@@ -206,26 +206,26 @@ class FakeServer {
         return int64_t{reference} + forwardAhead;
     }
 
-    void onHello(const Packet& packet, int64_t now)
+    void onHello(const kr::net::Packet& packet, int64_t now)
     {
-        Hello hello;
+        kr::net::Hello hello;
         REQUIRE(decode(packet.view(), hello));
         peer_ = packet.peer;
         started_ = true;
         startUs_ = now;
-        Welcome welcome;
+        kr::net::Welcome welcome;
         welcome.seat = kSeat;
         welcome.serverTick = tick();
         welcome.matchSeed = 1;
         welcome.echoClientTimeUs = hello.clientTimeUs - static_cast<uint32_t>(welcomeSkewUs);
-        std::array<uint8_t, kMaxPacketPayload> buffer{};
+        std::array<uint8_t, kr::net::kMaxPacketPayload> buffer{};
         const size_t size = encode(welcome, buffer);
-        REQUIRE(end_->send(peer_, Channel::Reliable, std::span<const uint8_t>(buffer).first(size)));
+        REQUIRE(end_->send(peer_, kr::net::Channel::Reliable, std::span<const uint8_t>(buffer).first(size)));
     }
 
     void onInputUp(std::span<const uint8_t> bytes)
     {
-        InputUpMsg msg;
+        kr::net::InputUpMsg msg;
         if (!decode(bytes, msg)) {
             return;
         }
@@ -245,7 +245,7 @@ class FakeServer {
                 continue;
             }
             if (i > begin) {
-                InputRun part;
+                kr::net::InputRun part;
                 part.firstTick = msg.inputs.firstTick + Tick(begin);
                 part.count = i - begin;
                 std::copy_n(msg.inputs.cmds.begin() + begin, part.count, part.cmds.begin());
@@ -261,7 +261,7 @@ class FakeServer {
         if (tamper) {
             tamper(sim_.state(), t);
         }
-        const AppliedInput applied = own_.take(t);
+        const kr::net::AppliedInput applied = own_.take(t);
         std::array<InputCmd, kr::sim::kMaxKarts> inputs{};
         for (uint8_t seat = 0; seat < kr::sim::kMaxKarts; ++seat) {
             if (((kOccupied >> seat) & 1) != 0) {
@@ -286,7 +286,7 @@ class FakeServer {
     void sendSnapshot(Tick s, const kr::sim::QuantizedWorld& q, const std::array<InputCmd, kr::sim::kMaxKarts>& applied,
                       bool repeated, int64_t now)
     {
-        SnapshotContent c;
+        kr::net::SnapshotContent c;
         c.header.tick = s;
         const int8_t measured = own_.leadTicks();
         c.header.inputLead = lead ? lead(s, measured) : measured;
@@ -301,20 +301,20 @@ class FakeServer {
             if (((kOccupied >> seat) & 1) == 0) {
                 continue;
             }
-            c.inputs.appliedAtTick[seat] = AppliedInput{applied[seat], seat == kSeat && repeated};
-            InputRun& held = c.inputs.held[seat];
+            c.inputs.appliedAtTick[seat] = kr::net::AppliedInput{applied[seat], seat == kSeat && repeated};
+            kr::net::InputRun& held = c.inputs.held[seat];
             if (seat == kSeat) {
                 held = own_.heldAfter(s);
                 continue;
             }
             held.firstTick = s + 1;
-            for (int k = 0; k < kMaxInputsPerPacket && int64_t{s} + 1 + k <= knownThrough(seat, s); ++k) {
+            for (int k = 0; k < kr::net::kMaxInputsPerPacket && int64_t{s} + 1 + k <= knownThrough(seat, s); ++k) {
                 held.cmds[static_cast<size_t>(held.count++)] = others(seat, s + 1 + Tick(k));
             }
         }
         // Every event of the last 8 ticks, whether or not it was sent before: the ledger must tolerate the repeats.
         for (auto it = eventLog_.rbegin(); it != eventLog_.rend() && it->tick + 8 >= s; ++it) {
-            if (it->tick < s && c.eventCount < kMaxEventsPerSnapshot) {
+            if (it->tick < s && c.eventCount < kr::net::kMaxEventsPerSnapshot) {
                 c.events[static_cast<size_t>(c.eventCount++)] = *it;
             }
         }
@@ -326,19 +326,20 @@ class FakeServer {
         const bool usable =
             base != baselines_.end() && s > base->first && (s - base->first) % 2 == 0 && s - base->first <= 126;
         if (usable) {
-            std::array<uint8_t, kMaxPacketPayload> buffer{};
-            const DeltaEncodeResult result = encodeDeltaSnapshot(c, base->second, buffer);
+            std::array<uint8_t, kr::net::kMaxPacketPayload> buffer{};
+            const kr::net::DeltaEncodeResult result = kr::net::encodeDeltaSnapshot(c, base->second, buffer);
             if (result.fits) {
-                sent = end_->send(peer_, Channel::Snapshots, std::span<const uint8_t>(buffer).first(result.size));
+                sent =
+                    end_->send(peer_, kr::net::Channel::Snapshots, std::span<const uint8_t>(buffer).first(result.size));
             }
         }
         const bool fullDue = !lastFull_ || s - *lastFull_ >= kFullSetIntervalTicks;
         if (!sent && (usable || fullDue)) { // an oversize delta goes as full parts whatever the rule says
-            SnapshotParts parts;
-            REQUIRE(encodeFullSnapshot(c, parts));
+            kr::net::SnapshotParts parts;
+            REQUIRE(kr::net::encodeFullSnapshot(c, parts));
             for (int i = 0; i < parts.count; ++i) {
                 const std::span<const uint8_t> bytes = snapshot::part(parts, i);
-                REQUIRE(end_->send(peer_, Channel::Snapshots, bytes));
+                REQUIRE(end_->send(peer_, kr::net::Channel::Snapshots, bytes));
                 if (firstFull.size() < static_cast<size_t>(parts.count)) {
                     firstFull.emplace_back(bytes.begin(), bytes.end());
                 }
@@ -348,14 +349,14 @@ class FakeServer {
         }
         skipped += sent ? 0 : 1;
         baselines_[s] = q;
-        while (baselines_.size() > static_cast<size_t>(kBaselineRing)) {
+        while (baselines_.size() > static_cast<size_t>(kr::net::kBaselineRing)) {
             baselines_.erase(baselines_.begin());
         }
     }
 
     void sendRelay(Tick t)
     {
-        InputRelayMsg msg;
+        kr::net::InputRelayMsg msg;
         msg.serverTick = t;
         for (uint8_t seat = 0; seat < kr::sim::kMaxKarts; ++seat) {
             if (seat == kSeat || ((kOccupied >> seat) & 1) == 0) {
@@ -366,7 +367,7 @@ class FakeServer {
             if (first > through) {
                 continue;
             }
-            RelayRun& run = msg.runs[static_cast<size_t>(msg.runCount++)];
+            kr::net::RelayRun& run = msg.runs[static_cast<size_t>(msg.runCount++)];
             run.seat = seat;
             run.inputs.firstTick = static_cast<Tick>(first);
             run.inputs.count = static_cast<int>(through - first + 1);
@@ -375,31 +376,31 @@ class FakeServer {
             }
             relayedThrough_[seat] = through;
         }
-        std::array<uint8_t, kMaxPacketPayload> buffer{};
+        std::array<uint8_t, kr::net::kMaxPacketPayload> buffer{};
         const size_t size = encode(msg, buffer);
         REQUIRE(size > 0);
-        REQUIRE(end_->send(peer_, Channel::Inputs, std::span<const uint8_t>(buffer).first(size)));
+        REQUIRE(end_->send(peer_, kr::net::Channel::Inputs, std::span<const uint8_t>(buffer).first(size)));
     }
 
-    const Clock& clock_;
-    std::unique_ptr<Transport> end_;
+    const kr::net::Clock& clock_;
+    std::unique_ptr<kr::net::Transport> end_;
     kr::sim::Simulation sim_;
     kr::sim::EventBuffer events_;
-    SeatInputBuffer own_;
+    kr::net::SeatInputBuffer own_;
     std::vector<SimEvent> eventLog_;
     std::map<Tick, kr::sim::QuantizedWorld> baselines_;
     std::optional<Tick> ack_;
     std::optional<Tick> lastFull_;
     std::array<int64_t, kr::sim::kMaxKarts> relayedThrough_{-1, -1, -1, -1, -1, -1, -1, -1};
-    PeerId peer_ = 0;
+    kr::net::PeerId peer_ = 0;
     bool started_ = false, paused_ = false;
     int64_t startUs_ = 0, pausedAt_ = 0;
     uint16_t lastTimeMs_ = 0;
 };
 
-inline LinkConditions linkOf(uint32_t latencyUs, uint64_t seed)
+inline kr::net::LinkConditions linkOf(uint32_t latencyUs, uint64_t seed)
 {
-    LinkConditions c;
+    kr::net::LinkConditions c;
     c.latencyUs = latencyUs;
     c.seed = seed;
     return c;
@@ -407,30 +408,30 @@ inline LinkConditions linkOf(uint32_t latencyUs, uint64_t seed)
 
 // A client, a fake server and the link between them, in virtual time, with everything the client reports collected.
 struct Rig {
-    ManualClock clock;
-    LoopbackHub hub{clock};
-    std::unique_ptr<Transport> serverEnd = hub.listen();
-    std::unique_ptr<Transport> clientEnd;
+    kr::net::ManualClock clock;
+    kr::net::LoopbackHub hub{clock};
+    std::unique_ptr<kr::net::Transport> serverEnd = hub.listen();
+    std::unique_ptr<kr::net::Transport> clientEnd;
     FakeServer server;
-    std::vector<Tick> sampled;         // the ticks the local input source was asked for
-    std::vector<LedgerAction> actions; // everything the ledger decided, in order
-    std::vector<int> actionPump;       // the pump (1 ms each) in which each action was decided
+    std::vector<Tick> sampled;                  // the ticks the local input source was asked for
+    std::vector<kr::net::LedgerAction> actions; // everything the ledger decided, in order
+    std::vector<int> actionPump;                // the pump (1 ms each) in which each action was decided
     int pumps = 0;
-    std::vector<ReconcileRecord> reconciles;
-    std::vector<TickLogEntry> tickLog;
-    PredictedClient client;
+    std::vector<kr::net::ReconcileRecord> reconciles;
+    std::vector<kr::net::TickLogEntry> tickLog;
+    kr::net::PredictedClient client;
 
     // 40 ms each way (80 ms RTT) by default; latencyUs 0 makes the link instant.
     explicit Rig(uint32_t latencyUs = 40'000, InputFn own = ownInput, bool logTicks = true)
         : clientEnd(hub.connect(linkOf(latencyUs, 11), linkOf(latencyUs, 12))), server(clock, std::move(serverEnd)),
-          client(ClientConfig{}, *clientEnd, clock, [this, own](const WorldState&, uint8_t, Tick t) {
+          client(kr::net::ClientConfig{}, *clientEnd, clock, [this, own](const WorldState&, uint8_t, Tick t) {
               sampled.push_back(t);
               return own(t);
           })
     {
-        client.setReconcileLog([this](const ReconcileRecord& r) { reconciles.push_back(r); });
+        client.setReconcileLog([this](const kr::net::ReconcileRecord& r) { reconciles.push_back(r); });
         if (logTicks) {
-            client.setTickLog([this](const TickLogEntry& e) { tickLog.push_back(e); });
+            client.setTickLog([this](const kr::net::TickLogEntry& e) { tickLog.push_back(e); });
         }
     }
 
@@ -440,13 +441,13 @@ struct Rig {
         server.pump();
         client.pump();
         ++pumps;
-        for (const LedgerAction& a : client.ledger().actions()) {
+        for (const kr::net::LedgerAction& a : client.ledger().actions()) {
             actions.push_back(a);
             actionPump.push_back(pumps);
         }
     }
     // The pump of the first action of this kind for this event, or -1.
-    [[nodiscard]] int pumpOf(LedgerActionKind kind, EventKind event, Tick tick) const
+    [[nodiscard]] int pumpOf(kr::net::LedgerActionKind kind, EventKind event, Tick tick) const
     {
         for (size_t i = 0; i < actions.size(); ++i) {
             if (actions[i].kind == kind && actions[i].event.kind == event && actions[i].event.tick == tick) {
@@ -469,7 +470,7 @@ struct Rig {
     [[nodiscard]] std::map<Tick, uint64_t> finalHashes() const
     {
         std::map<Tick, uint64_t> hashes;
-        for (const TickLogEntry& e : tickLog) {
+        for (const kr::net::TickLogEntry& e : tickLog) {
             hashes[e.tick] = e.hashAtTick;
         }
         return hashes;
@@ -486,21 +487,21 @@ struct Rig {
         }
         return bad;
     }
-    [[nodiscard]] int triggers(ReplayTrigger trigger) const
+    [[nodiscard]] int triggers(kr::net::ReplayTrigger trigger) const
     {
-        return static_cast<int>(std::ranges::count(reconciles, trigger, &ReconcileRecord::trigger));
+        return static_cast<int>(std::ranges::count(reconciles, trigger, &kr::net::ReconcileRecord::trigger));
     }
-    [[nodiscard]] const ReconcileRecord* first(ReplayTrigger trigger) const
+    [[nodiscard]] const kr::net::ReconcileRecord* first(kr::net::ReplayTrigger trigger) const
     {
-        const auto it = std::ranges::find(reconciles, trigger, &ReconcileRecord::trigger);
+        const auto it = std::ranges::find(reconciles, trigger, &kr::net::ReconcileRecord::trigger);
         return it == reconciles.end() ? nullptr : &*it;
     }
 };
 
-[[nodiscard]] inline int count(const std::vector<LedgerAction>& actions, LedgerActionKind kind, EventKind event,
-                               Tick tick)
+[[nodiscard]] inline int count(const std::vector<kr::net::LedgerAction>& actions, kr::net::LedgerActionKind kind,
+                               EventKind event, Tick tick)
 {
-    return static_cast<int>(std::ranges::count_if(actions, [&](const LedgerAction& a) {
+    return static_cast<int>(std::ranges::count_if(actions, [&](const kr::net::LedgerAction& a) {
         return a.kind == kind && a.event.kind == event && a.event.tick == tick;
     }));
 }

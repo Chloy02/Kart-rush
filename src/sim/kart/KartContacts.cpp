@@ -205,7 +205,8 @@ void resolveKartContacts(const HandlingDef& h, WorldState& w, std::span<const Ka
                 continue;
             }
             ++diag.kartContacts;
-            // A push along the ground, never a launch: a normal that is mostly vertical is used as it is.
+            // A push along the ground; a normal that is mostly vertical has no ground direction and is used as it is,
+            // so a stacked pair gets the full vertical kick (S1's behaviour).
             Vec3 nimp{pc.n.x, 0.0f, pc.n.z};
             const float horizontal = core::length(nimp);
             nimp = horizontal > kMinHorizontalNormal ? nimp / horizontal : pc.n;

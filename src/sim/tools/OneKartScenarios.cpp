@@ -230,7 +230,7 @@ BridgeRun runBridge(const std::shared_ptr<const PhysicsWorld>& world, const Hand
         allActive = allActive && kart.active();
         br.movedAlong = std::min(br.movedAlong, kart.movedAlong());
     };
-    { // (a) on the deck at 25 m/s with a slalom that rubs both railings
+    { // (a) on the deck at 25 m/s with a slalom that leans on the kBridgeZ0 railing only (z = -43)
         OneKart kart(world, h, {kBridgeX0 + 2.0f, deckRide, -40.0f}, core::kHalfPi, kSpeed, boost);
         for (int t = 0; t < 300; ++t) {
             kart.drive(1.0f, 0.8f * core::det::sin(static_cast<float>(t) * 2.0f * core::kPi / 60.0f * 0.7f));

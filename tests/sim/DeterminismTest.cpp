@@ -137,7 +137,9 @@ constexpr int kDenseTicks = 150;
 // ---- the golden fixture ------------------------------------------------------------------------------------------
 
 // sim-deck-600.inputs: "KRIN", a u16 version, a u16 seat count, a u32 tick count (all little-endian), then the ticks in
-// order, each with the seats in order, each input as its four bytes (steer, throttle, buttons, charge).
+// order, each with the seats in order, each input as its four bytes (steer, throttle, buttons, charge). Both goldens
+// were recorded from the mixed scenario on the deck with 20 entities, seed 1 and a fire tap every 30 ticks, which is
+// what a regeneration (KR_WRITE_FIXTURES=1) runs again.
 constexpr std::array<uint8_t, 4> kInputsMagic{'K', 'R', 'I', 'N'};
 constexpr uint16_t kInputsVersion = 1;
 constexpr std::size_t kInputsHeaderBytes = 12;
@@ -289,8 +291,9 @@ struct DenseRun {
 // certain for the changes tried. The pairs come from an LCG of this file's, exact in a float, and each runs 3 ticks,
 // which is enough for the first sort to have been written into the state.
 //
-// The hash is a chain, so one run gives the hash after the first 500 pairs (all that the sanitizer builds run: a pair
-// costs them about 20 ms) and after 2,000.
+// The hash is a chain, so one run gives the hash after the first 500 pairs (all that the sanitizer builds run) and
+// after 2,000. A pair costs the sanitizer builds only a few ms (the 500 take 1 to 4 s, the world's build included), so
+// the split saves several seconds and no more: this suite's sanitizer run already takes 36 to 81 s of its 90 s target.
 constexpr int kCheckedPairs = 500;
 #ifdef KR_SANITIZE
 constexpr int kOrderedPairs = kCheckedPairs;
@@ -428,6 +431,7 @@ TEST_CASE("golden per-tick hashes: the recorded deck inputs reproduce the Linux-
     CHECK_MESSAGE(mismatch == -1, "first mismatch at tick " << mismatch);
 #endif
 }
+
 TEST_CASE("golden: the order a pair of karts is sorted in is pinned by the hashes of resting pairs (tracked)")
 {
     // Generated once, natively, by this case's own computation: the constants are what the pairs hash to on Linux. A

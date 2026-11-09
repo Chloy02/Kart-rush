@@ -178,6 +178,15 @@ The netem gate (ADR-005) measures these **on the i7-1185G7 dev laptop**: wire by
   3. encode moving and newly spawned entities as residuals against a deterministic prediction: the baseline advanced by its velocity, or a new projectile from its owner's muzzle.
 - **Raising the 256 kbps budget** needs another amendment.
 
+**Amendment, 2026-11-09 (M1 Task 22a review; owner-delegate ruling R19).** This amendment covers only a client that has never acknowledged a snapshot.
+- **The rule:** such a client gets its full set again after `min(1 s, its event outbox's resend timeout)`, not after a whole second.
+- **Unchanged:** once a client has acknowledged any snapshot, the one-full-set-per-second rule applies as before, for example to a baseline lost later in a match.
+- **Why:**
+  - A join full set lost on the wire left that client with no baseline. Under the one-per-second rule the server skipped about 33 snapshots (1.16 s), while the client's event outbox kept filling at about 8 events per tick in the fire-spam stress, so the outbox overflowed. That happened in about one run in three at 2% loss.
+  - Clients whose join arrived matched the capacity model: about 87 events pending on average, with peaks of 137–178 against the 192 gate.
+  - With the shorter retry, the failing runs measured 0 overflow and peaks of 156–161.
+- **Cost:** a client that never acknowledges (gone before the server times it out) receives a full set (about 2.2 KB in 2–3 parts) every resend timeout, at most 250 ms. That is about 70 kbps, within its 256 kbps budget, and lasts only until the join completes or the client times out.
+
 ### Host loss and cheating
 
 - **Host loss:** the 3-minute match ends with a clear message (v1).

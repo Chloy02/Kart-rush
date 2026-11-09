@@ -34,6 +34,7 @@
 #include <doctest/doctest.h>
 #include <memory>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -124,7 +125,9 @@ class Rig {
     Simulation sim_;
 };
 
-[[nodiscard]] const char* siteName(Site site)
+// A std::string, not a const char*: a const char* returned from a function printed as "site 1" through INFO, so a
+// failure did not say which site it came from.
+[[nodiscard]] std::string siteName(Site site)
 {
     return site == Site::Open ? "open" : "deck";
 }
@@ -450,7 +453,7 @@ TEST_CASE("rollback at exactly yaw 90 degrees: a restore must not quantise a sec
 
 TEST_CASE("control: a sweeper with a hidden memory fails R0 and R2, so the gate can fail")
 {
-    int r2Mismatches = 0;
+    int deckR2Mismatches = 0;
     for (const Site site : {Site::Open, Site::Deck}) {
         INFO("site " << siteName(site));
         ServerRun server = recordServer(site, true);
@@ -459,14 +462,16 @@ TEST_CASE("control: a sweeper with a hidden memory fails R0 and R2, so the gate 
         CHECK(restoreOnClient(server, false).mismatches == 0);
         const GateResult r2 = restoreOnClient(server, true);
         CHECK(r2.checked == kHashesPerSite);
-        r2Mismatches += r2.mismatches;
+        if (site == Site::Deck) {
+            deckR2Mismatches = r2.mismatches;
+        }
         const GateResult r0 = rewindSameWorld(server);
         CHECK(r0.checked == kHashesPerSite);
         CHECK(r0.mismatches >= 1);
     }
     // The memory is one sweep deep, so R2 sees it only when the last sweep before a snapshot is a mispredicted
     // kart's, or a kart's that one of them has touched: on the deck, where the karts are close, and not on the open
-    // floor. Over both sites it fails.
-    CHECK(r2Mismatches >= 1);
+    // floor. So it is the deck's count that must be non-zero, not a sum that an open-floor change could satisfy.
+    CHECK(deckR2Mismatches >= 1);
 }
 } // TEST_SUITE("sim/gates")

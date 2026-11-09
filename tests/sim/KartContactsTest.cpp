@@ -509,7 +509,7 @@ TEST_CASE("order independence: the penetration diagnostic is the same bits with 
     const ScopedSimFpState fpState;
     // Parallel, antiparallel and perpendicular axes are where the closest points are exact up to which kart is first,
     // so only the orientation keeps the last bit of the figure from depending on the seats. Every pair overlaps (the
-    // axes are at most 0.85 m apart, the radii sum to 0.9) and is left at the slop, so the figure is about 0.002 m.
+    // axes are at most 0.87 m apart, the radii sum to 0.9) and is left at the slop, so the figure is about 0.002 m.
     constexpr int kScenes = 600;
     const std::array<float, 3> turns{0.0f, kr::core::kPi, kHalfPiRad};
     Rng rng(0x7061'7261ULL, 1);

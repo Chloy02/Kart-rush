@@ -31,6 +31,7 @@
 #include <vector>
 
 using namespace kr::test;
+using namespace kr::test::server;
 using namespace kr::net;
 using kr::sim::EventKind;
 using kr::sim::InputCmd;

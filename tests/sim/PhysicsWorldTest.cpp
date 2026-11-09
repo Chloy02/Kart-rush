@@ -701,6 +701,63 @@ TEST_CASE("chassisPenetration is the deepest overlap")
     CHECK(world.chassisPenetration(Quat{}, open + Vec3{0.0f, 0.40f, 0.0f}) == doctest::Approx(0.05f).epsilon(0.1));
 }
 
+TEST_CASE("a chassis sunk 1 cm into the seam strip finds only the triangles under it, with the floor's normal")
+{
+    const ScopedSimFpState simState;
+    const PhysicsWorld& world = sharedWorld();
+    // 80 x 80 poses over the strip's fine triangles (a quarter of a metre across, one flat MeshShape), the chassis 1 cm
+    // into the floor at a heading of its own. The grid steps are not multiples of the triangle size, so the poses meet
+    // the triangle edges at every offset, and the margin keeps the whole 2 m chassis over the strip. The sanitizer
+    // builds use 40 x 40 poses (a query costs them about 2 ms): the figures below are for the full grid, and the
+    // bounds hold for both.
+    //
+    // Two mistakes the overlap list must not make. It must not list the contacts that a flat floor's internal edges and
+    // vertices make: that is what the internal-edge removal drops (without it a query finds 20.7 hits on average here,
+    // with it 11.3). And it must not report an internal edge's normal instead of the floor's: Jolt's active-edge
+    // filter keeps those out (switched off, 12,823 of the 132,541 hits are more than 1.5% off vertical). The sweep and
+    // the scenarios act only on the deepest contact, so neither mistake shows in them.
+#ifdef KR_SANITIZE
+    constexpr int kSide = 40;
+#else
+    constexpr int kSide = 80;
+#endif
+    constexpr float kSinkM = 0.01f;
+    constexpr double kMaxMeanHits = 16.0;
+    constexpr float kMinNormalY = 0.985f; // 1.5% off vertical
+    // The sweep leaves an overlap shallower than this alone (ChassisSweep.cpp's kPenTolerance), so only deeper hits are
+    // held to the floor's normal: 2 of the 72,565 hits are grazes 0.7 mm deep, with a normal 2% off vertical.
+    constexpr float kPenTolerance = 0.001f;
+
+    Rng rng(0x7365'616d'7374ULL, 5);
+    int queriesWithHits = 0;
+    int64_t hits = 0;
+    int tiltedHits = 0;
+    float lowestNormalY = 1.0f;
+    for (int i = 0; i < kSide; ++i) {
+        for (int j = 0; j < kSide; ++j) {
+            const float x = kStripX0 + 20.0f + 0.37f * static_cast<float>(i);
+            const float z = kSeamZ0 + 1.2f + (kSeamZ1 - kSeamZ0 - 2.4f) * static_cast<float>(j) / (kSide - 1);
+            const Quat rot = axisAngle({0, 1, 0}, kr::core::kTwoPi * rng.nextFloat01());
+            HitList list;
+            world.collideShape(QueryShape::Chassis, rot, {x, 0.45f - kSinkM, z}, false, list);
+            queriesWithHits += list.count > 0 ? 1 : 0;
+            hits += list.count;
+            for (int k = 0; k < list.count; ++k) {
+                const QueryHit& hit = list.hits[static_cast<size_t>(k)];
+                if (hit.depth > kPenTolerance) {
+                    lowestNormalY = std::min(lowestNormalY, hit.normal.y);
+                    tiltedHits += hit.normal.y < kMinNormalY ? 1 : 0;
+                }
+            }
+        }
+    }
+    INFO("mean hits per query " << static_cast<double>(hits) / (kSide * kSide) << ", lowest normal.y "
+                                << lowestNormalY);
+    CHECK(queriesWithHits == kSide * kSide); // every pose really is in the floor
+    CHECK(static_cast<double>(hits) <= kMaxMeanHits * kSide * kSide);
+    CHECK(tiltedHits == 0);
+}
+
 TEST_CASE("the spawn table is carried forward")
 {
     const ArenaDef arena = provingGrounds();

@@ -529,6 +529,37 @@ TEST_CASE("sweep: a battery of moves at the walls never ends in more than 1 mm o
     CHECK(stopped > 20); // many of the moves really did meet the wall
 }
 
+TEST_CASE("sweep: a move the wall blocks ends a skin short of it, never inside it, at any heading")
+{
+    const ScopedSimFpState fpState;
+    const Rig& rig = sharedRig();
+    // The same moves as the battery above, read for where the kart is left and not only for how deep it is. Overlap
+    // recovery pushes a kart that a negative skin left inside the wall back out to the face, so "not inside by more
+    // than 1 mm" cannot see the skin: it passes with kSkin below zero. The 1 cm of clear wall that a blocked move keeps
+    // does show that the cast stopped the kart, and not the recovery.
+    constexpr float kSkinM = 0.01f; // ChassisSweep.cpp's kSkin
+    Rng rng(0x736b'696eULL, 2);
+    int blocked = 0;
+    for (int i = 0; i < 200; ++i) {
+        const Quat rot = yawRotation(rng.nextFloat01() * kr::core::kTwoPi);
+        const Vec3 from{20.0f + 100.0f * rng.nextFloat01(), rig.rideY() + 0.2f * rng.nextFloat01(),
+                        kWallFaceZ + 1.05f + 0.5f * rng.nextFloat01()};
+        const float angle = kPi * (0.1f + 0.8f * rng.nextFloat01());
+        const Vec3 displacement = Vec3{std::cos(angle), 0.0f, -std::sin(angle)} * (25.0f * kDt);
+        const SweepResult r = rig.sweep(from, rot, displacement);
+        INFO("sweep " << i);
+        CHECK(rig.world.chassisPenetration(rot, r.position) <= kOneMm);
+        if (r.contactCount == 0) {
+            continue; // the move never reached the wall
+        }
+        ++blocked;
+        // The chassis reaches (radius + half length x |forward.z|) from its centre towards the wall.
+        const float reach = kChassisRadius + kChassisHalfLen * std::fabs(forwardOf(rot).z);
+        CHECK(nearlyEqual(r.position.z - reach - kWallFaceZ, kSkinM, 0.002f));
+    }
+    CHECK(blocked > 20);
+}
+
 TEST_CASE("sweep: the answer does not depend on the broadphase tree")
 {
     const ScopedSimFpState fpState;

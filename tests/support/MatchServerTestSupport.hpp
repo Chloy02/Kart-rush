@@ -6,6 +6,10 @@
 // server on the heap, as it is large), and the few ways a test reaches into the server's world. A test includes it as
 // "support/MatchServerTestSupport.hpp".
 //
+// Everything is in kr::test::server (as ClientTestRig.hpp's is in kr::test::client), because these types have external
+// linkage: a test file that defined its own Rig, FakeClient or Snap in kr::test would silently break the one-definition
+// rule.
+//
 // No TEST_CASE lives here: each ctest test runs one file's cases (--source-file), and a case defined in a header would
 // be attributed to whichever file included it.
 #pragma once
@@ -40,7 +44,7 @@
 #include <utility>
 #include <vector>
 
-namespace kr::test {
+namespace kr::test::server {
 
 using namespace kr::net;
 using kr::sim::EventKind;
@@ -306,4 +310,4 @@ inline DeltaEncodeResult zeroEventDelta(const Snap& s, const Snap& baseline)
 
 inline const sim::HandlingDef kDefaultHandling{};
 
-} // namespace kr::test
+} // namespace kr::test::server

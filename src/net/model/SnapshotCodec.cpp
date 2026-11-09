@@ -7,6 +7,7 @@
 #include "net/model/SnapshotCodec.hpp"
 
 #include "net/transport/Transport.hpp"
+#include "sim/Simulation.hpp"
 #include "sim/world/EntityState.hpp"
 
 #include <algorithm>
@@ -481,7 +482,8 @@ DeltaEncodeResult encodeDeltaSnapshot(const SnapshotContent& c, const QuantizedW
     assert(c.state.tick == now && "the state is the snapshot's own tick");
     assert(now != kNoBaseline);
     const uint64_t age = uint64_t{now} - uint64_t{baseline.tick};
-    const bool ageOk = baseline.tick < now && age >= kMinBaselineAge && age <= kMaxBaselineAge && age % 2 == 0;
+    const bool ageOk =
+        baseline.tick < now && age >= kMinBaselineAge && age <= kMaxBaselineAge && age % sim::kQuantizeEveryTicks == 0;
     assert(ageOk && "a baseline is an even 2..126 ticks before S");
     if (!ageOk) {
         return {};
@@ -623,8 +625,8 @@ DecodeStatus SnapshotDecoder::decodeDelta(BitReader& r, SnapshotContent& out)
     const Tick tick = r.readBits(32);
     const uint32_t age = r.readBits(7);
     SnapshotHeader h;
-    if (r.failed() || tick == kNoBaseline || age < kMinBaselineAge || age > kMaxBaselineAge || age % 2 != 0 ||
-        age > tick || !readLeadAckEcho(r, tick, h)) {
+    if (r.failed() || tick == kNoBaseline || age < kMinBaselineAge || age > kMaxBaselineAge ||
+        age % sim::kQuantizeEveryTicks != 0 || age > tick || !readLeadAckEcho(r, tick, h)) {
         return DecodeStatus::Malformed;
     }
     if (isStale(tick)) {
