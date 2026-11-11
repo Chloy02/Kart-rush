@@ -27,6 +27,10 @@ endif()
 option(KR_WERROR "Treat warnings in our own code as errors" OFF)
 option(KR_SANITIZE "Build everything with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(KR_STATIC_RUNTIME "Link libstdc++ and libgcc statically (portable Linux binaries)" OFF)
+# Profiling only (Task 23): wall-clock timers between the phases of stepWorld, read by
+# kartrush --bench-sim --phases. They change no result, but they cost time, so a build
+# that gates the timings (scripts/bench-sim.sh) has them off.
+option(KR_SIM_PHASE_TIMERS "Compile per-phase timers into the simulation step (kartrush --bench-sim --phases)" OFF)
 
 if(KR_SANITIZE)
     # Set before the dependencies are added, so third-party code is instrumented too.
@@ -98,6 +102,10 @@ configure_file(src/core/BuildFingerprint.hpp.in "${CMAKE_BINARY_DIR}/generated/c
 file(GLOB_RECURSE KR_SIM_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/sim/*.cpp")
 add_library(kr_sim STATIC ${KR_SIM_SOURCES})
 target_link_libraries(kr_sim PUBLIC kr_core PRIVATE Jolt)
+if(KR_SIM_PHASE_TIMERS)
+    # PUBLIC, so that the tests know whether --bench-sim --phases is available.
+    target_compile_definitions(kr_sim PUBLIC KR_SIM_PHASE_TIMERS=1)
+endif()
 kr_target_warnings(kr_sim)
 
 # ---------------------------------------------------------------------------

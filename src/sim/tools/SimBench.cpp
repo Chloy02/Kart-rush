@@ -1,16 +1,520 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// STUB (M1 Task 1a), replaced in Task 23.
+// kartrush --bench-sim (Task 23): the cost of one simulation tick and of a 19-tick correction, timed with spike S1's
+// method (spikes/s1/src/bench.cpp) on S1's mixed scenario (MixedScenario.hpp), eight karts under the scripted drivers
+// with fire off. For each configuration: 600 warm-up ticks, then 6,000 timed advance calls (the quantisation of the
+// even ticks included, as both the server and the client run them), then 400 timed replays (restore plus 19 ticks),
+// as JSON in S1's shape. ADR-003 budgets the step at 100 us typical (8 karts, 20 entities) and 150 us at the entity
+// cap, and ADR-004 the replay at 3,000 us; scripts/bench-sim.sh gates the median of three runs against them. The
+// timings are valid only on a quiet machine, pinned to one core.
+//
+// Usage: --bench-sim [--site open|deck] [--entities 20|64] [--stress] [--ticks N] [--replays N] [--smoke] [--phases]
+// With no selection it runs all five rows: open/20, deck/20, open/64, deck/64, and deck/64-stress (S1's 64 bouncers
+// past the caps, reported only). --site and --entities select among the first four, and --stress selects the stress
+// row alone. --smoke runs 30 ticks and 3 replays with the timings suppressed; --phases adds each phase's share, which
+// needs a build with the CMake option KR_SIM_PHASE_TIMERS.
+//
+// Exit status: 0 when every row ran and every row but the stress one ended with all its entities live, 1 when one did
+// not, 2 for a usage error (nothing runs).
 #include "core/Log.hpp"
+#include "core/Version.hpp"
+#include "sim/Events.hpp"
+#include "sim/Quantization.hpp"
+#include "sim/SimTypes.hpp"
+#include "sim/Simulation.hpp"
+#include "sim/WorldState.hpp"
+#include "sim/kart/HandlingDef.hpp"
 #include "sim/tools/HeadlessTools.hpp"
+#include "sim/tools/MixedScenario.hpp"
+#include "sim/tools/ScriptedDriver.hpp"
+#include "sim/world/EntityState.hpp"
+#include "sim/world/EntityStore.hpp"
+#include "sim/world/PhysicsWorld.hpp"
+#include "sim/world/ProvingGrounds.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <charconv>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 namespace kr::sim {
 
-int runSimBench(std::span<const std::string_view> /*args*/)
+#ifdef KR_SIM_PHASE_TIMERS
+// Defined in Step.cpp, with no header, because only a profiling build has it: the wall-clock time of each part of this
+// thread's latest stepWorld, in nanoseconds, in the order of kPhaseNames below. The extent is part of the mangled
+// name, so a list that grew on one side only would not link.
+void copyLastStepPhaseNanos(std::span<int64_t, 7> out);
+#endif
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+// S1's method.
+constexpr int kWarmupTicks = 600, kTimedTicks = 6000, kTimedReplays = 400;
+constexpr int kSmokeWarmupTicks = 4, kSmokeTicks = 30, kSmokeReplays = 3;
+constexpr int kReplayTicks = 19;        // a correction at 150 ms of RTT plus the input lead (ADR-004)
+constexpr int kTicksBetweenReplays = 7; // S1's: the world moves on between two corrections
+constexpr int kMaxCount = 1000000;      // --ticks and --replays
+
+// The budgets, printed with the results; scripts/bench-sim.sh gates the medians against them.
+constexpr int kStepTypicalBudgetUs = 100, kStepWorstBudgetUs = 150, kReplayBudgetUs = 3000;
+
+struct Row {
+    std::string_view name;
+    Site site;
+    int entities;
+    bool stress;
+};
+
+// The four gated rows and the stress row. The 64 rows are the cap case: 32 bouncers, 24 mines and 8 turrets (Task 15).
+constexpr std::array<Row, 5> kRows{{
+    {"open/20", Site::Open, 20, false},
+    {"deck/20", Site::Deck, 20, false},
+    {"open/64", Site::Open, 64, false},
+    {"deck/64", Site::Deck, 64, false},
+    {"deck/64-stress", Site::Deck, 64, true},
+}};
+
+#ifdef KR_SIM_PHASE_TIMERS
+// Step.cpp's parts, in the order of its enum Part: phases 1-2, 3, 4, 5 and 6, the events' sort, and the whole of
+// stepWorld. The link checks only how many there are, so a reordering of Part must reorder this list too.
+constexpr std::array<std::string_view, 7> kPhaseNames{"drive",  "sweep", "contacts", "entities",
+                                                      "timers", "sort",  "step"};
+#endif
+
+struct Options {
+    std::optional<Site> site;
+    std::optional<int> entities;
+    bool stress = false;
+    std::optional<int> ticks, replays;
+    bool smoke = false;
+    bool phases = false;
+};
+
+[[nodiscard]] bool usageError(const char* what, std::string_view arg)
 {
-    KR_LOG_ERROR("--bench-sim: not implemented yet (M1 Task 23)");
-    return 3; // not implemented: apart from a tool's own failure (1) and a usage error (2)
+    KR_LOG_ERROR("--bench-sim: %s '%.*s' (usage: --bench-sim [--site open|deck] [--entities 20|64] [--stress] "
+                 "[--ticks N] [--replays N] [--smoke] [--phases])",
+                 what, static_cast<int>(arg.size()), arg.data());
+    return false;
+}
+
+// A count from 1 to kMaxCount, all of the text a number.
+[[nodiscard]] std::optional<int> parseCount(std::string_view text)
+{
+    int value = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end != text.data() + text.size() || value < 1 || value > kMaxCount) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+[[nodiscard]] bool parse(std::span<const std::string_view> args, Options& o)
+{
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const std::string_view arg = args[i];
+        const bool takesValue = arg == "--site" || arg == "--entities" || arg == "--ticks" || arg == "--replays";
+        if (takesValue && i + 1 == args.size()) {
+            return usageError("a value is missing after", arg);
+        }
+        if (arg == "--smoke") {
+            o.smoke = true;
+        } else if (arg == "--stress") {
+            o.stress = true;
+        } else if (arg == "--phases") {
+            o.phases = true;
+        } else if (arg == "--site") {
+            const std::string_view value = args[++i];
+            if (value != "open" && value != "deck") {
+                return usageError("--site is open or deck, not", value);
+            }
+            o.site = value == "open" ? Site::Open : Site::Deck;
+        } else if (arg == "--entities") {
+            const std::string_view value = args[++i];
+            if (value != "20" && value != "64") {
+                return usageError("--entities is 20 or 64, not", value);
+            }
+            o.entities = value == "20" ? 20 : 64;
+        } else if (arg == "--ticks" || arg == "--replays") {
+            const std::optional<int> count = parseCount(args[++i]);
+            if (!count) {
+                return usageError("a count from 1 to 1000000 is needed, not", args[i]);
+            }
+            (arg == "--ticks" ? o.ticks : o.replays) = count;
+        } else {
+            return usageError("unknown argument", arg);
+        }
+    }
+#ifndef KR_SIM_PHASE_TIMERS
+    if (o.phases) {
+        return usageError("this build has no phase timers (configure with -DKR_SIM_PHASE_TIMERS=ON) for", "--phases");
+    }
+#endif
+    return true;
+}
+
+// The rows the options select: with --stress the stress row, with --site or --entities the gated rows that match, and
+// with no selection all five.
+[[nodiscard]] std::vector<Row> selectRows(const Options& o)
+{
+    const bool anySelection = o.stress || o.site || o.entities;
+    std::vector<Row> rows;
+    for (const Row& row : kRows) {
+        const bool kindMatches = !anySelection || row.stress == o.stress;
+        if (kindMatches && (!o.site || row.site == *o.site) && (!o.entities || row.entities == *o.entities)) {
+            rows.push_back(row);
+        }
+    }
+    return rows;
+}
+
+struct Stats {
+    double mean = 0, p50 = 0, p95 = 0, p99 = 0, max = 0;
+};
+
+// S1's summarise: the percentile p is the sorted sample at index p * n, the last one at most.
+[[nodiscard]] Stats summarise(std::vector<double> v)
+{
+    Stats s;
+    if (v.empty()) {
+        return s;
+    }
+    std::sort(v.begin(), v.end());
+    double sum = 0;
+    for (const double x : v) {
+        sum += x;
+    }
+    const auto percentile = [&v](double p) {
+        return v[std::min(static_cast<std::size_t>(p * static_cast<double>(v.size())), v.size() - 1)];
+    };
+    s.mean = sum / static_cast<double>(v.size());
+    s.p50 = percentile(0.50);
+    s.p95 = percentile(0.95);
+    s.p99 = percentile(0.99);
+    s.max = v.back();
+    return s;
+}
+
+[[nodiscard]] double microseconds(Clock::duration d)
+{
+    return std::chrono::duration<double, std::micro>(d).count();
+}
+
+// R13 (2026-11-09): the kill height (Tasks 13 and 16) despawns the bouncers that fall through the holes in the proving
+// grounds, and without a refill a cap row would end with only its 32 mines and turrets live, timing a scene that
+// thinned out as it ran. So before every advance the bench makes outside a timed replay, and so never inside a timed
+// region, each bouncer of the scenario that is gone is put back as Task 15 spawned it: the same state and id, at its
+// place in the id-sorted array. That keeps the array canonical and every owner within its caps (the owner had the
+// bouncer before), and serves the stress row too, whose bouncers are past the caps, so that the entity store, which
+// would evict for them, cannot take them. Bench-only, and slightly heavier than S1's bench, whose fallen bouncers
+// stayed live but touched nothing.
+class BouncerRefill {
+  public:
+    // Remembers the bouncers of a world that setupMixedScenario has just filled.
+    explicit BouncerRefill(const WorldState& w)
+    {
+        for (std::size_t i = 0; i < w.entityCount; ++i) {
+            if (w.entities[i].kind == EntityKind::TestBouncer) {
+                bouncers_.push_back(w.entities[i]);
+            }
+        }
+    }
+
+    // Puts back every remembered bouncer that is no longer live, and counts it.
+    void apply(WorldState& w)
+    {
+        for (const EntityState& bouncer : bouncers_) {
+            if (findEntity(w, EntityId{bouncer.id}) != nullptr || w.entityCount >= kMaxEntities) {
+                continue;
+            }
+            std::size_t at = w.entityCount;
+            while (at > 0 && w.entities[at - 1].id > bouncer.id) {
+                w.entities[at] = w.entities[at - 1];
+                --at;
+            }
+            w.entities[at] = bouncer;
+            ++w.entityCount;
+            ++refills_;
+        }
+        // The canonical array the refill promises: live entities in id order (findEntity's binary search needs it).
+        assert(std::is_sorted(w.entities.begin(), w.entities.begin() + w.entityCount,
+                              [](const EntityState& a, const EntityState& b) { return a.id < b.id; }));
+    }
+
+    [[nodiscard]] int refills() const { return refills_; }
+
+  private:
+    std::vector<EntityState> bouncers_;
+    int refills_ = 0;
+};
+
+struct RowResult {
+    Row row;
+    int ticks = 0, replays = 0;
+    uint32_t liveEntitiesEnd = 0;
+    int refills = 0;
+    Stats step, replay;
+    std::vector<Stats> phases; // with --phases: kPhaseNames, then the rest of advance (the quantisation)
+};
+
+using SeatInputs = std::array<InputCmd, kMaxKarts>;
+
+// One row on a Simulation of its own, on the shared world.
+[[nodiscard]] RowResult runRow(const std::shared_ptr<const PhysicsWorld>& world, const Row& row, int warmupTicks,
+                               int ticks, int replays, bool phases)
+{
+    const HandlingDef handling;
+    Simulation simulation(world, handling);
+    MixedScenarioOptions scenario;
+    scenario.site = row.site;
+    scenario.entities = row.entities;
+    scenario.bypassCaps = row.stress;
+    setupMixedScenario(simulation.state(), handling, scenario);
+    BouncerRefill refill(simulation.state());
+
+    // Fire stays off: a rocket would evict the scenario's bouncers from their owners' caps.
+    std::vector<ScriptedDriver> drivers;
+    drivers.reserve(kMaxKarts);
+    for (uint8_t seat = 0; seat < kMaxKarts; ++seat) {
+        drivers.push_back(mixedDriverFor(seat, row.site));
+    }
+    EventBuffer events;
+    SeatInputs inputs{};
+    const auto think = [&](SeatInputs& out, Tick planTick) {
+        for (uint8_t seat = 0; seat < kMaxKarts; ++seat) {
+            out[seat] = drivers[seat].think(simulation.state(), seat, planTick);
+        }
+    };
+    const auto untimedAdvance = [&] {
+        refill.apply(simulation.state());
+        think(inputs, simulation.state().tick);
+        events.clear();
+        simulation.advance(inputs, events);
+    };
+
+    for (int t = 0; t < warmupTicks; ++t) {
+        untimedAdvance();
+    }
+
+    RowResult result;
+    result.row = row;
+    result.ticks = ticks;
+    result.replays = replays;
+    std::vector<double> step;
+    step.reserve(static_cast<std::size_t>(ticks));
+#ifdef KR_SIM_PHASE_TIMERS
+    std::vector<std::vector<double>> phaseTimes(kPhaseNames.size() + 1);
+    std::array<int64_t, kPhaseNames.size()> nanos{};
+#endif
+    for (int t = 0; t < ticks; ++t) {
+        refill.apply(simulation.state());
+        think(inputs, simulation.state().tick);
+        events.clear();
+        const Clock::time_point start = Clock::now();
+        simulation.advance(inputs, events);
+        const double us = microseconds(Clock::now() - start);
+        step.push_back(us);
+#ifdef KR_SIM_PHASE_TIMERS
+        if (phases) {
+            copyLastStepPhaseNanos(nanos);
+            for (std::size_t p = 0; p < nanos.size(); ++p) {
+                phaseTimes[p].push_back(static_cast<double>(nanos[p]) / 1000.0);
+            }
+            phaseTimes.back().push_back(us - static_cast<double>(nanos.back()) / 1000.0);
+        }
+#endif
+    }
+    // The scene the next advance would have been timed on: a bouncer that fell in the last tick is back, and anything
+    // else that went (a mine that a kart set off) still counts as gone.
+    refill.apply(simulation.state());
+    result.liveEntitiesEnd = simulation.state().entityCount;
+
+    // Corrections: a snapshot at an even tick, then restore and replay 19 ticks, with the inputs drawn beforehand.
+    std::vector<double> replay;
+    replay.reserve(static_cast<std::size_t>(replays));
+    std::array<SeatInputs, kReplayTicks> replayInputs{};
+    for (int r = 0; r < replays; ++r) {
+        if (simulation.state().tick % kQuantizeEveryTicks != 0) {
+            untimedAdvance();
+        }
+        refill.apply(simulation.state());
+        const QuantizedWorld snapshot = simulation.quantizeNow();
+        for (std::size_t i = 0; i < replayInputs.size(); ++i) {
+            think(replayInputs[i], snapshot.tick + static_cast<Tick>(i));
+        }
+        const Clock::time_point start = Clock::now();
+        simulation.restore(snapshot);
+        for (const SeatInputs& tickInputs : replayInputs) {
+            events.clear();
+            simulation.advance(tickInputs, events);
+        }
+        replay.push_back(microseconds(Clock::now() - start));
+        for (int i = 0; i < kTicksBetweenReplays; ++i) {
+            untimedAdvance();
+        }
+    }
+
+    result.refills = refill.refills();
+    result.step = summarise(std::move(step));
+    result.replay = summarise(std::move(replay));
+#ifdef KR_SIM_PHASE_TIMERS
+    if (phases) {
+        for (std::vector<double>& times : phaseTimes) {
+            result.phases.push_back(summarise(std::move(times)));
+        }
+    }
+#else
+    static_cast<void>(phases);
+#endif
+    return result;
+}
+
+// ---- the JSON ------------------------------------------------------------------------------------------------------
+
+// A time in microseconds with two decimals, from std::to_chars: the same text on Linux and MinGW (never printf's %f).
+void appendMicroseconds(std::string& out, double us)
+{
+    std::array<char, 64> text{};
+    const auto [end, error] = std::to_chars(text.data(), text.data() + text.size(), us, std::chars_format::fixed, 2);
+    out.append(text.data(), error == std::errc{} ? end : text.data());
+}
+
+void appendStats(std::string& out, std::string_view name, const Stats& s, bool timed)
+{
+    out += '"';
+    out += name;
+    out += "\": ";
+    if (!timed) {
+        out += "null";
+        return;
+    }
+    const std::array<std::pair<std::string_view, double>, 5> fields{
+        {{"mean", s.mean}, {"p50", s.p50}, {"p95", s.p95}, {"p99", s.p99}, {"max", s.max}}};
+    out += '{';
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        out += i == 0 ? "\"" : ", \"";
+        out += fields[i].first;
+        out += "\": ";
+        appendMicroseconds(out, fields[i].second);
+    }
+    out += '}';
+}
+
+#ifdef KR_SIM_PHASE_TIMERS
+// Each part's mean and p95: the means add up to the step's, the p95s do not.
+void appendPhases(std::string& out, const std::vector<Stats>& phases, bool timed)
+{
+    out += ",\n     \"phases_us\": {";
+    for (std::size_t p = 0; p < phases.size(); ++p) {
+        out += p == 0 ? "\"" : ", \"";
+        out += p < kPhaseNames.size() ? kPhaseNames[p] : "advance_other";
+        out += "\": ";
+        if (!timed) {
+            out += "null";
+            continue;
+        }
+        out += "{\"mean\": ";
+        appendMicroseconds(out, phases[p].mean);
+        out += ", \"p95\": ";
+        appendMicroseconds(out, phases[p].p95);
+        out += '}';
+    }
+    out += '}';
+}
+#endif
+
+[[nodiscard]] std::string toJson(const std::vector<RowResult>& results, bool smoke)
+{
+    const bool timed = !smoke;
+    std::string out = "{\n  \"note\": \"single thread; valid only on a quiet machine, pinned to one core; times in "
+                      "microseconds\",\n  \"version\": \"" +
+                      core::versionLine() + "\",\n";
+#ifdef KR_SIM_PHASE_TIMERS
+    out += "  \"phase_timers\": true,\n";
+#else
+    out += "  \"phase_timers\": false,\n";
+#endif
+    out += timed ? "  \"smoke\": false,\n" : "  \"smoke\": true,\n";
+    out += "  \"budgets_us\": {\"step_typical\": " + std::to_string(kStepTypicalBudgetUs) +
+           ", \"step_worst\": " + std::to_string(kStepWorstBudgetUs) +
+           ", \"replay19\": " + std::to_string(kReplayBudgetUs) + "},\n  \"results\": [\n";
+    for (std::size_t r = 0; r < results.size(); ++r) {
+        const RowResult& result = results[r];
+        out += "    {\"config\": \"" + std::string(result.row.name) + "\", \"site\": \"" +
+               (result.row.site == Site::Open ? "open" : "deck") + "\", \"karts\": " + std::to_string(kMaxKarts) +
+               ", \"entities\": " + std::to_string(result.row.entities) +
+               ", \"stress\": " + (result.row.stress ? "true" : "false") +
+               ",\n     \"live_entities_end\": " + std::to_string(result.liveEntitiesEnd) +
+               ", \"refills\": " + std::to_string(result.refills) + ", \"ticks\": " + std::to_string(result.ticks) +
+               ", \"replays\": " + std::to_string(result.replays) + ",\n     ";
+        appendStats(out, "step_us", result.step, timed);
+        out += ",\n     ";
+        appendStats(out, "replay19_us", result.replay, timed);
+#ifdef KR_SIM_PHASE_TIMERS
+        if (!result.phases.empty()) {
+            appendPhases(out, result.phases, timed);
+        }
+#endif
+        out += r + 1 < results.size() ? "\n    },\n" : "\n    }\n";
+    }
+    out += "  ]\n}\n";
+    return out;
+}
+
+} // namespace
+
+int runSimBench(std::span<const std::string_view> args)
+{
+    Options options;
+    if (!parse(args, options)) {
+        return 2;
+    }
+    const std::vector<Row> rows = selectRows(options);
+    if (rows.empty()) {
+        KR_LOG_ERROR("--bench-sim: no row matches the selection (the stress row is deck/64 only)");
+        return 2;
+    }
+    const int warmupTicks = options.smoke ? kSmokeWarmupTicks : kWarmupTicks;
+    const int ticks = options.ticks.value_or(options.smoke ? kSmokeTicks : kTimedTicks);
+    const int replays = options.replays.value_or(options.smoke ? kSmokeReplays : kTimedReplays);
+    if (!options.smoke) {
+        std::fputs("--bench-sim: the timings are valid only on a quiet machine, pinned to one core\n", stderr);
+    }
+
+    // One world for every row, built here on the calling thread, which runs them all (ADR-002 rule 6).
+    const auto world = std::make_shared<const PhysicsWorld>(provingGrounds(), HandlingDef{});
+    std::vector<RowResult> results;
+    bool allLive = true;
+    for (const Row& row : rows) {
+        results.push_back(runRow(world, row, warmupTicks, ticks, replays, options.phases));
+        const uint32_t live = results.back().liveEntitiesEnd;
+        if (!row.stress && live != static_cast<uint32_t>(row.entities)) {
+            KR_LOG_ERROR("--bench-sim: %.*s ended with %u live entities, not %d", static_cast<int>(row.name.size()),
+                         row.name.data(), static_cast<unsigned>(live), row.entities);
+            allLive = false;
+        }
+    }
+    const std::string json = toJson(results, options.smoke);
+    if (std::fwrite(json.data(), 1, json.size(), stdout) != json.size()) {
+        KR_LOG_ERROR("--bench-sim: cannot write the JSON to standard output");
+        return 1;
+    }
+    return allLive ? 0 : 1;
 }
 
 } // namespace kr::sim

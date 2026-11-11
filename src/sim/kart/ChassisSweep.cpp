@@ -83,6 +83,17 @@ class ArenaSweeper final : public ChassisSweeper {
     {
         assert(core::simFpStateActive());
         SweepResult result;
+        // No body anywhere near the move (most ticks of a kart on its wheels, and most separations): every cast and
+        // overlap below would find nothing, so the answer is what they give then, to the bit: the whole move, unless it
+        // is too short or not finite (castAndSlide's first test), and no contacts. ADR-003's first cost lever.
+        if (!world_.mayTouchBodies(QueryShape::Chassis, rotation, from, displacement)) {
+            result.position = from;
+            const float len = core::length(displacement);
+            if (std::isfinite(len) && len >= kMinMove) {
+                result.position += displacement;
+            }
+            return result;
+        }
         ContactPlanes planes;
         HitList hits;
         core::Vec3 position = from;

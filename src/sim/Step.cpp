@@ -10,10 +10,55 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#ifdef KR_SIM_PHASE_TIMERS
+#include <algorithm>
+#include <chrono>
+#include <span>
+#endif
 
 namespace kr::sim {
 
 namespace {
+
+// The parts of stepWorld that a profiling build times (the CMake option KR_SIM_PHASE_TIMERS, off by default; Task 23):
+// phases 1-2, 3, 4, 5 and 6, the events' sort, and the whole call. SimBench.cpp's kPhaseNames names them in this
+// order: the link checks only how many there are, so a reordering here must reorder that list too.
+enum class Part : std::size_t { Drive, Sweep, Contacts, Entities, Timers, Sort, Whole, Count };
+
+#ifdef KR_SIM_PHASE_TIMERS
+constexpr std::size_t kPartCount = static_cast<std::size_t>(Part::Count);
+// This thread's latest stepWorld, in nanoseconds. Constant-initialised, so no static initialiser runs for it, and one
+// per thread, so that a server thread and a client stepping at once do not share it.
+thread_local constinit std::array<int64_t, kPartCount> tLastStepNanos{};
+#endif
+
+// Reads the clock between the parts of one stepWorld in a profiling build, and is empty, and free, in any other. It
+// writes nothing but this thread's timings, so it changes no result.
+class PartClock {
+  public:
+#ifdef KR_SIM_PHASE_TIMERS
+    PartClock() = default;
+    PartClock(const PartClock&) = delete;
+    PartClock& operator=(const PartClock&) = delete;
+    ~PartClock() { tLastStepNanos[static_cast<std::size_t>(Part::Whole)] = nanos(Clock::now() - start_); }
+
+    // The time since the previous lap, or since the start, is `part`'s.
+    void lap(Part part)
+    {
+        const Clock::time_point now = Clock::now();
+        tLastStepNanos[static_cast<std::size_t>(part)] = nanos(now - last_);
+        last_ = now;
+    }
+
+  private:
+    using Clock = std::chrono::steady_clock;
+    static int64_t nanos(Clock::duration d) { return std::chrono::duration_cast<std::chrono::nanoseconds>(d).count(); }
+    Clock::time_point start_ = Clock::now();
+    Clock::time_point last_ = start_;
+#else
+    void lap(Part /*part*/) {}
+#endif
+};
 
 // The four wheel bits of KartState::flags: a wheel in contact. kGrounded needs two of them.
 constexpr uint8_t kWheelBits = kWheel0 | kWheel1 | kWheel2 | kWheel3;
@@ -95,9 +140,18 @@ void placeAtSpawn(KartState& k, const HandlingDef& h, const SpawnPoint& s)
     placeKart(k, h, position, s.yawRad, 0.0f);
 }
 
+#ifdef KR_SIM_PHASE_TIMERS
+// Declared again, with no header, in SimBench.cpp, its one reader: only a profiling build has it.
+void copyLastStepPhaseNanos(std::span<int64_t, kPartCount> out)
+{
+    std::copy(tLastStepNanos.begin(), tLastStepNanos.end(), out.begin());
+}
+#endif
+
 void stepWorld(const StepContext& ctx, WorldState& w, std::span<const InputCmd, kMaxKarts> inputs, EventBuffer& events,
                StepDiagnostics* diag)
 {
+    PartClock clock; // first, so that the whole call is timed, its MXCSR guard included
     const core::ScopedSimFpState fpState;
     StepDiagnostics localDiag;
     StepDiagnostics& counters = diag != nullptr ? *diag : localDiag;
@@ -115,24 +169,30 @@ void stepWorld(const StepContext& ctx, WorldState& w, std::span<const InputCmd, 
             scratch[seat] = idleScratch(kart);
         }
     }
+    clock.lap(Part::Drive);
     // Phase 3.
     for (std::size_t seat = 0; seat < w.karts.size(); ++seat) {
         if (isLive(w.karts[seat])) {
             applyArenaSweep(ctx.sweeper, ctx.handling, w.karts[seat], scratch[seat], counters);
         }
     }
+    clock.lap(Part::Sweep);
     // Phase 4 pushes its bump events before phase 5's, so when the buffer overflows it is the entity events that are
     // dropped, and the same ones on every peer.
     resolveKartContacts(ctx.handling, w, scratch, ctx.sweeper, events, counters);
+    clock.lap(Part::Contacts);
     // Phase 5: the presses of this tick fire first, so a rocket is stepped in the tick it is fired.
     fireTestLaunchers(w, inputs, events);
     stepEntities(ctx.world, ctx.handling, w, scratch, events, counters);
+    clock.lap(Part::Entities);
     // Phase 6.
     tickTimers(w);
     replaceFallenKarts(ctx, w);
+    clock.lap(Part::Timers);
 
     events.sortCanonical();
     ++w.tick;
+    clock.lap(Part::Sort);
 }
 
 } // namespace kr::sim

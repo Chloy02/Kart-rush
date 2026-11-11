@@ -86,10 +86,31 @@ class PhysicsWorld {
     // other than the owner's) the sphere is made for the one query, which gives the same answer, only slower.
     void castSphere(float radius, core::Vec3 pos, core::Vec3 displacement, HitList& out) const;
 
+    // A wheel probe: castShape(QueryShape::Wheel, no rotation, from, displacement, backFaces = false), of whose hits a
+    // probe reads at most the first (ADR-003's third cost lever, "cheaper probes on flat ground", Task 23). Where the
+    // only thing the sphere can meet on its way down is one horizontal plane, the top of a flat grid of the arena that
+    // nothing else of its mesh rises above, with no other body near, the first hit is computed as the sphere meeting
+    // that plane and is the only one listed: its fraction, the plane's normal (straight up), the plane's body, and
+    // subShape 0, since no triangle was asked. Jolt's cast converges on the same contact: on a plane at height 0 its
+    // fraction is nearly always the same to the bit (not always where the contact falls on a triangle's edge), and on
+    // a raised plane it can differ in the last few bits. Anywhere else, and whenever the sphere starts within a
+    // millimetre of the plane (where Jolt's rule for a cast that starts touching applies), the answer is castShape's,
+    // in full. Which of the two it is depends only on the question and the arena: the answer is the same on every
+    // thread, and whatever the world was asked before.
+    void castWheelProbe(core::Vec3 from, core::Vec3 displacement, HitList& out) const;
+
     // The overlaps of `s` at (rot, pos): up to the 48 deepest (ties: lower body, then lower subShape), stored by
     // (body, subShape) so that no order of discovery shows. `overflow` counts the shallower ones left out. Internal
     // edges between a mesh's triangles are removed, so a flat floor does not push back along its seams.
     void collideShape(QueryShape s, core::Quat rot, core::Vec3 pos, bool backFaces, HitList& out) const;
+
+    // Whether `s`, posed at (rot, from) and moved along `displacement`, can meet any body at all. It is false only when
+    // no body's box comes within a centimetre of the box the shape sweeps through, both ends included, and then a
+    // castShape along that move and a collideShape at either end of it find nothing: the broadphase those queries
+    // start with finds no body for them. A caller may then skip them and take their answer, no hits, as given
+    // (ADR-003's "skip sweep work when there is no contact", Task 23). It asks the broadphase only, so it is cheap. A
+    // NaN or an infinity in the question gives true, so that the queries themselves decide.
+    [[nodiscard]] bool mayTouchBodies(QueryShape s, core::Quat rot, core::Vec3 from, core::Vec3 displacement) const;
 
     // The deepest overlap of the chassis over every triangle it touches, 0 if it touches none. It does not remove
     // internal edges, so it can serve as a measurement independent of collideShape (tests and tools).
@@ -101,9 +122,17 @@ class PhysicsWorld {
     // The arena's spawn table, for kill-height respawns (Task 16).
     [[nodiscard]] const std::array<SpawnPoint, kMaxKarts>& spawns() const;
 
-    // Diagnostic: an FNV-1a hash of (body, subShape) over every hit of every query, in the order Jolt found them,
-    // before any sorting. Tests compare it between a world and its perturbed twin to show that the order did differ.
+    // Diagnostic: an FNV-1a hash of (body, subShape) over every hit Jolt's narrow phase hands to a query, in the order
+    // it hands them over, before any sorting, on the owner's thread. A query that asks Jolt nothing adds nothing (a
+    // sweep that mayTouchBodies lets the sweeper skip, a probe answered by its plane), and a query served by a region
+    // meets its bodies in the region's order. Tests compare it between a world and its perturbed twin to show that the
+    // order did differ.
     [[nodiscard]] uint64_t rawArrivalOrderHash() const;
+
+    // Diagnostic: how many times the bodies near an owner's query were more than a region holds, so that the query
+    // asked the broadphase itself (Task 23's second lever). It never changes an answer; tests read it to show that
+    // such a query was really asked.
+    [[nodiscard]] uint64_t regionOverflows() const;
 
     // How many queries came from a thread other than the owner's: always 0 in a correct program.
     [[nodiscard]] uint64_t ownerThreadViolations() const;

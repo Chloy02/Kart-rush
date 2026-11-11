@@ -122,12 +122,14 @@ struct Probe {
 // something that is not ground. Whatever overlap the rail of a bridge gives a wheel on top of it is thereby ignored:
 // that hit once rolled S1's kart through 102 degrees. The first hit that is left decides.
 //
-// backFaces is off: a wheel sees a surface only from the side its normal faces.
+// backFaces is off: a wheel sees a surface only from the side its normal faces. castWheelProbe is that cast, answered
+// without Jolt over flat ground (ADR-003's third cost lever): this loop reads its first hits only, which is all that
+// answer lists.
 [[nodiscard]] Probe probeWheel(const PhysicsWorld& world, const HandlingDef& h, Vec3 hardpoint, Vec3 up, HitList& hits,
                                StepDiagnostics& diag)
 {
     const float castLength = h.restLength + h.probeExtra;
-    world.castShape(QueryShape::Wheel, Quat{}, hardpoint, up * -castLength, false, hits);
+    world.castWheelProbe(hardpoint, up * -castLength, hits);
     diag.hitOverflow += static_cast<uint32_t>(hits.overflow);
     Probe probe;
     for (int i = 0; i < hits.count; ++i) {

@@ -437,8 +437,8 @@ TEST_CASE("golden: the order a pair of karts is sorted in is pinned by the hashe
     // Generated once, natively, by this case's own computation: the constants are what the pairs hash to on Linux. A
     // changed key order in phase 4 moves them; so does any deliberate change to the arithmetic (ADR-002), and then the
     // new values are the ones printed below.
-    constexpr uint64_t kExpectedAtCheckedPairs = 0xe576292dcc19f52aULL;
-    constexpr uint64_t kExpectedAtEnd = 0x57bd3fdfaa15e4c4ULL;
+    constexpr uint64_t kExpectedAtCheckedPairs = 0x1b877ee7e5295bd1ULL;
+    constexpr uint64_t kExpectedAtEnd = 0x89e071581a228693ULL;
     const PairOrdering computed = pairOrderingHashes();
     INFO("computed here: after " << kCheckedPairs << " pairs " << hex16(computed.atCheckedPairs) << ", after "
                                  << kOrderedPairs << " pairs " << hex16(computed.atEnd));

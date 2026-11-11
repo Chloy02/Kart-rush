@@ -15,11 +15,15 @@
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Geometry/IndexedTriangle.h>
+#include <Jolt/Geometry/RayAABox.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollector.h>
+#include <Jolt/Physics/Collision/InternalEdgeRemovingCollector.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -29,13 +33,16 @@
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/TransformedShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <limits>
 #include <span>
 #include <thread>
 #include <utility>
@@ -53,6 +60,58 @@ namespace {
 constexpr JPH::ObjectLayer kLayerStatic = 0;
 constexpr unsigned int kMaxBodies = 1024; // the arena's bodies, and the decoys of a perturbed build
 constexpr int kSphereCacheSize = 8;
+// m: how far beyond the swept box mayTouchBodies still looks. The queries it stands in for compute their own boxes,
+// at the end pose too, so theirs differ from its box by rounding, which at the arena's scale is well under 0.1 mm.
+// The margin is absolute, and so is kRegionPad's. They also cover Jolt's cast running on to 1 + FLT_EPSILON of the
+// move, an overshoot of FLT_EPSILON x |move| that reaches 1 cm only for a move of about 80 km: a kart moves under 2 m
+// a tick, so levers 1 and 2 stay exact for every move the simulation makes.
+constexpr float kMayTouchMargin = 0.01f;
+
+// The broadphase's answer to "is any body here?": the first body found ends the walk.
+class AnyBodyCollector final : public JPH::CollideShapeBodyCollector {
+  public:
+    void AddHit(const JPH::BodyID&) override
+    {
+        found = true;
+        ForceEarlyOut();
+    }
+    bool found = false;
+};
+
+// ADR-003's second cost lever (Task 23): a kart's queries in one tick, and in the next few, ask the broadphase about
+// the same few metres, so the bodies there are gathered once into a region and each query then tests only those. A
+// query is served by a region only if the region's box holds the query's own broadphase box grown by kRegionPad, so the
+// region holds every body the broadphase would have found for it.
+constexpr int kRegionBodies = 16;    // a region near more bodies than this is not kept, and its queries go the long way
+constexpr int kRegions = 16;         // two per kart
+constexpr float kRegionReach = 2.5f; // m: how far a region reaches beyond the query box it was gathered for
+constexpr float kRegionPad = 0.01f;  // m: rounding headroom, as kMayTouchMargin
+
+// The bodies whose boxes meet `box`, in the order the broadphase's tree walk handed them over.
+struct BodyRegion {
+    JPH::AABox box;
+    std::array<JPH::BodyID, kRegionBodies> bodies{};
+    int count = 0;
+    uint64_t lastUse = 0; // 0: empty
+};
+
+class RegionCollector final : public JPH::CollideShapeBodyCollector {
+  public:
+    explicit RegionCollector(BodyRegion& region) : region_(region) {}
+    void AddHit(const JPH::BodyID& id) override
+    {
+        if (region_.count == kRegionBodies) {
+            full = true;
+            ForceEarlyOut();
+            return;
+        }
+        region_.bodies[static_cast<size_t>(region_.count++)] = id;
+    }
+    bool full = false;
+
+  private:
+    BodyRegion& region_;
+};
 
 class SingleBroadPhaseLayer final : public JPH::BroadPhaseLayerInterface {
   public:
@@ -255,12 +314,30 @@ float densePatchNoise(float x, float z)
     return (static_cast<float>(h & 0xFFFFu) / 65535.0f - 0.5f) * 0.03f;
 }
 
+// ADR-003's third cost lever (Task 23): an area of the arena where a wheel probe can meet one horizontal plane and
+// nothing else of its body, so castWheelProbe may answer it as a sphere meeting a plane. Most of a probe's cost is
+// Jolt's GJK cast against every triangle of the mesh-tree leaves it touches, nearly all of them missed.
+struct FlatArea {
+    uint32_t body = 0;       // the BodyID's index and sequence number, as QueryHit::body
+    float x0, z0, x1, z1, y; // the area in the ground plane, and the plane's height as Jolt stores its vertices
+    std::vector<Rect> holes; // grown by a cell, since a hole leaves open every cell whose centre it holds
+
+    // Whether the ground rectangle lies inside the area, clear of its holes.
+    [[nodiscard]] bool holds(const Rect& r) const
+    {
+        return r.x0 >= x0 && r.x1 <= x1 && r.z0 >= z0 && r.z1 <= z1 && std::ranges::none_of(holes, [&r](const Rect& h) {
+                   return r.x1 > h.x0 && r.x0 < h.x1 && r.z1 > h.z0 && r.z0 < h.z1;
+               });
+    }
+};
+
 class MeshBuilder {
   public:
     // S1's grid(): nu x nv quads from the origin along du and dv, two triangles each, split alternately so no diagonal
     // runs one way across the grid. Triangles are wound so that their front face points along g.normal.
     void addGrid(const Grid& g)
     {
+        noteIfFlat(g);
         const int stride = g.nu + 1;
         std::vector<core::Vec3> pts(static_cast<size_t>(stride * (g.nv + 1)));
         Lcg rng{g.seed};
@@ -281,6 +358,7 @@ class MeshBuilder {
         const auto base = static_cast<uint32_t>(verts_.size());
         for (const core::Vec3& p : pts) {
             verts_.push_back(JPH::Float3(p.x, p.y, p.z));
+            top_ = std::max(top_, p.y);
         }
         const auto index = [&](int i, int j) { return static_cast<uint32_t>(j * stride + i); };
         for (int j = 0; j < g.nv; ++j) {
@@ -310,6 +388,46 @@ class MeshBuilder {
         return result.Get();
     }
 
+    // The flat grids of the built mesh `shape` (at the origin, unrotated) that are its top: nothing of the mesh rises
+    // above them. Each takes the height Jolt stores its vertices at, which its quantisation against the mesh's bounds
+    // may round, and is kept only if every triangle in its plane has that one height.
+    [[nodiscard]] std::vector<FlatArea> flatAreas(const JPH::Shape& shape) const
+    {
+        constexpr float kInPlane = 0.005f; // m: a triangle whose corners are all this close lies in the plane
+        std::vector<FlatArea> kept;
+        for (FlatArea area : flats_) {
+            if (area.y < top_) {
+                continue;
+            }
+            JPH::Shape::GetTrianglesContext context;
+            shape.GetTrianglesStart(context,
+                                    JPH::AABox(JPH::Vec3(area.x0, area.y - kInPlane, area.z0),
+                                               JPH::Vec3(area.x1, area.y + kInPlane, area.z1)),
+                                    JPH::Vec3::sZero(), JPH::Quat::sIdentity(), JPH::Vec3::sOne());
+            constexpr int kBatch = JPH::Shape::cGetTrianglesMinTrianglesRequested;
+            std::array<JPH::Float3, 3 * kBatch> corners;
+            std::vector<float> heights;
+            for (;;) {
+                const int n = shape.GetTrianglesNext(context, kBatch, corners.data());
+                if (n == 0) {
+                    break;
+                }
+                for (size_t c = 0; c < static_cast<size_t>(3 * n); c += 3) {
+                    if (std::ranges::all_of(std::span{corners}.subspan(c, 3), [&area](const JPH::Float3& v) {
+                            return std::fabs(v.y - area.y) <= kInPlane;
+                        })) {
+                        heights.insert(heights.end(), {corners[c].y, corners[c + 1].y, corners[c + 2].y});
+                    }
+                }
+            }
+            if (!heights.empty() && std::ranges::all_of(heights, [&heights](float h) { return h == heights[0]; })) {
+                area.y = heights[0];
+                kept.push_back(std::move(area));
+            }
+        }
+        return kept;
+    }
+
   private:
     // Whether the centre of cell (i, j) lies strictly inside one of the grid's holes, in the ground plane.
     static bool inHole(const Grid& g, int i, int j)
@@ -330,8 +448,34 @@ class MeshBuilder {
         tris_.push_back(JPH::IndexedTriangle(base + a, base + b, base + c));
     }
 
+    // A grid facing straight up, with no height noise and its axes along x and z, is a plane (its jitter moves the
+    // vertices within it): a candidate for flatAreas.
+    void noteIfFlat(const Grid& g)
+    {
+        const bool alongXz = (g.du.z == 0.0f && g.dv.x == 0.0f) || (g.du.x == 0.0f && g.dv.z == 0.0f);
+        if (g.noise != HeightNoise::None || g.normal != core::Vec3{0.0f, 1.0f, 0.0f} || g.du.y != 0.0f ||
+            g.dv.y != 0.0f || !alongXz) {
+            return;
+        }
+        const core::Vec3 far = g.origin + g.du * static_cast<float>(g.nu) + g.dv * static_cast<float>(g.nv);
+        const float cell = std::max(core::length(g.du), core::length(g.dv));
+        FlatArea area{0,
+                      std::min(g.origin.x, far.x),
+                      std::min(g.origin.z, far.z),
+                      std::max(g.origin.x, far.x),
+                      std::max(g.origin.z, far.z),
+                      g.origin.y,
+                      {}};
+        for (const Rect& h : g.holes) {
+            area.holes.push_back(Rect{h.x0 - cell, h.z0 - cell, h.x1 + cell, h.z1 + cell});
+        }
+        flats_.push_back(std::move(area));
+    }
+
     JPH::VertexList verts_;
     JPH::IndexedTriangleList tris_;
+    std::vector<FlatArea> flats_;
+    float top_ = -std::numeric_limits<float>::infinity(); // the highest vertex
 };
 
 JPH::RefConst<JPH::Shape> boxShape(core::Vec3 halfExtents)
@@ -382,6 +526,7 @@ struct PhysicsWorld::Impl {
             new JPH::RotatedTranslatedShape(JPH::Vec3::sZero(), JPH::Quat(kRootHalf, 0.0f, 0.0f, kRootHalf),
                                             new JPH::CapsuleShape(handling.chassisHalfLen, handling.chassisRadius));
         wheel = new JPH::SphereShape(handling.wheelRadius);
+        wheelRadius = handling.wheelRadius;
 
         for (const ArenaPart& part : arena.parts) {
             std::visit([this](const auto& p) { addPart(p); }, part);
@@ -430,8 +575,10 @@ struct PhysicsWorld::Impl {
         return slot.shape.GetPtr();
     }
 
+    // `regional`: the kart's queries (castShape, collideShape) use the regions of lever 2; the entities' castSphere,
+    // spread over the arena, does not.
     void cast(const JPH::Shape* shape, core::Quat rot, core::Vec3 pos, core::Vec3 displacement, bool backFaces,
-              HitList& out, bool isOwner) const
+              HitList& out, bool isOwner, bool regional) const
     {
         clear(out);
         if (!isFinite(rot) || !isFinite(pos) || !isFinite(displacement)) {
@@ -449,6 +596,18 @@ struct PhysicsWorld::Impl {
         settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideOnlyWithActive;
         settings.mActiveEdgeMovementDirection = jDisplacement;
         SortedCastCollector collector(out, isOwner ? &rawHash : nullptr);
+        if (regional) {
+            // NarrowPhaseQuery::CastShape's broadphase box: the shape's start bounds, grown by the extra radius.
+            JPH::AABox bounds = shapeCast.mShapeWorldBounds;
+            bounds.ExpandBy(JPH::Vec3::sReplicate(settings.mExtraConvexRadius));
+            JPH::AABox swept = bounds;
+            swept.Translate(shapeCast.mDirection);
+            swept.Encapsulate(bounds);
+            if (const BodyRegion* region = regionHolding(swept, isOwner)) {
+                castInRegion(*region, bounds, shapeCast, settings, collector);
+                return;
+            }
+        }
         system->GetNarrowPhaseQuery().CastShape(shapeCast, settings, JPH::RVec3::sZero(), collector);
     }
 
@@ -469,12 +628,243 @@ struct PhysicsWorld::Impl {
         DeepestOverlapCollector collector(out, isOwner ? &rawHash : nullptr);
         const JPH::NarrowPhaseQuery& query = system->GetNarrowPhaseQuery();
         if (removeInternalEdges) {
-            query.CollideShapeWithInternalEdgeRemoval(shape, JPH::Vec3::sOne(), centreOfMass, settings,
-                                                      JPH::RVec3::sZero(), collector);
+            // NarrowPhaseQuery::CollideShape's broadphase box: the shape's bounds, grown by the separation distance.
+            JPH::AABox bounds = shape->GetWorldSpaceBounds(centreOfMass, JPH::Vec3::sOne());
+            bounds.ExpandBy(JPH::Vec3::sReplicate(settings.mMaxSeparationDistance));
+            if (const BodyRegion* region = regionHolding(bounds, isOwner)) {
+                collideInRegion(*region, bounds, shape, centreOfMass, settings, collector);
+            } else {
+                query.CollideShapeWithInternalEdgeRemoval(shape, JPH::Vec3::sOne(), centreOfMass, settings,
+                                                          JPH::RVec3::sZero(), collector);
+            }
         } else {
             query.CollideShape(shape, JPH::Vec3::sOne(), centreOfMass, settings, JPH::RVec3::sZero(), collector);
         }
         collector.finish();
+    }
+
+    // Lever 2: a kept region whose box holds `box` grown by kRegionPad, or one gathered now that reaches kRegionReach
+    // beyond it, replacing the least recently used. nullptr off the owner's thread (the regions are the owner's, as
+    // the sphere cache is) and when more bodies are near than a region holds: then the query takes the long way.
+    const BodyRegion* regionHolding(const JPH::AABox& box, bool isOwner) const
+    {
+        if (!isOwner) {
+            return nullptr;
+        }
+        JPH::AABox wanted = box;
+        wanted.ExpandBy(JPH::Vec3::sReplicate(kRegionPad));
+        ++regionClock;
+        // The last region served is checked first: a kart's queries come in a run.
+        if (BodyRegion& last = regions[lastRegion]; last.lastUse != 0 && last.box.Contains(wanted)) {
+            last.lastUse = regionClock;
+            return &last;
+        }
+        size_t oldest = 0;
+        for (size_t i = 0; i < regions.size(); ++i) {
+            if (regions[i].lastUse != 0 && regions[i].box.Contains(wanted)) {
+                regions[i].lastUse = regionClock;
+                lastRegion = i;
+                return &regions[i];
+            }
+            if (regions[i].lastUse < regions[oldest].lastUse) {
+                oldest = i;
+            }
+        }
+        BodyRegion& fresh = regions[oldest];
+        fresh.box = wanted;
+        fresh.box.ExpandBy(JPH::Vec3::sReplicate(kRegionReach));
+        fresh.count = 0;
+        RegionCollector collector(fresh);
+        system->GetBroadPhaseQuery().CollideAABox(fresh.box, collector);
+        fresh.lastUse = collector.full ? 0 : regionClock;
+        lastRegion = oldest;
+        if (collector.full) {
+            ++regionOverflowCount;
+            return nullptr;
+        }
+        return &fresh;
+    }
+
+    // NarrowPhaseQuery::CastShape over a region's bodies. A body is narrow-phased exactly when QuadTree::CastAABox
+    // would have handed it on: the ray from the centre of the broadphase box `bounds`, along the move, meets the body's
+    // box grown by the half extents of `bounds` nearer than the collector's early-out (the quadtree's own test, one
+    // child at a time; a node's box holds its children's, so the leaf's test decides). Then it is narrow-phased as that
+    // query does it, so every hit is the same. Only the order the bodies come in differs, which the sorted collector
+    // hides and the raw arrival hash shows.
+    void castInRegion(const BodyRegion& region, const JPH::AABox& bounds, const JPH::RShapeCast& cast,
+                      const JPH::ShapeCastSettings& settings, JPH::CastShapeCollector& collector) const
+    {
+        const JPH::Vec3 origin = bounds.GetCenter();
+        const JPH::Vec3 extent = bounds.GetExtent();
+        const JPH::RayInvDirection invDirection(cast.mDirection);
+        for (int i = 0; i < region.count; ++i) {
+            const JPH::BodyLockRead lock(system->GetBodyLockInterfaceNoLock(), region.bodies[static_cast<size_t>(i)]);
+            if (!lock.SucceededAndIsInBroadPhase()) {
+                continue;
+            }
+            const JPH::Body& body = lock.GetBody();
+            const JPH::AABox& b = body.GetWorldSpaceBounds();
+            if (!(JPH::RayAABox(origin, invDirection, b.mMin - extent, b.mMax + extent) <
+                  collector.GetPositiveEarlyOutFraction())) {
+                continue;
+            }
+            const JPH::TransformedShape shape = body.GetTransformedShape();
+            collector.OnBody(body);
+            shape.CastShape(cast, settings, JPH::RVec3::sZero(), collector);
+            collector.OnBodyEnd();
+        }
+    }
+
+    // NarrowPhaseQuery::CollideShapeWithInternalEdgeRemoval over a region's bodies: the bodies whose boxes overlap the
+    // broadphase box `bounds` (QuadTree::CollideAABox's test), each narrow-phased through the edge-removing wrapper
+    // with that query's settings, one body at a time, as the wrapper flushes per body.
+    void collideInRegion(const BodyRegion& region, const JPH::AABox& bounds, const JPH::Shape* shape,
+                         const JPH::RMat44& centreOfMass, const JPH::CollideShapeSettings& base,
+                         JPH::CollideShapeCollector& collector) const
+    {
+        JPH::CollideShapeSettings settings = base;
+        settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideWithAll;
+        settings.mCollectFacesMode = JPH::ECollectFacesMode::CollectFaces;
+        JPH::InternalEdgeRemovingCollector wrapper(collector, settings.mInternalEdgeRemovalVertexToleranceSq);
+        for (int i = 0; i < region.count; ++i) {
+            const JPH::BodyLockRead lock(system->GetBodyLockInterfaceNoLock(), region.bodies[static_cast<size_t>(i)]);
+            if (!lock.SucceededAndIsInBroadPhase() || !lock.GetBody().GetWorldSpaceBounds().Overlaps(bounds)) {
+                continue;
+            }
+            const JPH::Body& body = lock.GetBody();
+            const JPH::TransformedShape bodyShape = body.GetTransformedShape();
+            wrapper.OnBody(body);
+            bodyShape.CollideShape(shape, JPH::Vec3::sOne(), centreOfMass, settings, JPH::RVec3::sZero(), wrapper);
+            wrapper.OnBodyEnd();
+        }
+    }
+
+    // The bodies whose boxes meet `box`, counted up to two, and the one there is when there is just one. It is a pure
+    // function of `box` and the static world, whatever the thread and whatever the world was asked before: the
+    // candidates come from the owner's region (lever 2) when one holds `box`, and from the broadphase itself otherwise
+    // (another thread, or more bodies near than a region holds), asked for `box` grown by kRegionPad. Both candidate
+    // sets hold every body whose box meets `box`, so the one predicate applied to each, GetWorldSpaceBounds().Overlaps
+    // (box), finds the same bodies by construction; the pad keeps the broadphase's closed comparisons from deciding a
+    // tie. Off the region, bodies are read through the locking interface, as every query from another thread is.
+    struct BodiesMeeting {
+        int count = 0;
+        uint32_t only = 0; // the BodyID's index and sequence number, when count is 1
+    };
+
+    // bodiesMeeting's one predicate, applied to a candidate.
+    static void noteIfMeeting(const JPH::Body& body, const JPH::AABox& box, BodiesMeeting& meeting)
+    {
+        if (body.GetWorldSpaceBounds().Overlaps(box)) {
+            meeting.only = body.GetID().GetIndexAndSequenceNumber();
+            ++meeting.count;
+        }
+    }
+
+    BodiesMeeting bodiesMeeting(const JPH::AABox& box, bool isOwner) const
+    {
+        BodiesMeeting meeting;
+        if (const BodyRegion* region = regionHolding(box, isOwner)) {
+            for (int i = 0; i < region->count && meeting.count < 2; ++i) {
+                const JPH::BodyLockRead lock(system->GetBodyLockInterfaceNoLock(),
+                                             region->bodies[static_cast<size_t>(i)]);
+                if (lock.SucceededAndIsInBroadPhase()) {
+                    noteIfMeeting(lock.GetBody(), box, meeting);
+                }
+            }
+            return meeting;
+        }
+        class Candidates final : public JPH::CollideShapeBodyCollector {
+          public:
+            Candidates(const JPH::BodyLockInterface& locks, const JPH::AABox& box, BodiesMeeting& meeting)
+                : locks_(locks), box_(box), meeting_(meeting)
+            {
+            }
+            void AddHit(const JPH::BodyID& id) override
+            {
+                const JPH::BodyLockRead lock(locks_, id);
+                if (lock.SucceededAndIsInBroadPhase()) {
+                    noteIfMeeting(lock.GetBody(), box_, meeting_);
+                }
+                if (meeting_.count >= 2) {
+                    ForceEarlyOut();
+                }
+            }
+
+          private:
+            const JPH::BodyLockInterface& locks_;
+            const JPH::AABox& box_;
+            BodiesMeeting& meeting_;
+        };
+        JPH::AABox asked = box;
+        asked.ExpandBy(JPH::Vec3::sReplicate(kRegionPad));
+        Candidates candidates(system->GetBodyLockInterface(), box, meeting);
+        system->GetBroadPhaseQuery().CollideAABox(asked, candidates);
+        return meeting;
+    }
+
+    // Lever 3: castWheelProbe's answer over a flat area, or false when castShape must answer. The sphere's swept box,
+    // with kRegionPad to spare, may meet one body only, and that body's flat area must hold the box's ground footprint
+    // with kFlatInset to spare, so that no edge, side, hole or other body is within reach. The sphere must start more
+    // than kFlatClearance above the plane: nearer, Jolt's rule for a cast that starts touching decides. Then the first
+    // hit is where the sphere's lowest point reaches the plane. Every step is a function of the question and the static
+    // world (bodiesMeeting), so the answer is the same on every thread and whatever was asked before.
+    bool flatProbe(core::Vec3 from, core::Vec3 displacement, HitList& out, bool isOwner) const
+    {
+        constexpr float kFlatInset = 0.05f;      // m
+        constexpr float kFlatClearance = 0.001f; // m: ten times Jolt's collision tolerance
+        if (!(displacement.y < 0.0f) || !isFinite(from) || !isFinite(displacement)) {
+            return false;
+        }
+        const float r = wheelRadius;
+        const core::Vec3 to = from + displacement;
+        JPH::AABox swept(JPH::Vec3(std::min(from.x, to.x) - r, to.y - r, std::min(from.z, to.z) - r),
+                         JPH::Vec3(std::max(from.x, to.x) + r, from.y + r, std::max(from.z, to.z) + r));
+        swept.ExpandBy(JPH::Vec3::sReplicate(kRegionPad));
+        const BodiesMeeting meeting = bodiesMeeting(swept, isOwner);
+        if (meeting.count != 1) {
+            return false;
+        }
+        const uint32_t onlyBody = meeting.only;
+        const Rect footprint{swept.mMin.GetX() - kFlatInset, swept.mMin.GetZ() - kFlatInset,
+                             swept.mMax.GetX() + kFlatInset, swept.mMax.GetZ() + kFlatInset};
+        const auto area = std::ranges::find_if(
+            flatAreas, [&](const FlatArea& a) { return a.body == onlyBody && a.holds(footprint); });
+        if (area == flatAreas.end() || !(from.y - r - area->y > kFlatClearance)) {
+            return false;
+        }
+        clear(out);
+        const float fraction = (from.y - r - area->y) / -displacement.y;
+        if (fraction <= 1.0f) {
+            QueryHit& hit = out.hits[0];
+            hit.fraction = fraction;
+            hit.body = onlyBody;
+            hit.subShape = 0;
+            hit.normal = {0.0f, 1.0f, 0.0f};
+            hit.point = {from.x + displacement.x * fraction, area->y, from.z + displacement.z * fraction};
+            hit.depth = 0.0f;
+            out.count = 1;
+        }
+        return true;
+    }
+
+    // A cast's broadphase box is the shape's world bounds at the start, swept along the move, and an overlap's is its
+    // world bounds where it stands: the box spanning the bounds at both ends contains both, for the move's whole
+    // length.
+    bool mayTouch(const JPH::Shape* shape, core::Quat rot, core::Vec3 from, core::Vec3 displacement) const
+    {
+        if (!isFinite(rot) || !isFinite(from) || !isFinite(displacement)) {
+            return true;
+        }
+        const JPH::RMat44 start = JPH::RMat44::sRotationTranslation(toQuat(rot), JPH::RVec3(toJolt(from)))
+                                      .PreTranslated(shape->GetCenterOfMass());
+        JPH::AABox box = shape->GetWorldSpaceBounds(start, JPH::Vec3::sOne());
+        JPH::AABox end = box;
+        end.Translate(toJolt(displacement));
+        box.Encapsulate(end);
+        box.ExpandBy(JPH::Vec3::sReplicate(kMayTouchMargin));
+        AnyBodyCollector collector;
+        system->GetBroadPhaseQuery().CollideAABox(box, collector);
+        return collector.found;
     }
 
     const JPH::Shape* queryShape(QueryShape s) const
@@ -503,11 +893,20 @@ struct PhysicsWorld::Impl {
     // The two diagnostics below are written from const queries, and the second only on the owner's thread.
     mutable std::atomic<uint64_t> violations{0};
     mutable uint64_t rawHash = core::kFnvOffset;
+    // Lever 2's regions: a cache of broadphase answers for a static world, so no answer goes stale. Written from const
+    // queries, on the owner's thread only, and never seen in a result.
+    mutable std::array<BodyRegion, kRegions> regions{};
+    mutable uint64_t regionClock = 0;
+    mutable uint64_t regionOverflowCount = 0; // gathers that met more bodies than a region holds: a diagnostic
+    mutable size_t lastRegion = 0;
+    // Lever 3's flat areas, and the probe sphere's radius.
+    std::vector<FlatArea> flatAreas;
+    float wheelRadius = 0.0f;
 
   private:
     static JPH::Quat toQuat(core::Quat q) { return JPH::Quat(q.x, q.y, q.z, q.w); }
 
-    void addBody(const JPH::Shape* shape, core::Vec3 position)
+    JPH::BodyID addBody(const JPH::Shape* shape, core::Vec3 position)
     {
         const JPH::BodyCreationSettings settings(shape, JPH::RVec3(toJolt(position)), JPH::Quat::sIdentity(),
                                                  JPH::EMotionType::Static, kLayerStatic);
@@ -516,6 +915,7 @@ struct PhysicsWorld::Impl {
             fatal("a body could not be added");
         }
         ++bodies;
+        return id;
     }
 
     void addPart(const BoxPart& box) { addBody(boxShape(box.halfExtents).GetPtr(), box.center); }
@@ -528,7 +928,12 @@ struct PhysicsWorld::Impl {
         for (const Grid& g : mesh.grids) {
             builder.addGrid(g);
         }
-        addBody(builder.build().GetPtr(), {});
+        const JPH::RefConst<JPH::Shape> shape = builder.build();
+        const uint32_t body = addBody(shape.GetPtr(), {}).GetIndexAndSequenceNumber();
+        for (FlatArea& area : builder.flatAreas(*shape)) {
+            area.body = body;
+            flatAreas.push_back(std::move(area));
+        }
     }
 
     // Same arena bodies, same BodyIDs, a different broadphase tree: decoys go in and come out again, and the tree is
@@ -571,7 +976,7 @@ void PhysicsWorld::castShape(QueryShape s, core::Quat rot, core::Vec3 pos, core:
                              HitList& out) const
 {
     assert(core::simFpStateActive());
-    impl_->cast(impl_->queryShape(s), rot, pos, displacement, backFaces, out, impl_->onOwnerThread());
+    impl_->cast(impl_->queryShape(s), rot, pos, displacement, backFaces, out, impl_->onOwnerThread(), true);
 }
 
 void PhysicsWorld::castSphere(float radius, core::Vec3 pos, core::Vec3 displacement, HitList& out) const
@@ -588,13 +993,29 @@ void PhysicsWorld::castSphere(float radius, core::Vec3 pos, core::Vec3 displacem
         uncached = new JPH::SphereShape(radius);
         shape = uncached.GetPtr();
     }
-    impl_->cast(shape, core::Quat{}, pos, displacement, false, out, isOwner);
+    impl_->cast(shape, core::Quat{}, pos, displacement, false, out, isOwner, false);
+}
+
+void PhysicsWorld::castWheelProbe(core::Vec3 from, core::Vec3 displacement, HitList& out) const
+{
+    assert(core::simFpStateActive());
+    const bool isOwner = impl_->onOwnerThread();
+    if (!impl_->flatProbe(from, displacement, out, isOwner)) {
+        impl_->cast(impl_->wheel.GetPtr(), core::Quat{}, from, displacement, false, out, isOwner, true);
+    }
 }
 
 void PhysicsWorld::collideShape(QueryShape s, core::Quat rot, core::Vec3 pos, bool backFaces, HitList& out) const
 {
     assert(core::simFpStateActive());
     impl_->collide(impl_->queryShape(s), rot, pos, backFaces, true, out, impl_->onOwnerThread());
+}
+
+bool PhysicsWorld::mayTouchBodies(QueryShape s, core::Quat rot, core::Vec3 from, core::Vec3 displacement) const
+{
+    assert(core::simFpStateActive());
+    static_cast<void>(impl_->onOwnerThread()); // counted like any query; the broadphase itself is safe to read
+    return impl_->mayTouch(impl_->queryShape(s), rot, from, displacement);
 }
 
 float PhysicsWorld::chassisPenetration(core::Quat rot, core::Vec3 pos) const
@@ -622,6 +1043,11 @@ const std::array<SpawnPoint, kMaxKarts>& PhysicsWorld::spawns() const
 uint64_t PhysicsWorld::rawArrivalOrderHash() const
 {
     return impl_->rawHash;
+}
+
+uint64_t PhysicsWorld::regionOverflows() const
+{
+    return impl_->regionOverflowCount;
 }
 
 uint64_t PhysicsWorld::ownerThreadViolations() const
