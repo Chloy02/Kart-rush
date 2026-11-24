@@ -1,0 +1,35 @@
+// SPDX-FileCopyrightText: 2026 Kart Rush contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The game's command line: everything after the program name when no headless mode was asked for.
+#pragma once
+
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace kr::game {
+
+struct LaunchOptions {
+    int width = 0, height = 0; // --size WxH, windowed; 0 x 0: HillRush's 80% of the monitor at 16:9, at least 960 x 540
+    bool fullscreen = false;   // --fullscreen (Task 10 makes it work)
+    float renderScale = 1.0f;  // --render-scale S, in [0.25, 1.0] (D12)
+    int karts = 8;             // --karts N, 1-8: you plus N - 1 scripted karts (D4)
+    bool fixedStep = false;    // --fixed-step: virtual time, one tick per frame, the server inline (tests and goldens)
+    bool glDebug = false;      // --gl-debug: the driver's debug messages in the log (Task 6 implements)
+    int maxFrames = 0;         // --frames N: quit after N frames; 0 never
+    std::string script, telemetry, screenshotDir; // --script FILE, --telemetry FILE, --screenshot-dir DIR
+};
+
+enum class ParseStatus : uint8_t { Run, Help, Error };
+
+// Every argument after the program name. A headless mode never gets here: main.cpp dispatches it first. On Error,
+// `error` says what was wrong, naming the option or argument.
+[[nodiscard]] ParseStatus parseLaunchOptions(std::span<const std::string_view> args, LaunchOptions& out,
+                                             std::string& error);
+
+// The game options' part of --help.
+[[nodiscard]] std::string_view launchOptionsHelp();
+
+} // namespace kr::game

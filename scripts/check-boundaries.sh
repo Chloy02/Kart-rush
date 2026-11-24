@@ -8,7 +8,16 @@
 #   - an ENet header is included from anywhere but a .cpp file under src/net/, at any
 #     depth (src/net/**/*.cpp),
 #   - a Recast or Detour header is included from anywhere but src/bots/*.cpp,
-#   - a raylib header (raylib.h, rlgl.h, raymath.h, ...) is included from outside src/game/,
+#   - a raylib header (raylib.h, rlgl.h, raymath.h, ...) or the GLFW header that raylib
+#     bundles (GLFW/glfw3.h) is included from anywhere but a .cpp file under src/game/,
+#     at any depth (rule P6: every game header uses our own types, so that tests include
+#     any of them without raylib),
+#   - src/game/ has a const_cast, or includes sim/Simulation.hpp, sim/Step.hpp,
+#     sim/Phases.hpp or sim/world/PhysicsWorld.hpp (rule P1: presentation reads the
+#     world through PredictedClient's const accessors and cannot bypass the netcode),
+#   - src/game/ names std::thread, std::jthread or std::async (rule P3: the main thread
+#     owns the window and every presentation object; the only other thread is the
+#     match server's, in src/net/),
 #   - or any type of ours is declared with the name of a global type that
 #     third_party/raylib/src/raylib.h declares.
 # The last rule exists because src/game/ sees both our headers and raylib's, where
@@ -59,14 +68,15 @@ for canary in Mesh BoundingBox Transform Quaternion Texture2D ConfigFlags Keyboa
 done
 type_count=$(wc -l <<<"$types")
 
-# scan RULE [ALLOWED]: prints "FILE:LINE: TEXT" for each line of src/ that matches the
-# extended regular expression RULE (the text after // is not looked at), except in
-# files whose path matches ALLOWED. The rule comes through the environment, because
-# awk -v would process the backslashes in it.
+# scan RULE [ALLOWED [ONLY]]: prints "FILE:LINE: TEXT" for each line of src/ that matches
+# the extended regular expression RULE (the text after // is not looked at), except in
+# files whose path matches ALLOWED and, when ONLY is given, in files whose path does not
+# match ONLY. The rule comes through the environment, because awk -v would process the
+# backslashes in it.
 scan() {
-    RULE="$1" ALLOWED="${2:-}" awk '
-        BEGIN { rule = ENVIRON["RULE"]; allowed = ENVIRON["ALLOWED"] }
-        FNR == 1 { skip = (allowed != "" && FILENAME ~ allowed) }
+    RULE="$1" ALLOWED="${2:-}" ONLY="${3:-}" awk '
+        BEGIN { rule = ENVIRON["RULE"]; allowed = ENVIRON["ALLOWED"]; only = ENVIRON["ONLY"] }
+        FNR == 1 { skip = (allowed != "" && FILENAME ~ allowed) || (only != "" && FILENAME !~ only) }
         skip { next }
         {
             code = $0
@@ -97,8 +107,17 @@ check_rule "ENet headers may be included only from src/net/*.cpp and src/net/**/
     "${include}enet/" '^src/net/.+\.cpp$'
 check_rule "Recast and Detour headers may be included only from src/bots/*.cpp" \
     "${include}"'([^>"]*/)?(Recast|Detour)[A-Za-z]*\.h[>"]' '^src/bots/[^/]+\.cpp$'
-check_rule "raylib headers may be included only under src/game/" \
-    "${include}"'([^>"]*/)?(raylib|rlgl|raymath|rcamera|rgestures)\.h[>"]' '^src/game/'
+check_rule "raylib and GLFW headers may be included only from src/game/**/*.cpp (rule P6)" \
+    "${include}"'([^>"]*/)?(raylib|rlgl|raymath|rcamera|rgestures|glfw3|glfw3native)\.h[>"]' '^src/game/.+\.cpp$'
+
+# Presentation (src/game/) reads the simulation and never drives it or races it.
+game='^src/game/'
+check_rule "src/game/ may not const_cast: it reads the world through PredictedClient's const accessors (rule P1)" \
+    '(^|[^[:alnum:]_])const_cast([^[:alnum:]_]|$)' '' "$game"
+check_rule "src/game/ may not include the simulation's insides, so practice cannot bypass the netcode (rule P1)" \
+    "${include}"'([^>"]*/)?sim/(Simulation|Step|Phases|world/PhysicsWorld)\.hpp[>"]' '' "$game"
+check_rule "src/game/ may not start a thread: the main thread owns every presentation object (rule P3)" \
+    'std::(thread|jthread|async)([^[:alnum:]_]|$)' '' "$game"
 
 # Declarations of a banned name, in the forms C++ code uses (the brief's
 # \b(struct|class|enum( class)?|using|typedef)\s+NAME\b, but with a typedef's name

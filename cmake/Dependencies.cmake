@@ -21,9 +21,12 @@ set(GLFW_BUILD_X11 ON CACHE BOOL "" FORCE)
 set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
 add_subdirectory("${KR_THIRD_PARTY}/raylib" "${CMAKE_BINARY_DIR}/third_party/raylib" EXCLUDE_FROM_ALL SYSTEM)
 # The game never loads these model formats, so their parsers stay out of the binary.
+# SUPPORT_SCREEN_CAPTURE=0, as in HillRush and R1: otherwise raylib takes F12 itself and
+# saves screenshot000.png into whatever the current directory is. The game's own F12 saves
+# to the data directory instead (App).
 target_compile_definitions(raylib PRIVATE
     SUPPORT_FILEFORMAT_OBJ=0 SUPPORT_FILEFORMAT_MTL=0 SUPPORT_FILEFORMAT_IQM=0
-    SUPPORT_FILEFORMAT_VOX=0 SUPPORT_FILEFORMAT_M3D=0)
+    SUPPORT_FILEFORMAT_VOX=0 SUPPORT_FILEFORMAT_M3D=0 SUPPORT_SCREEN_CAPTURE=0)
 
 # ---------------------------------------------------------------------------
 # Jolt v5.6.0: its own Build/CMakeLists.txt with exactly ADR-002's options.

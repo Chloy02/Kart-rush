@@ -8,7 +8,8 @@
 # a throwaway project, runs the real gate script there and demands exit status 1 and a
 # message that says why. Exit status 2 means "could not run" and has caught nothing, so
 # it counts as a failure here. It also demands that correct look-alikes pass:
-# kr::core::logf, kr::core::det::sin, std::sqrt, a struct called Pose.
+# kr::core::logf, kr::core::det::sin, std::sqrt, a struct called Pose, std::thread in
+# src/net, a const_cast in a comment.
 #
 # The gates run unchanged: no variable or switch tells them to behave differently,
 # because such an override would itself be a way to pass in silence. Instead each
@@ -190,8 +191,38 @@ test_boundaries() {
         "Recast and Detour headers $why src/bots/\*\.cpp"
     bcase "a spaced Detour include in src/net" 1 src/net/Plant.cpp '#  include "DetourNavMesh.h"' \
         'Recast and Detour headers'
-    bcase "a raylib include in src/net" 1 src/net/Plant.cpp '#include <raylib.h>' 'raylib headers may be included only under src/game/'
-    bcase "a raymath include in src/core" 1 src/core/Plant.hpp '#include <raymath.h>' 'raylib headers may be included'
+    local raylib='raylib and GLFW headers may be included only from src/game/\*\*/\*\.cpp \(rule P6\)'
+    bcase "a raylib include in src/net" 1 src/net/Plant.cpp '#include <raylib.h>' "$raylib"
+    bcase "a raymath include in src/core" 1 src/core/Plant.hpp '#include <raymath.h>' "$raylib"
+    # Rule P6: game headers use our types only, so that a test includes any of them without raylib.
+    bcase "a raylib include in a src/game header" 1 src/game/app/Plant.hpp '#include <raylib.h>' "$raylib" \
+        'src/game/app/Plant\.hpp:1: '
+    bcase "an include of raylib's GLFW in a src/game header" 1 src/game/render/Plant.hpp '#include <GLFW/glfw3.h>' \
+        "$raylib" 'src/game/render/Plant\.hpp:1: '
+    bcase "an rlgl include in src/game/render/Plant.cpp, two levels down, passes" 0 src/game/render/Plant.cpp \
+        '#include <rlgl.h>' 'check-boundaries: PASS'
+
+    # Rules P1 and P3: presentation reads the world through the client and starts no thread.
+    bcase "a const_cast in src/game (P1)" 1 src/game/app/Plant.cpp 'int* f(const int* p) { return const_cast<int*>(p); }' \
+        "src/game/ may not const_cast" 'src/game/app/Plant\.cpp:1: '
+    bcase "a const_cast in a comment in src/game passes" 0 src/game/app/Plant.cpp \
+        'int f(int x) { return x; } // never a const_cast here (P1)' 'check-boundaries: PASS'
+    local header
+    for header in sim/Simulation.hpp sim/Step.hpp sim/Phases.hpp sim/world/PhysicsWorld.hpp; do
+        bcase "$header included from src/game (P1)" 1 src/game/screens/Plant.cpp "#include \"$header\"" \
+            "src/game/ may not include the simulation's insides" 'src/game/screens/Plant\.cpp:1: '
+    done
+    bcase "sim/Simulation.hpp included from src/net passes" 0 src/net/Plant.cpp '#include "sim/Simulation.hpp"' \
+        'check-boundaries: PASS'
+    local thread
+    for thread in 'std::thread worker([] {});' 'std::jthread worker([] {});' 'auto done = std::async([] {});'; do
+        bcase "$thread in src/game (P3)" 1 src/game/app/Plant.cpp "void f() { $thread }" \
+            "src/game/ may not start a thread" 'src/game/app/Plant\.cpp:1: '
+    done
+    bcase "std::thread in src/net passes" 0 src/net/Plant.cpp 'void f() { std::thread worker([] {}); worker.join(); }' \
+        'check-boundaries: PASS'
+    bcase "std::this_thread in src/game passes" 0 src/game/app/Plant.cpp \
+        'void f() { std::this_thread::yield(); }' 'check-boundaries: PASS'
 
     # Jolt and ENet are allowed in the .cpp files of their tree at any depth (M1's src/sim/world/, src/net/tools/...),
     # never in a header wherever it is, and never in the other tree or in one that only starts with the same name.
@@ -657,8 +688,9 @@ test_check_all() {
     local d="$work/all" step
     put "$d/scripts/stub" <<'EOF'
 #!/usr/bin/env bash
-# A step that does nothing, unless the project holds a file "fail-STEP".
+# A step that does nothing but note its arguments in the project, unless the project holds a file "fail-STEP".
 name=$(basename "$0" .sh)
+echo "$name $*" >>"$(dirname "$0")/../stub-args.txt"
 if [[ -e "$(dirname "$0")/../fail-$name" ]]; then
     echo "stub $name: failing on purpose" >&2
     exit 1
@@ -669,8 +701,8 @@ else
     echo "stub $name ran"
 fi
 EOF
-    for step in bootstrap-tools check-format check-reuse check-boundaries check-maths check-initorder check-shaders \
-        build-linux build-windows test-windows; do
+    for step in bootstrap-tools check-format check-reuse test-offscreen check-boundaries check-maths check-initorder \
+        check-shaders build-linux build-windows test-windows; do
         cp "$d/scripts/stub" "$d/scripts/$step.sh"
         chmod +x "$d/scripts/$step.sh"
     done
@@ -685,7 +717,8 @@ if [ -e "$(dirname "$0")/../../../fail-soak" ]; then
 fi
 EOF2
     chmod +x "$d/build/dev/bin/kartrush"
-    printf '#!/bin/sh\n[ "$1 $2" = "--preset ci" ] && [ -e "$(dirname "$0")/../../../fail-ci" ] && exit 1\nexit 0\n' \
+    # A cmake whose --preset NAME fails when the project holds a file "fail-NAME" (the dev and ci steps).
+    printf '#!/bin/sh\n[ "$1" = --preset ] && [ -e "$(dirname "$0")/../../../fail-$2" ] && exit 1\nexit 0\n' \
         >"$d/.tools/venv/bin/cmake"
     # A ctest that notes its arguments in the project, for the cases about the real-time tests.
     printf '#!/bin/sh\necho "ctest $*" >>"$(dirname "$0")/../../../ctest-args.txt"\n' >"$d/.tools/venv/bin/ctest"
@@ -699,25 +732,31 @@ EOF2
         run "$case_dir" ./scripts/check-all.sh $option
         verdict "check-all: $name" "$want" "$@"
     }
-    acase "--quick runs 11 steps and stops after the shader check" 0 "" --quick \
-        'check-all --quick: 11 steps' '11  shaders +PASS' ' 5  soak +PASS' '!linux' '!windows' \
-        'check-all: PASS: all 11 steps of --quick'
-    acase "the full run has 13 steps, the container ones included" 0 "" "" \
-        'check-all: 13 steps' '12  linux +PASS' '13  windows +PASS' 'check-all: PASS: all 13 steps passed'
+    acase "--quick runs 12 steps and stops after the shader check" 0 "" --quick \
+        'check-all --quick: 12 steps' '12  shaders +PASS' ' 5  soak +PASS' ' 6  offscreen +PASS' '!linux' '!windows' \
+        'check-all: PASS: all 12 steps of --quick'
+    acase "the full run has 14 steps, the container ones included" 0 "" "" \
+        'check-all: 14 steps' '13  linux +PASS' '14  windows +PASS' 'check-all: PASS: all 14 steps passed'
     acase "a failing step is FAIL, its log is shown, the exit status is 1, the other steps still run" 1 \
         fail-check-format --quick ' 2  format +FAIL' ' 4  dev +PASS' '---- format failed' \
-        'stub check-format: failing on purpose' 'check-all: FAIL: 1 of 11 steps failed \(format\)'
+        'stub check-format: failing on purpose' 'check-all: FAIL: 1 of 12 steps failed \(format\)'
     acase "a failing soak is FAIL, its log is shown, and the steps after it still run" 1 fail-soak --quick \
-        ' 4  dev +PASS' ' 5  soak +FAIL' ' 6  asan +PASS' '---- soak failed' 'stub kartrush: failing on purpose' \
-        'check-all: FAIL: 1 of 11 steps failed \(soak\)'
+        ' 4  dev +PASS' ' 5  soak +FAIL' ' 6  offscreen +PASS' ' 7  asan +PASS' '---- soak failed' \
+        'stub kartrush: failing on purpose' 'check-all: FAIL: 1 of 12 steps failed \(soak\)'
+    acase "a failing off-screen gate is FAIL, its log is shown, and the steps after it still run" 1 \
+        fail-test-offscreen --quick ' 6  offscreen +FAIL' ' 7  asan +PASS' '---- offscreen failed' \
+        'stub test-offscreen: failing on purpose' 'check-all: FAIL: 1 of 12 steps failed \(offscreen\)'
+    acase "when the dev build fails, the soak and the off-screen gate, which run its kartrush, are SKIP" 1 fail-dev \
+        --quick ' 4  dev +FAIL' ' 5  soak +SKIP +- +needs dev' ' 6  offscreen +SKIP +- +needs dev' ' 7  asan +PASS' \
+        'check-all: FAIL: 1 of 12 steps failed \(dev\), 2 skipped \(soak offscreen\)'
     acase "when the ci build fails, maths and initorder are SKIP, which is a failure too" 1 fail-ci --quick \
-        ' 7  ci +FAIL' ' 9  maths +SKIP +- +needs ci' '10  initorder +SKIP' '11  shaders +PASS' \
-        'check-all: FAIL: 1 of 11 steps failed \(ci\), 2 skipped \(maths initorder\)'
+        ' 8  ci +FAIL' '10  maths +SKIP +- +needs ci' '11  initorder +SKIP' '12  shaders +PASS' \
+        'check-all: FAIL: 1 of 12 steps failed \(ci\), 2 skipped \(maths initorder\)'
     acase "when the tools cannot be installed, everything that needs them is SKIP" 1 fail-bootstrap-tools --quick \
-        ' 1  bootstrap-tools +FAIL' ' 2  format +SKIP' ' 6  asan +SKIP' ' 8  boundaries +PASS' \
-        '8 skipped \(format reuse dev soak asan ci maths initorder\)'
+        ' 1  bootstrap-tools +FAIL' ' 2  format +SKIP' ' 6  offscreen +SKIP' ' 7  asan +SKIP' ' 9  boundaries +PASS' \
+        '9 skipped \(format reuse dev soak offscreen asan ci maths initorder\)'
     acase "a gate that passed because it had nothing to check says so in the table" 0 zero-shaders --quick \
-        '11  shaders +PASS .*checked nothing \(0 shaders\)'
+        '12  shaders +PASS .*checked nothing \(0 shaders\)'
     acase "an unknown option is a usage error" 2 "" --bogus 'usage: scripts/check-all\.sh'
 
     ccase() { # NAME OPTION REGEX...: check-all.sh OPTION passes, judged by what its ctest runs were given
@@ -743,6 +782,17 @@ EOF2
     }
     scase "--quick runs the soak: kartrush --sim-match --clients 8 --seconds 60" --quick
     scase "the full run runs the soak too" ""
+
+    # The off-screen gate gets check-all's mode: --quick leaves out its runs in real time.
+    ocase() { # NAME OPTION REGEX: check-all.sh OPTION passes, and test-offscreen.sh ran with the arguments REGEX says
+        local name=$1 option=$2
+        fresh all
+        run "$case_dir" ./scripts/check-all.sh $option
+        ((status != 0)) || output=$(grep '^test-offscreen' "$case_dir/stub-args.txt" 2>&1)
+        verdict "check-all: $name" 0 "$3"
+    }
+    ocase "--quick passes --quick on to test-offscreen.sh" --quick '^test-offscreen --quick$'
+    ocase "the full run gives test-offscreen.sh no option, so its real-time runs run too" "" '^test-offscreen $'
 }
 
 test_format

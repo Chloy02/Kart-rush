@@ -10,17 +10,19 @@
 #   scripts/check-all.sh --quick   the same steps up to and including the shader check,
 #                                  without the container builds, and with the real-time
 #                                  tests (*RealtimeTest.cpp) left out of the dev and asan
-#                                  ctest runs: for use between changes
+#                                  ctest runs and the off-screen gate's real-time runs
+#                                  left out: for use between changes
 #
-# The steps, in order (each gate is also a script of its own in scripts/):
+# The 14 steps, in order (each gate is also a script of its own in scripts/):
 #   bootstrap-tools  the pinned tools in .tools/venv
 #   format           clang-format over src/ and tests/            check-format.sh
 #   reuse            REUSE licence compliance                     check-reuse.sh
 #   dev              dev preset: build, then every test
 #   soak             kartrush --sim-match, 8 clients for 60 s of virtual time, exit status 0
+#   offscreen        the game under a private Xvfb (offscreen.sh) test-offscreen.sh
 #   asan             asan preset (ASan and UBSan): build, then every test
 #   ci               ci preset: build with warnings as errors
-#   boundaries       dependency boundaries and raylib names       check-boundaries.sh
+#   boundaries       dependency and presentation boundaries       check-boundaries.sh
 #   maths            no libm in the simulation, FP flags          check-maths.sh
 #   initorder        the CPU check runs first                     check-initorder.sh
 #   shaders          GLSL validation                              check-shaders.sh
@@ -66,7 +68,7 @@ export PATH="$root/.tools/venv/bin:$PATH"
 
 # --- the steps -----------------------------------------------------------
 
-order=(bootstrap-tools format reuse dev soak asan ci boundaries maths initorder shaders linux windows)
+order=(bootstrap-tools format reuse dev soak offscreen asan ci boundaries maths initorder shaders linux windows)
 last_quick_step=shaders
 
 declare -A what needs
@@ -75,9 +77,10 @@ what[format]="clang-format over src/ and tests/"
 what[reuse]="REUSE licence compliance"
 what[dev]="dev preset: build and ctest"
 what[soak]="8 clients, 60 s of virtual time: kartrush --sim-match"
+what[offscreen]="game under Xvfb: drive smoke and goldens"
 what[asan]="asan preset (ASan, UBSan): build and ctest"
 what[ci]="ci preset: build, warnings are errors"
-what[boundaries]="dependency boundaries, raylib type names"
+what[boundaries]="dependency and presentation boundaries, raylib type names"
 what[maths]="libm-free sim, Jolt allowlist, FP flags"
 what[initorder]="CPU check is first in .init_array"
 what[shaders]="GLSL validation (glslang)"
@@ -86,8 +89,10 @@ what[windows]="MinGW build and tests under Wine"
 # A step that needs another one is skipped when that one did not pass.
 for step in format reuse dev asan ci; do needs[$step]="bootstrap-tools"; done
 for step in maths initorder; do needs[$step]="ci"; done
-# The soak runs the binary that the dev step built, so a failed dev step leaves it nothing to run.
+# The soak and the off-screen gate run the binary that the dev step built, so a failed dev step
+# leaves them nothing to run.
 needs[soak]="dev"
+needs[offscreen]="dev"
 
 # --quick leaves out the real-time tests: the ctest tests named *Realtime*, one per
 # *RealtimeTest.cpp. They run on the wall clock and want a quiet machine, so only the
@@ -113,6 +118,8 @@ step_dev() { build_and_test dev; }
 # The M1 soak: a whole 8-client match on the loopback, with the report's gates behind the exit status (budgets, no resync,
 # events that agree). Virtual time, so it takes seconds and gives the same answer every run.
 step_soak() { build/dev/bin/kartrush --sim-match --clients 8 --seconds 60; }
+# The dev build's game, run only through scripts/offscreen.sh. --quick leaves out its runs in real time.
+step_offscreen() { scripts/test-offscreen.sh $( ((quick)) && echo --quick ); }
 step_asan() { build_and_test asan; }
 step_ci() { cmake --preset ci && cmake --build --preset ci; }
 step_boundaries() { scripts/check-boundaries.sh; }

@@ -1,0 +1,123 @@
+// SPDX-FileCopyrightText: 2026 Kart Rush contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "game/app/LaunchOptions.hpp"
+
+#include <charconv>
+#include <cstdlib>
+#include <system_error>
+
+namespace kr::game {
+
+namespace {
+
+// The whole of `text` as an integer: "12x" or "" is not one.
+bool parseWhole(std::string_view text, int& value)
+{
+    const char* const end = text.data() + text.size();
+    const auto [stop, status] = std::from_chars(text.data(), end, value);
+    return status == std::errc{} && stop == end;
+}
+
+// The whole of `text` as a decimal such as "0.75". strtof, because libstdc++'s floating-point from_chars is not on
+// every target we build for (net/tools/SimMatch.cpp); the leading digit keeps out the spaces, signs, "nan" and "inf"
+// that strtof would read.
+bool parseDecimal(std::string_view text, float& value)
+{
+    const std::string copy(text); // strtof needs the terminating null
+    char* stop = nullptr;
+    value = std::strtof(copy.c_str(), &stop);
+    return !copy.empty() && copy[0] >= '0' && copy[0] <= '9' && stop == copy.c_str() + copy.size();
+}
+
+// Reads the value of `option` into `out`; false if it is not a valid one.
+bool parseValue(std::string_view option, std::string_view value, LaunchOptions& out)
+{
+    if (option == "--size") {
+        const size_t x = value.find('x');
+        int width = 0, height = 0;
+        if (x == std::string_view::npos || !parseWhole(value.substr(0, x), width) ||
+            !parseWhole(value.substr(x + 1), height) || width <= 0 || height <= 0) {
+            return false;
+        }
+        out.width = width;
+        out.height = height;
+    } else if (option == "--render-scale") {
+        float scale = 0.0f;
+        if (!parseDecimal(value, scale) || scale < 0.25f || scale > 1.0f) {
+            return false;
+        }
+        out.renderScale = scale;
+    } else if (option == "--karts") {
+        int karts = 0;
+        if (!parseWhole(value, karts) || karts < 1 || karts > 8) {
+            return false;
+        }
+        out.karts = karts;
+    } else if (option == "--frames") {
+        int frames = 0;
+        if (!parseWhole(value, frames) || frames < 0) {
+            return false;
+        }
+        out.maxFrames = frames;
+    } else if (option == "--script") {
+        out.script = value;
+    } else if (option == "--telemetry") {
+        out.telemetry = value;
+    } else {
+        out.screenshotDir = value;
+    }
+    return true;
+}
+
+} // namespace
+
+ParseStatus parseLaunchOptions(std::span<const std::string_view> args, LaunchOptions& out, std::string& error)
+{
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string_view arg = args[i];
+        if (arg == "--help") {
+            return ParseStatus::Help;
+        }
+        if (arg == "--fullscreen") {
+            out.fullscreen = true;
+        } else if (arg == "--fixed-step") {
+            out.fixedStep = true;
+        } else if (arg == "--gl-debug") {
+            out.glDebug = true;
+        } else if (arg == "--size" || arg == "--render-scale" || arg == "--karts" || arg == "--frames" ||
+                   arg == "--script" || arg == "--telemetry" || arg == "--screenshot-dir") {
+            if (i + 1 == args.size()) {
+                error = std::string(arg) + " needs a value";
+                return ParseStatus::Error;
+            }
+            const std::string_view value = args[++i];
+            if (!parseValue(arg, value, out)) {
+                error = std::string(arg) + " '" + std::string(value) + "' is out of range or malformed";
+                return ParseStatus::Error;
+            }
+        } else {
+            error = (arg.starts_with('-') ? "unknown option " : "unexpected argument ") + std::string(arg);
+            return ParseStatus::Error;
+        }
+    }
+    return ParseStatus::Run;
+}
+
+std::string_view launchOptionsHelp()
+{
+    return "Game options (without a headless mode, the game opens its window):\n"
+           "  --size WxH            play in a window of W x H pixels (default: 80% of the monitor at 16:9)\n"
+           "  --fullscreen          play fullscreen\n"
+           "  --render-scale S      draw the 3D scene at S times the window's resolution, 0.25 to 1.0 (default 1.0)\n"
+           "  --karts N             you and N - 1 scripted karts, 1 to 8 (default 8)\n"
+           "  --gl-debug            log the OpenGL driver's debug messages\n"
+           "\n"
+           "Testing options:\n"
+           "  --fixed-step          virtual time: one tick per frame, the server inline\n"
+           "  --frames N            quit after N frames\n"
+           "  --script FILE         run an automation script (wait N, screenshot NAME, log TEXT, quit)\n"
+           "  --telemetry FILE      write one JSON line per frame, then a summary line\n"
+           "  --screenshot-dir DIR  where screenshots go (default: screenshots/ in the data directory)\n";
+}
+
+} // namespace kr::game

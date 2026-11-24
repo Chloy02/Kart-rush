@@ -1,0 +1,6 @@
+# The boot run of scripts/test-offscreen.sh: 60 frames, the screenshot on the 61st,
+# 59 more, then quit before another: 120 frames in all.
+wait 60
+screenshot boot
+wait 59
+quit

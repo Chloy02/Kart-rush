@@ -1,17 +1,22 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The game's entry point. It answers --version and --help, and runs the headless
-// tools (--handling-test, --bench-sim, --sim-match); it never opens a window yet.
+// The game's entry point. It answers --version, runs the headless tools (--handling-test, --bench-sim, --sim-match),
+// which never reach the game, and otherwise starts the game.
 #include "core/Version.hpp"
 #include "cpucheck/CpuCheck.hpp"
+#include "game/app/App.hpp"
+#include "game/app/LaunchOptions.hpp"
+#include "game/app/Platform.hpp"
 #include "net/tools/SimMatch.hpp"
 #include "sim/tools/HeadlessTools.hpp"
 
 #include <array>
 #include <cstdio>
 #include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -32,16 +37,20 @@ constexpr std::array<HeadlessMode, 3> kHeadlessModes{{
 
 void printUsage()
 {
-    std::printf("Usage: %.*s [--version | --help | MODE [ARGS...]]\n"
+    const int name = static_cast<int>(kProgram.size());
+    const std::string_view game = kr::game::launchOptionsHelp();
+    std::printf("Usage: %.*s [OPTIONS]         play\n"
+                "       %.*s MODE [ARGS...]    a headless mode\n"
+                "       %.*s --version | --help\n"
                 "\n"
-                "  --version        print the version and exit\n"
-                "  --help           print this help and exit\n"
+                "%.*s"
                 "\n"
                 "Headless modes, with no window; the ARGS go to the mode:\n"
                 "  --handling-test  run the handling scenarios and print the results as JSON\n"
                 "  --bench-sim      time the simulation step\n"
                 "  --sim-match      run a match over the loopback transport and print its statistics as JSON\n",
-                static_cast<int>(kProgram.size()), kProgram.data());
+                name, kProgram.data(), name, kProgram.data(), name, kProgram.data(), static_cast<int>(game.size()),
+                game.data());
 }
 
 } // namespace
@@ -50,21 +59,32 @@ int main(int argc, char** argv)
 {
     // Keep: this call references CpuCheck.cpp's object, so the linker cannot drop its early constructor check.
     kr::cpucheck::requireSupportedCpu();
-    const std::string_view option = argc > 1 ? argv[1] : "";
+    kr::game::platform::attachParentConsole();
+    const std::vector<std::string_view> args(argv + 1, argv + argc);
+    const std::string_view option = args.empty() ? "" : args.front();
     if (option == "--version") {
         std::printf("%s\n", kr::core::versionLine().c_str());
         return 0;
     }
-    if (option == "--help") {
-        printUsage();
-        return 0;
-    }
     for (const HeadlessMode& mode : kHeadlessModes) {
         if (option == mode.flag) {
-            const std::vector<std::string_view> args(argv + 2, argv + argc);
-            return mode.run(args);
+            return mode.run(std::span(args).subspan(1));
         }
     }
-    std::printf("%.*s: no window yet (M2); see --help\n", static_cast<int>(kProgram.size()), kProgram.data());
-    return 0;
+
+    kr::game::LaunchOptions options;
+    std::string error;
+    switch (kr::game::parseLaunchOptions(args, options, error)) {
+    case kr::game::ParseStatus::Help:
+        printUsage();
+        return 0;
+    case kr::game::ParseStatus::Error:
+        std::fprintf(stderr, "%.*s: %s (see --help)\n", static_cast<int>(kProgram.size()), kProgram.data(),
+                     error.c_str());
+        return 2;
+    case kr::game::ParseStatus::Run:
+        break;
+    }
+    kr::game::App app(std::move(options));
+    return app.run();
 }

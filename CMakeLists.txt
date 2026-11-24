@@ -139,21 +139,41 @@ target_compile_options(kr_cpucheck PRIVATE -march=x86-64 -mtune=generic)
 kr_target_warnings(kr_cpucheck)
 
 # ---------------------------------------------------------------------------
-# kr_game_proof: the raylib link proof, as a library so that kr_tests can link
-# it without the game's main().
-# ---------------------------------------------------------------------------
-add_library(kr_game_proof STATIC src/game/LinkProof.cpp)
-target_include_directories(kr_game_proof PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(kr_game_proof PRIVATE raylib)
-kr_target_warnings(kr_game_proof)
-
-# ---------------------------------------------------------------------------
-# kartrush: the game.
+# kr_game: the game, as a library so that kr_tests can link it without the
+# game's main(). raylib, and the GLFW it bundles, are private to it and are
+# included only from src/game/**/*.cpp (rule P6, check-boundaries.sh).
 # ---------------------------------------------------------------------------
 file(GLOB_RECURSE KR_GAME_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/game/*.cpp")
-list(FILTER KR_GAME_SOURCES EXCLUDE REGEX "/src/game/LinkProof\\.cpp$")
-add_executable(kartrush ${KR_GAME_SOURCES})
-target_link_libraries(kartrush PRIVATE kr_net kr_bots kr_cpucheck kr_game_proof raylib)
+list(FILTER KR_GAME_SOURCES EXCLUDE REGEX "/src/game/main\\.cpp$")
+# The shaders, embedded as text by cmake/EmbedFiles.cmake (game/render/EmbeddedShaders.hpp),
+# which globs the same two patterns itself. Listed here, an edited shader reruns the
+# script; CONFIGURE_DEPENDS notices an added one.
+file(GLOB KR_SHADER_FILES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/assets/shaders/*.vert"
+     "${PROJECT_SOURCE_DIR}/assets/shaders/*.frag")
+set(KR_EMBEDDED_SHADERS "${CMAKE_BINARY_DIR}/generated/game/EmbeddedShaders.cpp")
+add_custom_command(
+    OUTPUT "${KR_EMBEDDED_SHADERS}"
+    COMMAND "${CMAKE_COMMAND}" "-DDIR=${PROJECT_SOURCE_DIR}/assets/shaders" "-DOUT=${KR_EMBEDDED_SHADERS}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/EmbedFiles.cmake"
+    DEPENDS ${KR_SHADER_FILES} "${PROJECT_SOURCE_DIR}/cmake/EmbedFiles.cmake"
+    COMMENT "Embedding assets/shaders"
+    VERBATIM)
+add_library(kr_game STATIC ${KR_GAME_SOURCES} "${KR_EMBEDDED_SHADERS}")
+target_link_libraries(kr_game PUBLIC kr_net PRIVATE raylib)
+target_include_directories(kr_game SYSTEM PRIVATE "${KR_THIRD_PARTY}/raylib/src/external/glfw/include")
+kr_target_warnings(kr_game)
+
+# ---------------------------------------------------------------------------
+# kartrush: the game's main(): the headless modes first, then the game.
+# ---------------------------------------------------------------------------
+add_executable(kartrush src/game/main.cpp)
+target_link_libraries(kartrush PRIVATE kr_game kr_bots kr_cpucheck)
+if(MINGW)
+    # A GUI-subsystem program, so that Windows opens no console beside the game's
+    # window (D24, ruling R13). main() borrows the parent's console for a standard
+    # stream that is not redirected (platform::attachParentConsole).
+    set_target_properties(kartrush PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
 kr_configure_executable(kartrush)
 
 # ---------------------------------------------------------------------------
@@ -170,7 +190,7 @@ kr_configure_executable(kartrush-server)
 enable_testing()
 file(GLOB_RECURSE KR_TEST_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tests/*.cpp")
 add_executable(kr_tests ${KR_TEST_SOURCES})
-target_link_libraries(kr_tests PRIVATE kr_net kr_bots kr_cpucheck kr_game_proof doctest)
+target_link_libraries(kr_tests PRIVATE kr_game kr_bots kr_cpucheck doctest)
 # tests/ is on the include path, so that any test includes the shared helpers as "support/<Name>.hpp".
 target_include_directories(kr_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
 target_compile_definitions(kr_tests PRIVATE KR_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures")
@@ -200,3 +220,15 @@ foreach(test_source IN LISTS KR_TEST_SOURCES)
         set_tests_properties("${test_name}" PROPERTIES ENVIRONMENT KR_REALTIME=1)
     endif()
 endforeach()
+
+# One test per headless mode of kartrush (D089). Each proves that its mode still runs
+# ahead of the game: main() dispatches it before App, so none of them can open a window
+# (and if the dispatch broke, the game's own option parser would reject these arguments).
+# Under KR_SANITIZE a mode slower than 30 s would be left out; none is (2026-11-24, asan
+# preset: handling-test 6 s, bench-sim 3.5 s, sim-match 8 s), so all four run there too.
+add_test(NAME tools/version COMMAND kartrush --version)
+# The line is the test: PASS_REGULAR_EXPRESSION takes the place of the exit status.
+set_tests_properties(tools/version PROPERTIES PASS_REGULAR_EXPRESSION "^Kart Rush ")
+add_test(NAME tools/handling-test COMMAND kartrush --handling-test --no-timing)
+add_test(NAME tools/bench-sim COMMAND kartrush --bench-sim --smoke)
+add_test(NAME tools/sim-match COMMAND kartrush --sim-match --clients 2 --seconds 5)
