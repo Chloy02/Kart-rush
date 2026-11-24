@@ -12,7 +12,7 @@ Kart Rush (a working title) is an original 3D kart-battle arena game for native 
 
 It is written in C++20 on [raylib](https://www.raylib.com), [Jolt Physics](https://github.com/jrouwe/JoltPhysics), [ENet](https://github.com/lsalzman/enet) and [Recast/Detour](https://github.com/recastnavigation/recastnavigation). Every dependency is vendored in `third_party/` and builds offline.
 
-**Status: milestone M0 (foundations) is complete; M1 (the headless simulation and netcode skeleton) is next.** The game (`kartrush`) and the dedicated server (`kartrush-server`) are stubs that answer `--version` and `--help`.
+**Status: milestones M0 (foundations) and M1 (the headless simulation and netcode skeleton, version 0.2.0) are complete; M2 (the first playable build) is next.** The game (`kartrush`) has no window yet: it answers `--version` and `--help` and runs three headless tools (`--handling-test`, `--sim-match` and `--bench-sim`). The dedicated server (`kartrush-server`) is still a stub that answers `--version` and `--help`.
 
 ## Build, test and run
 
@@ -33,7 +33,7 @@ export PATH="$PWD/.tools/venv/bin:$PATH"   # use the pinned tools in this shell
 **Works today:**
 
 ```sh
-./run.sh                                   # build (RelWithDebInfo) and start kartrush, a stub in M0
+./run.sh                                   # build (RelWithDebInfo) and start kartrush; its arguments go to kartrush
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
 ./scripts/check-all.sh                     # the quality gate: format, REUSE, dev/asan/ci builds and tests,
@@ -42,13 +42,14 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 ./scripts/test-gates.sh                    # self-test of the gates; run it after editing any check script
 ./scripts/build-linux.sh                   # AlmaLinux 8 container: portable release build (glibc ≤ 2.28) + tests
 ./scripts/build-windows.sh && ./scripts/test-windows.sh   # MinGW cross-build, then the tests under Wine
+./build/dev/bin/kartrush --handling-test   # the handling numbers as JSON (pinned by tests/fixtures/handling-test.json)
+./build/dev/bin/kartrush --sim-match --seconds 180   # headless match over the loopback transport: JSON stats
+./scripts/bench-sim.sh                     # the step-cost gate: release build, pinned to a core; needs a quiet machine
 ```
 
 **Planned (see the milestone table in the spec):**
 
 ```sh
-./build/dev/bin/kartrush --handling-test   # M1: handling numbers as JSON
-./build/dev/bin/kartrush --sim-match --bots 8 --seconds 180   # M1: headless soak, JSON stats
 ./build/dev/bin/kartrush --script FILE --telemetry FILE       # later: automated play-tests (HillRush style)
 ./build/dev/bin/kartrush-server --port 47831 --arenas lava-isle,sky-docks --bots fill   # later: the server
 ./scripts/build-all.sh                     # release packaging: AppImage, .deb, tarball, Windows zip, SHA256SUMS

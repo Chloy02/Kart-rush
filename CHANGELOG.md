@@ -10,6 +10,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-24
+
+Milestone M1, the headless simulation and the netcode skeleton.
+
+### Added
+
+- **The headless deterministic simulation (`kr_sim`):**
+  - the arena collision world on Jolt Physics, used as a collision library only;
+  - our own kart integrator, with a swept chassis, scripted bumps and Jacobi kart-vs-kart resolution;
+  - fixed-width plain state and the entity store, with its per-owner caps and eviction;
+  - quantisation, with bit-exact rollback;
+  - the proving-grounds scenarios (S1's) and the determinism gates, including the Linux-versus-Wine comparison.
+- **The loopback netcode skeleton (`kr_net`, protocol 1):**
+  - tick-tagged inputs, delta snapshots and event delivery, in a bit-level wire format with every packet at most 1,360 B;
+  - the transport interface, with a loopback transport that injects latency, jitter and loss;
+  - `MatchServer` on its own fixed-step thread, with a bot hook;
+  - the predicted client: rollback, replay and error smoothing.
+- **The M1 gates:**
+  - eight scripted karts play a match through `MatchServer` and predicted clients at 150 ms with loss, within the bandwidth and correction budgets;
+  - the simulation cost gate, `scripts/bench-sim.sh`;
+  - the real-time server and client tests, which run only under `check-all.sh` (not `--quick`).
+- **Command-line tools in `kartrush`:**
+  - `--handling-test`: the handling numbers as JSON, pinned by `tests/fixtures/handling-test.json`;
+  - `--sim-match`: a headless match soak with JSON statistics, run by `check-all.sh`;
+  - `--bench-sim`: the simulation's step and replay timings.
+
 ## [0.1.0] - 2026-11-04
 
 Milestone M0, foundations.

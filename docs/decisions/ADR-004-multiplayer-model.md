@@ -10,6 +10,14 @@
   - every snapshot is a complete world state;
   - the packet limit is enforced by mechanism;
   - the gate assumes one projectile per 15 ticks per seat.
+- **M1 budgets tested (2026-11-24).** M1's loopback gates pass (virtual time, seed 1):
+  - 8 clients at 150 ± 20 ms with 2% loss: down peak 188.9 kbps (≤ 256), up peak 34.6 kbps (≤ 48), replay P95 14 ticks, no visible jump above 0.5 m;
+  - 4 clients plus 4 server seats: down peak 196.5 kbps;
+  - at 250 ms: replay P95 18 ticks against a gate of 19, and 0.336 visible jumps per 10 s (reported);
+  - the fire-spam stress, one projectile every 2 ticks per seat: down peak 310.7 kbps (8 clients) and 339.0 kbps (4 plus 4), reported against the 256 ceiling as the amendment says; the caps, the event channel and the packet limit hold;
+  - the 180 s `--sim-match` soak: `budgets_ok` is true, down peak 138.2 kbps at its default cadence (see M1 implementation values).
+  - The step and correction budgets are ADR-003's M1 row: the dense-deck step p95 is ⟨R22 bench⟩ µs against 100.
+  - **Still open:** the netem gate on real ENet sessions (M5).
 
 ## Date
 2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-03 and 2026-11-04)
@@ -148,7 +156,7 @@ The netem gate (ADR-005) measures these **on the i7-1185G7 dev laptop**: wire by
 | Budget | Target |
 |---|---|
 | Down per client | **≤ 256 kbps in the worst 1 s window of real traffic** (delta snapshots plus input relays), gated with every seat firing a projectile every 15 ticks. **≤ 384 kbps in the synthetic every-tick worst case:** every snapshot carries 8 kart deltas, 32 moving projectiles, a burst of new spawns, turrets, match state with clock, scores, loot-box timers and RNG, 32 events, 7 bot seats × 12 distinct held inputs and every seat's applied input. M1's bit-level estimate for that case is about 1,350 B per snapshot plus a 112 B relay, about 370 kbps. Every packet ≤ 1,360 B, enforced by mechanism (see below the table). Traps at rest send nothing. (Amended 2026-11-03 and 2026-11-04.) |
-| Full snapshot (on join, or after a lost baseline) | **Bit-packed** (Gaffer-style, as are all snapshots): about 1.6 KB of world state at the entity cap, or about 2.2 KB with M1's input and event sections, so over the MTU. Byte-aligned it would not fit: S1 measured 1,269 B at 20 entities and 2,633 B at 64. Sent in **up to three parts**, each under the MTU, and used only when all of them arrive. At most one per second per client, except as the oversize fallback (see below the table). |
+| Full snapshot (on join, or after a lost baseline) | **Bit-packed** (Gaffer-style, as are all snapshots): about 1.6 KB of world state at the entity cap, or about 2.2 KB with M1's input and event sections, so over the MTU. Byte-aligned it would not fit: S1 measured 1,269 B at 20 entities and 2,633 B at 64. Sent in **up to three parts**, each under the MTU, and used only when all of them arrive. At most one per second per client, except as the oversize fallback (see below the table), and except for a client that has never acked a snapshot, which gets its full set again after `min(1 s, its event outbox's resend timeout)` (the 2026-11-09 amendment, ruling R19). |
 | Up per client | ≤ 48 kbps worst case (M1's InputUp worst case is 51 B per packet); about 29 kbps typical. Each input that repeats the previous one costs one bit. |
 | Sim step | ≤ 100 µs typical (8 karts + 20 live entities); ≤ 150 µs worst case (the 64-entity cap); single thread (= ADR-003 S1) |
 | Correction | ≤ 3 ms worst case (19 replayed ticks × 150 µs at 250 ms RTT). Typical replay cost: about 3.6% of a core at 150 ms RTT, 5.7% at 250 ms. With ADR-001's ≤ 13 ms render budget, a frame still fits in 16.7 ms. |
@@ -190,6 +198,38 @@ The netem gate (ADR-005) measures these **on the i7-1185G7 dev laptop**: wire by
   - That makes about 3.5 full sets a second, roughly 60 kbps, well within the client's 256 kbps budget.
   - It lasts only until the join completes or the client times out.
   - Measured in the Task FX review.
+
+### M1 implementation values (2026-11-24)
+
+The sections above give no number for these, so M1's plan fixed them, and its controller approved them under the owner's delegation (ruling O3). Changing one is a budget or protocol change, so the owner is asked first. The protocol version is 1.
+
+**Wire and limits**
+- **Packet payload cap:** `kMaxPacketPayload` = 1,360 B, ENet's fragmentation threshold with checksums on (1,392 B MTU, minus 4 B protocol header, 24 B fragment command and 4 B CRC).
+- **Wire overhead in the budgets:** `kAssumedWireOverheadBytes` = 40 B per packet, nominal (IPv4 20, UDP 8, ENet about 12).
+- **InputUp:** ≤ 55 B (48 kbps ÷ 8 ÷ 63 packets/s, minus 40 B); the format's worst case is 51 B.
+- **Snapshot plus relay:** ≤ 986 B per tick pair over the worst 1 s window (256 kbps ÷ 30 minus 2 × 40 B); ≤ 1,520 B in the synthetic every-tick case (384 kbps ÷ 30 minus 2 × 40 B). The format's estimate for that case is 1,347 + 112 = 1,459 B, about 369 kbps: about 4% under the ceiling, 13 B under the packet cap.
+- **Oversize:** a delta over 1,360 B even with zero events becomes a full snapshot in parts, counted in `oversizeFallbacks`. A snapshot is never skipped for size.
+- **Snapshot input section:** every occupied seat's input applied at S (the receiver's own entry is its echo), plus the held inputs for ticks after S. A relay carries ≤ 4 new inputs per seat.
+- **Channels:** `Inputs` is sequenced; `Snapshots` is unsequenced (`ENET_PACKET_FLAG_UNSEQUENCED`). Confirm ENet's duplicate suppression when ENet lands in M5.
+- **Quantisation:** S1's scales, except entity velocity at 1/256 m/s (±128 m/s). A state restored from a snapshot counts as quantised at its tick, and replays quantise the even ticks before writing history, because re-quantising is not idempotent (smallest-three flips its index at a y = w tie, at yaw ±90°).
+- **Wire widths to respect:** the bump cooldown is a u4 and `bumpCooldownTicks` is 15, its maximum (a larger value wraps silently in a release build); suspension is a u12, about 1 m at 1/4096, against `maxCompression` 0.30 m.
+- **Kill height:** y = −100 m. An entity below it despawns, and a kart below it is re-placed at its seat's spawn pose. That keeps every position inside the wire's ±1,024 m. It is a boundary rule, not M3's respawn: no wreck, no delay, no event.
+
+**Clock and client**
+- **Lead sample:** once per tick, on the first InputUp whose newest input is that tick: that tick minus the server's next tick, saturated to [−127, 127]. The report is the minimum over the last 30 server ticks, or `kLeadUnknown` (−128) if there were none; clients ignore −128.
+- **Dilation:** rate 1 while the lead is in [1, 3], otherwise 1 + clamp(0.02 × (2 − lead), −0.05, +0.05). Resync when the last known |lead| > 16, or when more than 8 ticks are due in one pump.
+- **First predicted tick:** S + ceil(SRTT / 16,667 µs) + 3. It uses the full RTT, because S is already RTT/2 old when it arrives.
+- **Client RTT:** a smoothed RTT per RFC 6298 (α = 1/8; the first sample replaces the initial value). The first sample is Hello to Welcome, and each snapshot's `echoMs` gives another.
+- **Error smoothing:** position offset × 0.9 per tick (half-life about 110 ms).
+- **Event delivery:** sent once, then resent if still unacked after the outbox's RTT + 2 ticks (the first RTT sample replaces 250 ms). ≤ 32 per snapshot and ≤ 256 pending per client. The gates hold the high water at ≤ 192. An overflow is counted and fails `budgetsOk()`.
+- **Match start:** the server's tick clock starts once `MatchConfig::expectedSeats` seats are occupied. Brains plan ticks 0–11 from the tick-0 state, before tick 0 runs.
+
+**What the gates run**
+- **Network profiles:** 150 ± 20 ms RTT is 75 ms ± 10 ms each way with 2% loss each way (ADR-005's netem profile); 250 ms is 125 ms each way with no loss; the flat profile (≤ 120 ms) is 60 ms each way with no jitter and no loss.
+- **Test entity kinds:** TestRocket and TestBouncer (projectiles), TestMine (trap) and TestTurret (deployable). A fire press spawns one TestRocket at the press tick, without the 6-tick wind-up, which is a weapon rule and arrives with M3's weapons.
+- **Fire phase and shape:** the scripted seats are staggered by seat number. A tap is `Held | Pressed` on one tick, then `Released` with charge 1 on the next.
+- **The cadence decision:** `net/integration` cases 1–4 and the real-time gate fire one projectile per 15 ticks per seat (`kGatedFireCadenceTicks`); case 5, the fire-spam stress, fires every 2 ticks; the `--sim-match` soak defaults to every 120 ticks. A bandwidth regression of up to about 25% passes every gate, so bandwidth alone will not catch a mistake in a change that affects it.
+- **One seed:** every gate runs at seed 1 only. The integration gates would catch a revert of ruling R19 (the shorter retry for a never-acked client) only because seed 1 happens to lose a join set. That gate is not R19's only guard: three `net/server` unit tests pin it (in `tests/net/MatchServerSnapshotTest.cpp`): full parts every `min(1 s, resend timeout)` with no ack, a lost join set resent after the resend timeout, and the one-per-second rule kept for a client that has acked.
 
 ### Host loss and cheating
 

@@ -37,9 +37,28 @@ These are the compilers and tools inside the build images, recorded on 2026-11-0
 
 Host builds (the `dev`, `asan` and `ci` presets) use the developer's own GCC 13 or newer, with the pinned CMake, Ninja, REUSE, clang-format and clang-tidy from `scripts/bootstrap-tools.sh`.
 
+## Jolt upgrade checklist
+
+The simulation replicates five internals of Jolt 5.6.0 (M1's cost lever 2, ADR-003): `PhysicsWorld` keeps cached broadphase regions and answers a kart's cast and overlap queries from them, instead of asking the broadphase each time. The answers are bit-identical to Jolt's own only while these five still behave as they did in 5.6.0. Before changing the Jolt pin, re-read each against the new source (the code is in `src/sim/world/PhysicsWorld.cpp`):
+
+1. **The cast's broadphase box:** the box that `NarrowPhaseQuery::CastShape` gathers its bodies with, which decides what a region must hold.
+2. **`QuadTree::CastAABox`'s ray test:** the single-box `RayAABox` in `castInRegion` must round like the quadtree's `RayAABox4`, or a body is narrow-phased in one path and skipped in the other.
+3. **`CollideAABox`'s closed overlap:** a body whose box only touches the query box counts as a hit (`Overlaps` in `collideInRegion`).
+4. **The internal-edge-removal settings:** the active-edge mode, the face collection and the vertex tolerance that `NarrowPhaseQuery::CollideShapeWithInternalEdgeRemoval` applies.
+5. **The per-body flush in `OnBodyEnd`:** the edge-removing wrapper flushes at the end of each body, so `collideInRegion` calls `OnBody` and `OnBodyEnd` once per body, in the same order.
+
+The wheel probe's analytic answer on flat ground (lever 3) also leans on Jolt: `kFlatClearance`, 1 mm, is ten times Jolt's collision tolerance, so a cast that starts nearer than that is decided by Jolt's own rule for a cast that starts touching.
+
+**The guards.** All three must pass before the upgrade is accepted, and a golden that moves is a finding to explain before it is regenerated:
+- `sim/world-levers` (`tests/sim/WorldLeversTest.cpp`): its second-thread differential (a thread other than the owner's goes to Jolt's own queries, so it is the oracle for the region path), and the boundary case B1 (casts that end within 4 ulps of touching, where the two ray tests could round apart);
+- the query golden;
+- the deck golden (`tests/fixtures/sim-deck-600.hashes`).
+
+Then re-run `scripts/bench-sim.sh` on a quiet machine: the levers exist to hold the step budget.
+
 ## Updating a dependency
 
 1. Download the new tarball with `curl -sSfL` into an empty directory outside the repository, and record its `sha256sum`.
 2. Extract it into its own empty directory, then replace the tree here with only the kept paths listed above.
 3. Update this table, and confirm the version macro (`RAYLIB_VERSION` in `raylib.h`, `JPH_VERSION_MAJOR/MINOR/PATCH` in `Jolt/Core/Core.h`, `DOCTEST_VERSION_STR` in `doctest/doctest.h`). For raylib, also compare `src/external/` with its `REUSE.toml` entries: a new or changed file there is otherwise labelled Zlib by default.
-4. Run `./scripts/check-all.sh`. A dependency change also needs its ADR to agree, since the pins come from ADR-002, ADR-005 and ADR-006.
+4. Run `./scripts/check-all.sh`. A dependency change also needs its ADR to agree, since the pins come from ADR-002, ADR-005 and ADR-006. For Jolt, work through the checklist above first.
