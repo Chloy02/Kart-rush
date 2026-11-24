@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <doctest/doctest.h>
@@ -94,6 +95,9 @@ TEST_CASE("one client joins and sees its kart move")
     const float dx = position.x - spawn.x;
     const float dz = position.z - spawn.z;
     CHECK(dx * dx + dz * dz > 1.0f); // more than 1 m from the spawn, horizontally
+    // ... and forward: full throttle drives along the spawn's heading, which a kart driving backwards would fail.
+    const float yaw = kr::sim::provingGrounds().spawns[0].yawRad;
+    CHECK(dx * std::sin(yaw) + dz * std::cos(yaw) > 1.0f);
 }
 
 TEST_CASE("a client says Hello once, when it connects, with the protocol version and this build's fingerprint")

@@ -65,6 +65,6 @@ int main(int argc, char** argv)
             return mode.run(args);
         }
     }
-    std::printf("%.*s: not implemented yet (M0)\n", static_cast<int>(kProgram.size()), kProgram.data());
+    std::printf("%.*s: no window yet (M2); see --help\n", static_cast<int>(kProgram.size()), kProgram.data());
     return 0;
 }

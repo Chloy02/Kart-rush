@@ -42,6 +42,6 @@ int main(int argc, char** argv)
         printUsage();
         return 0;
     }
-    std::printf("%s: not implemented yet (M0)\n", programName().c_str());
+    std::printf("%s: serves no network yet (M5); see --help\n", programName().c_str());
     return 0;
 }

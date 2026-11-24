@@ -35,7 +35,6 @@ class InputRecord {
     // nothing.
     explicit InputRecord(uint8_t ownSeat = sim::kNoSeat) : ownSeat_(ownSeat) {}
     void setOwnSeat(uint8_t seat) { ownSeat_ = seat; }
-    [[nodiscard]] uint8_t ownSeat() const { return ownSeat_; }
 
     // The client's own canonical input for tick t (the value it sent, and stepped on).
     void setOwn(sim::Tick t, sim::InputCmd c);

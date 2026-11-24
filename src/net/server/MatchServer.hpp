@@ -72,7 +72,7 @@ struct ClientLinkStats {
     uint8_t seat = 0;
     uint32_t deltaSnapshots = 0, fullSnapshots = 0;
     uint32_t oversizeFallbacks = 0; // deltas replaced by full parts because even the zero-event delta exceeded 1,360 B
-    uint32_t skippedSnapshots = 0;  // even ticks with no usable baseline while the last full set was under 1 s old
+    uint32_t skippedSnapshots = 0;  // even ticks with no usable baseline, within the full-set gap (R19)
     // Per snapshot sent, the due events the encoder was handed that did not fit it: a deferral count, not a backlog. An
     // event that misses several snapshots counts in each, and events beyond the 32-event handoff are not seen here
     // (the backlog is pendingEventsHighWater and eventOverflow).

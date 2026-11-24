@@ -547,6 +547,33 @@ TEST_CASE("a request that names no kind or no seat spawns nothing, changes nothi
     CHECK(sameBytes(w, before));
 }
 
+TEST_CASE("a full array that breaks the caps, as a decoded snapshot can, refuses a spawn instead of writing past it")
+{
+    // The snapshot decoder's validWorld does not check the per-owner caps, so a client can hold a world in which one
+    // seat owns every slot. A spawn for another seat then finds no victim and a full array.
+    WorldState w = emptyWorld(kSeed);
+    w.tick = 1000;
+    for (uint32_t i = 0; i < kMaxEntities; ++i) {
+        EntityState& e = w.entities[i];
+        e.kind = EntityKind::TestRocket;
+        e.ownerSeat = 0;
+        e.spawnTick = 900;
+        e.ticksLeft = 100;
+        e.id = makeEntityId(0, 900, static_cast<uint8_t>(i)).value;
+    }
+    w.entityCount = kMaxEntities;
+    const WorldState before = w;
+    EventBuffer events;
+
+    const SpawnResult r = spawnEntity(w, request(EntityKind::TestRocket, 1), events);
+
+    CHECK(r.id == EntityId{});
+    CHECK_FALSE(r.evicted.has_value());
+    CHECK(w.entityCount == kMaxEntities);
+    CHECK(events.count == 0);
+    CHECK(sameBytes(w, before)); // the guard's mutant makes entityCount 65 and writes past entities[63]
+}
+
 TEST_CASE("countOwned counts one seat's live entities of one class")
 {
     WorldState w = emptyWorld(kSeed);

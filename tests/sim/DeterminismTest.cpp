@@ -137,9 +137,9 @@ constexpr int kDenseTicks = 150;
 // ---- the golden fixture ------------------------------------------------------------------------------------------
 
 // sim-deck-600.inputs: "KRIN", a u16 version, a u16 seat count, a u32 tick count (all little-endian), then the ticks in
-// order, each with the seats in order, each input as its four bytes (steer, throttle, buttons, charge). Both goldens
-// were recorded from the mixed scenario on the deck with 20 entities, seed 1 and a fire tap every 30 ticks, which is
-// what a regeneration (KR_WRITE_FIXTURES=1) runs again.
+// order, each with the seats in order, each input as its four bytes (steer, throttle, buttons, charge). Both files
+// (.inputs and .hashes) were recorded from the mixed scenario on the deck with 20 entities, seed 1 and a fire tap every
+// 30 ticks, which is what a regeneration (KR_WRITE_FIXTURES=1) runs again.
 constexpr std::array<uint8_t, 4> kInputsMagic{'K', 'R', 'I', 'N'};
 constexpr uint16_t kInputsVersion = 1;
 constexpr std::size_t kInputsHeaderBytes = 12;

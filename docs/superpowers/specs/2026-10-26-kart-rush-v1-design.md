@@ -133,7 +133,7 @@ Deferred to v1.1: a multi-level fort with a moat.
 | `sim-world` | Arena definitions → Jolt static world; sorted queries; entity-collision module | `core` |
 | `sim-kart` | `KartState`, the phase-major integrator, `HandlingDef`, `--handling-test` | `sim-world` |
 | `sim-match` | HP, the 6 weapon mechanisms, entity caps, loot boxes, scoring, respawn, tick-stamped events | `sim-kart` |
-| `net-model` | Tick-tagged `InputCmd`, quantisation, snapshot/delta encoding, `Wire` | `sim-match` |
+| `net-model` | Tick-tagged `InputCmd`, snapshot/delta encoding, `Wire`. Quantisation lives in `kr_sim` (every float that becomes sim state is computed there); this module only moves the integers | `sim-match` |
 | `net-transport` | Transport interface; **loopback (with injected latency and loss)**; later ENet and LAN discovery | `core` |
 | `net-server` | `MatchServer` on its own thread with a fixed clock; input buffers; time-dilation feedback; the bot hook | `net-model`, `net-transport` |
 | `net-client` | Predicted client: history, restore and replay, smoothing, input echo | `net-model`, `net-transport` |

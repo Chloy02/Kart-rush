@@ -81,6 +81,7 @@ In a kart-battle game, karts collide and weapons hit, so **every outcome must ag
 **Quantisation on both sides**
 - At every snapshot tick, **server and client both replace their live state with `dequantise(quantise(state))`** before stepping on.
 - So a client replaying from the snapshot's state computes exactly what the server computes. (SuperTuxKart writes rounded values back into live state on both sides.)
+- A state restored from a snapshot is already quantised and is never quantised again, because `quantise(dequantise(q))` is not always `q`: a kart whose rotation has two nearly equal largest components can decode to another code.
 
 **Reconciliation**
 1. If the predicted state at S differs from the snapshot, restore S and replay to the present.

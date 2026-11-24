@@ -158,8 +158,8 @@ TEST_CASE("eight server-driven seats and no client: a server-side soak, with no 
     CHECK(detail.farthestFromCentreM > 14.0f);
 }
 
-TEST_CASE(
-    "a client sent no snapshot while seven brains fire every other tick overflows its outbox, and the report says so")
+TEST_CASE("a client that receives no snapshot while seven brains fire every other tick overflows its outbox, and the "
+          "report says so")
 {
     MatchRunOptions o;
     o.clients = 1;
@@ -178,7 +178,7 @@ TEST_CASE(
     CHECK(link.pendingEventsHighWater == static_cast<size_t>(kOutboxCapacity));
     CHECK(r.pendingEventsHighWater == static_cast<size_t>(kOutboxCapacity));
     CHECK(r.skippedSnapshots == link.skippedSnapshots);
-    CHECK(r.skippedSnapshots > 0); // no ack, no baseline, and one full set a second
+    CHECK(r.skippedSnapshots > 0); // no ack, no baseline, and a full set every resend timeout (R19)
     CHECK(r.deferredEvents == link.deferredEvents);
     CHECK(r.oversizeFallbacks == link.oversizeFallbacks);
     CHECK(r.clientsSynced == 0);

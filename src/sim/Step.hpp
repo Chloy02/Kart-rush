@@ -22,8 +22,9 @@ namespace kr::sim {
 class PhysicsWorld;
 
 // What a tick reads besides the state. The sweeper is borrowed and answers for the same arena as the world: the
-// arena's own (makeArenaSweeper), or a test's or the control run's double. The world's wheelRadius is baked into it, so
-// a HandlingDef with another wheelRadius needs a new PhysicsWorld; the other drive fields are read live.
+// arena's own (makeArenaSweeper), or a test's or the control run's double. The world's wheelRadius, chassisRadius and
+// chassisHalfLen are baked into it, so a HandlingDef with another value for any of them needs a new PhysicsWorld; the
+// other handling fields are read live.
 struct StepContext {
     const PhysicsWorld& world;
     const HandlingDef& handling;

@@ -46,7 +46,9 @@ struct SpawnResult {
 //
 // A request that names no kind (None, or a value no kind has) or a seat >= kMaxKarts spawns nothing and returns a
 // default SpawnResult: such a slot would not be canonical. The sim's own phases never ask for one.
-// Precondition: the caps hold on entry, as they do in every state this function and the snapshot decoder produce.
+// The caps hold in every state this function produces, but the snapshot decoder does not check them (validWorld), so a
+// client can hold a world that breaks them. A request with no victim then meets a full array: it spawns nothing and
+// returns a default SpawnResult. It never writes past the array.
 SpawnResult spawnEntity(WorldState& w, const SpawnRequest& r, EventBuffer& events);
 
 // Removes the entity, re-compacts the array and zero-fills the freed tail slot, then emits one event of kind `why`

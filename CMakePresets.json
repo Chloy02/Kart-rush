@@ -47,7 +47,8 @@
       "inherits": "linux-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "KR_SANITIZE": "ON"
+        "KR_SANITIZE": "ON",
+        "KR_SIM_PHASE_TIMERS": "ON"
       }
     },
     {

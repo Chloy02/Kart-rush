@@ -17,8 +17,9 @@
 //     - Odd ticks: an InputRelay on Inputs, sent even when it carries no inputs.
 //     - Exception 1: a full snapshot is 2–3 SnapshotParts on the same tick.
 //     - Exception 2: an even tick sends nothing to a client with no usable baseline (no ack yet, or an ack that has
-//       left the ring) when its last full set went out less than 1 s ago. That is normal for about one RTT after a
-//       join, and it is counted in skippedSnapshots.
+//       left the ring) when its last full set went out less than its full-set gap ago: 1 s, or for a client that has
+//       never acked, min(1 s, the outbox's resend timeout) (R19). That is normal for about one RTT after a join, and
+//       it is counted in skippedSnapshots.
 //     A snapshot is never skipped for size, and never omits world state: an oversize delta becomes a full snapshot in
 //     parts (Task 14).
 //  4. Client to server: nothing after Hello until the client's first complete snapshot, as until then it has no
@@ -28,8 +29,8 @@
 //     snapshot carries the newest input tick the server holds for that client, and the client stops resending inputs
 //     up to that tick.
 //  6. Full snapshots: sent for the first snapshot after the start, and whenever the client's ack is not in the
-//     server's ring; at most one per second per client, except as the oversize fallback (item 3); used only once all
-//     their parts have arrived.
+//     server's ring; at most one per second per client, except as the oversize fallback (item 3) and R19's retry for a
+//     client that has never acked (item 3); used only once all their parts have arrived.
 //  7. Idle and loss. A seat whose client sends nothing keeps repeating its levels (sim::levelsOnly), and so does a
 //     disconnected seat; M5 adds the lobby rules. A client that receives nothing for 2 s counts a stall; M1 reports
 //     it, and M5 adds timeouts.

@@ -40,7 +40,8 @@ class Simulation {
     // Builds its own PhysicsWorld from the arena, on this thread.
     Simulation(const ArenaDef& arena, const HandlingDef& handling, uint64_t matchSeed = 1);
     // Shares a PhysicsWorld built earlier (tests, tools), which must not be null and must be used on this thread only.
-    // The world's wheelRadius is baked into it, so `handling` must carry the wheelRadius the world was built with.
+    // The world's wheelRadius, chassisRadius and chassisHalfLen are baked into it, so `handling` must carry the values
+    // the world was built with.
     // The simulation keeps the pointer for its own lifetime: the arena sweeper borrows the world.
     Simulation(std::shared_ptr<const PhysicsWorld> world, const HandlingDef& handling, uint64_t matchSeed = 1);
     ~Simulation();
