@@ -143,6 +143,9 @@ void writeEntityId(detail::BitSink& s, uint32_t id)
                e.seatB == sim::kNoSeat;
     case EventKind::EntityHitKart:
         return e.seatA < sim::kMaxKarts && (e.entity >> 24) < sim::kMaxKarts && e.seatB == sim::kNoSeat;
+    case EventKind::KartWrecked: // M3: protocol 2 carries them (M3 Task 2); until then they are not wire events
+    case EventKind::LootPicked:
+        return false;
     }
     return false;
 }
@@ -402,6 +405,9 @@ size_t eventBits(const SimEvent& e)
         return kEventHeaderBits + kEntityIdBits;
     case EventKind::EntityHitKart:
         return kEventHeaderBits + 3 + kEntityIdBits;
+    case EventKind::KartWrecked: // M3 Task 2
+    case EventKind::LootPicked:
+        break;
     }
     return kEventHeaderBits; // not an event: the encoder asserts, and the decoder rejects the kind
 }
@@ -427,6 +433,9 @@ void writeEvents(BitSink& s, std::span<const SimEvent> events, Tick now)
         case EventKind::EntityHitKart:
             s.bits(e.seatA, 3);
             writeEntityId(s, e.entity);
+            break;
+        case EventKind::KartWrecked: // M3 Task 2; canonicalEvent keeps them out until then
+        case EventKind::LootPicked:
             break;
         }
     }

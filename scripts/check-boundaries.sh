@@ -13,8 +13,9 @@
 #     at any depth (rule P6: every game header uses our own types, so that tests include
 #     any of them without raylib),
 #   - src/game/ has a const_cast, or includes sim/Simulation.hpp, sim/Step.hpp,
-#     sim/Phases.hpp or sim/world/PhysicsWorld.hpp (rule P1: presentation reads the
-#     world through PredictedClient's const accessors and cannot bypass the netcode),
+#     sim/Phases.hpp, sim/world/PhysicsWorld.hpp or sim/match/MatchPhases.hpp (rule P1:
+#     presentation reads the world through PredictedClient's const accessors and cannot
+#     bypass the netcode; M3 adds the combat tick's internals),
 #   - src/game/ names std::thread, std::jthread or std::async (rule P3: the main thread
 #     owns the window and every presentation object; the only other thread is the
 #     match server's, in src/net/),
@@ -115,7 +116,7 @@ game='^src/game/'
 check_rule "src/game/ may not const_cast: it reads the world through PredictedClient's const accessors (rule P1)" \
     '(^|[^[:alnum:]_])const_cast([^[:alnum:]_]|$)' '' "$game"
 check_rule "src/game/ may not include the simulation's insides, so practice cannot bypass the netcode (rule P1)" \
-    "${include}"'([^>"]*/)?sim/(Simulation|Step|Phases|world/PhysicsWorld)\.hpp[>"]' '' "$game"
+    "${include}"'([^>"]*/)?sim/(Simulation|Step|Phases|world/PhysicsWorld|match/MatchPhases)\.hpp[>"]' '' "$game"
 check_rule "src/game/ may not start a thread: the main thread owns every presentation object (rule P3)" \
     'std::(thread|jthread|async)([^[:alnum:]_]|$)' '' "$game"
 

@@ -26,6 +26,24 @@ constexpr std::array<SpawnPoint, kMaxKarts> kSpawns = [] {
 
 constexpr core::Vec3 kUp{0.0f, 1.0f, 0.0f};
 
+// M3's 12 loot points (D11), on the coarse floor (y = 0), each at least 3 m from every spawn: four inside the open
+// site that the scripted karts herd (within 14 m of its centre, between and beside the spawn rows), and eight in two
+// rings around it, clear of the fine strips, the ramps, the bridge and the walls.
+constexpr std::array<core::Vec3, 12> kLootPoints{{
+    {proving::kOpenX - 6.0f, 0.0f, 0.0f},
+    {proving::kOpenX + 6.0f, 0.0f, 0.0f},
+    {proving::kOpenX, 0.0f, 12.0f},
+    {proving::kOpenX, 0.0f, -12.0f},
+    {proving::kOpenX - 30.0f, 0.0f, 30.0f},
+    {proving::kOpenX - 30.0f, 0.0f, -30.0f},
+    {proving::kOpenX + 30.0f, 0.0f, 30.0f},
+    {proving::kOpenX + 30.0f, 0.0f, -30.0f},
+    {proving::kOpenX - 40.0f, 0.0f, 0.0f},
+    {proving::kOpenX + 40.0f, 0.0f, 0.0f},
+    {proving::kOpenX, 0.0f, 50.0f},
+    {proving::kOpenX, 0.0f, -50.0f},
+}};
+
 // The floor: one coarse mesh over the whole area (4 m cells), with holes where the three fine strips and the dense
 // patch go, so that those are the only surface there.
 MeshPart floorMesh()
@@ -142,6 +160,7 @@ ArenaDef provingGrounds()
     ArenaDef arena;
     arena.name = "proving-grounds";
     arena.spawns = kSpawns;
+    arena.lootPoints.assign(kLootPoints.begin(), kLootPoints.end());
     auto& parts = arena.parts;
     parts.reserve(177);
 

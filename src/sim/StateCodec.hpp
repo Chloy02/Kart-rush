@@ -15,7 +15,7 @@
 
 namespace kr::sim {
 
-inline constexpr size_t kSerializedWorldBytes = sizeof(WorldState); // 3,448
+inline constexpr size_t kSerializedWorldBytes = sizeof(WorldState); // 3,544: M1's 3,448, then the match block
 
 // Writes every field of w into out and returns the number of bytes written, always kSerializedWorldBytes. Equal
 // worlds give equal bytes: the canonical empty slots (WorldState.hpp) are all-zero, and nothing else is written.

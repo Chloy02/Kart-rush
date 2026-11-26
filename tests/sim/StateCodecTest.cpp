@@ -194,11 +194,11 @@ const std::array kMutators{
 TEST_SUITE("sim/state") {
 TEST_CASE("serializeWorld writes exactly kSerializedWorldBytes, and the hash of those bytes is hashWorld")
 {
-    static_assert(kSerializedWorldBytes == 3448);
+    static_assert(kSerializedWorldBytes == 3544); // M3: 3,448 + the 96-byte match block (D2)
     const WorldState w = populatedWorld();
     Bytes bytes{};
     bytes.fill(0xAA);
-    CHECK(serializeWorld(w, bytes) == 3448);
+    CHECK(serializeWorld(w, bytes) == 3544); // M3: 3,448 + the 96-byte match block (D2)
     CHECK(hashWorld(w) == kr::core::fnv1a64(std::as_bytes(std::span{bytes})));
 }
 
@@ -274,9 +274,9 @@ TEST_CASE("the serialised form is little-endian, field by field, in the document
     at(entity + 28, {0xEF, 0xBE, 0xAD, 0xDE}); // spawnTick
     at(entity + 32, {0x22, 0x21, 0x24, 0x23}); // ticksLeft, aux
     at(entity + 36, {0x03, 0x03, 0x26, 0x27}); // kind = TestMine, ownerSeat, bounces, flags
-    // The cooldown matrix is last: 64 bytes, row-major, both halves.
+    // The cooldown matrix: 64 bytes, row-major, both halves. M3: the 96-byte match block follows it (D2).
     const size_t pairs = 24 + 800 + 2560;
-    CHECK(pairs + 64 == kSerializedWorldBytes);
+    CHECK(pairs + 64 + 96 == kSerializedWorldBytes);
     CHECK(b[pairs + 1 * 8 + 6] == 9);
     CHECK(b[pairs + 6 * 8 + 1] == 9);
     CHECK(b[pairs + 1 * 8 + 5] == 0);
@@ -289,7 +289,10 @@ TEST_CASE("the hash of a literal world is pinned: the layout and the hash are th
 {
     // FNV-1a over the 3,448 bytes that a separate Python implementation of the layout produced for this world. Integers
     // and float literals (whose bits IEEE 754 fixes) only, so it is the same on every platform: a hard gate under Wine.
-    CHECK(hashWorld(literalWorld()) == 0xcf7dca1899173c3cull);
+    // M3: those bytes are now the prefix before the match block (D2), which the literal world leaves zero.
+    const Bytes b = serialized(literalWorld());
+    CHECK(kr::core::fnv1a64(std::as_bytes(std::span{b}.first<3448>())) == 0xcf7dca1899173c3cull);
+    CHECK(std::all_of(b.begin() + 3448, b.end(), [](uint8_t v) { return v == 0; }));
 }
 
 TEST_CASE("hashKart hashes the kart's bytes as serializeWorld lays them out")

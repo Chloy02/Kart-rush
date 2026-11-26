@@ -208,7 +208,8 @@ test_boundaries() {
     bcase "a const_cast in a comment in src/game passes" 0 src/game/app/Plant.cpp \
         'int f(int x) { return x; } // never a const_cast here (P1)' 'check-boundaries: PASS'
     local header
-    for header in sim/Simulation.hpp sim/Step.hpp sim/Phases.hpp sim/world/PhysicsWorld.hpp; do
+    for header in sim/Simulation.hpp sim/Step.hpp sim/Phases.hpp sim/world/PhysicsWorld.hpp \
+        sim/match/MatchPhases.hpp; do
         bcase "$header included from src/game (P1)" 1 src/game/screens/Plant.cpp "#include \"$header\"" \
             "src/game/ may not include the simulation's insides" 'src/game/screens/Plant\.cpp:1: '
     done

@@ -71,16 +71,17 @@ struct QuantizedWorld {
     // The pairs i < j in the order (0,1), (0,2) ... (0,7), (1,2) ... (6,7). The live matrix is symmetric, so one half
     // carries it all; dequantize writes both halves and a zero diagonal.
     std::array<uint8_t, kPairCooldownCount> pairCooldown{};
+    MatchState match{}; // M3 (D2): integers already, copied as they are
     friend bool operator==(const QuantizedWorld&, const QuantizedWorld&) = default;
 };
 static_assert(std::is_trivially_copyable_v<QuantizedKart> && std::is_trivially_copyable_v<QuantizedEntity> &&
               std::is_trivially_copyable_v<QuantizedWorld>);
 
-// Every integer field is copied exactly (the RNG words and the tick too); positions, velocities and suspensions round
-// half up to their codes, a velocity or suspension beyond its range saturates, and a rotation is packed by packQuat. A
-// NaN becomes code 0, which no valid state holds, so that a corrupt one still quantises the same on every peer.
-// Inactive karts and slots at or beyond entityCount (clamped to kMaxEntities) quantise to all-zero. Pins the
-// simulation's MXCSR for its duration (ADR-002 rule 4).
+// Every integer field is copied exactly (the RNG words, the tick and M3's match block too); positions, velocities and
+// suspensions round half up to their codes, a velocity or suspension beyond its range saturates, and a rotation is
+// packed by packQuat. A NaN becomes code 0, which no valid state holds, so that a corrupt one still quantises the same
+// on every peer. Inactive karts and slots at or beyond entityCount (clamped to kMaxEntities) quantise to all-zero. Pins
+// the simulation's MXCSR for its duration (ADR-002 rule 4).
 [[nodiscard]] QuantizedWorld quantize(const WorldState& w);
 
 // Writes every byte of out: a kart whose active is 0 and an entity slot at or beyond q.entityCount become all-zero

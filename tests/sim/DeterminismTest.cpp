@@ -18,6 +18,7 @@
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
 #include "sim/kart/KartState.hpp"
+#include "sim/match/MatchState.hpp"
 #include "sim/tools/MixedScenario.hpp"
 #include "sim/world/PhysicsWorld.hpp"
 #include "sim/world/ProvingGrounds.hpp"
@@ -118,9 +119,23 @@ constexpr int kDenseTicks = 150;
     return world;
 }
 
+// M1's goldens were recorded over M1's whole world, which is now the first 3,448 serialised bytes: the match block
+// follows it (M3 D2). Nothing writes the block with combat off, so the goldens hash that prefix, and require the block
+// to be zero.
+constexpr std::size_t kM1WorldBytes = kSerializedWorldBytes - sizeof(MatchState);
+static_assert(kM1WorldBytes == 3448);
+
+[[nodiscard]] uint64_t hashM1World(const WorldState& w)
+{
+    REQUIRE_MESSAGE(w.match == MatchState{}, "the match block is not zero with combat off (tick " << w.tick << ")");
+    std::array<uint8_t, kSerializedWorldBytes> bytes;
+    (void)serializeWorld(w, bytes);
+    return kr::core::fnv1a64(std::as_bytes(std::span{bytes}.first<kM1WorldBytes>()));
+}
+
 // A recorded tape through advance on `world`, with the mixed scenario of `site` set up: the hash after each tick.
 [[nodiscard]] std::vector<uint64_t> replayOn(const std::shared_ptr<const PhysicsWorld>& world, Site site,
-                                             const InputTape& tape)
+                                             const InputTape& tape, uint64_t (*hash)(const WorldState&) = hashWorld)
 {
     Simulation simulation(world, HandlingDef{}, kSeed);
     setUpMixedScenario(simulation, site);
@@ -129,7 +144,7 @@ constexpr int kDenseTicks = 150;
     for (const KartInputs& inputs : tape) {
         events.clear();
         simulation.advance(inputs, events);
-        hashes.push_back(hashWorld(simulation.state()));
+        hashes.push_back(hash(simulation.state()));
     }
     return hashes;
 }
@@ -332,7 +347,7 @@ struct PairOrdering {
         for (int t = 0; t < 3; ++t) {
             events.clear();
             simulation.advance(idle, events);
-            const uint64_t tickHash = hashWorld(simulation.state());
+            const uint64_t tickHash = hashM1World(simulation.state()); // M3: chained over the 3,448-byte prefix
             hash = kr::core::fnv1a64(std::as_bytes(std::span{&tickHash, 1}), hash);
         }
         if (pair + 1 == kCheckedPairs) {
@@ -420,7 +435,8 @@ TEST_CASE("golden per-tick hashes: the recorded deck inputs reproduce the Linux-
     CHECK(distinct(golden) == golden.size());
 
     tape.resize(static_cast<std::size_t>(kRunTicks));
-    const std::vector<uint64_t> replayed = replayOn(provingGroundsWorld(), Site::Deck, tape);
+    // M3: hashed over M1's 3,448-byte prefix, with the match block required to be zero (D2), so the file is M1's.
+    const std::vector<uint64_t> replayed = replayOn(provingGroundsWorld(), Site::Deck, tape, hashM1World);
     const std::vector<uint64_t> expected(golden.begin(), golden.begin() + kRunTicks);
     const int mismatch = firstDifference(replayed, expected);
     INFO("the golden is the hash after each tick, so line N is the world at the start of tick N + 1");

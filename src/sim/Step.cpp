@@ -4,14 +4,16 @@
 
 #include "core/FpEnv.hpp"
 #include "core/Vec3.hpp"
+#include "sim/match/MatchPhases.hpp"
+#include "sim/match/Weapons.hpp"
 #include "sim/world/EntityCollision.hpp"
 #include "sim/world/PhysicsWorld.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #ifdef KR_SIM_PHASE_TIMERS
-#include <algorithm>
 #include <chrono>
 #include <span>
 #endif
@@ -131,6 +133,73 @@ void replaceFallenKarts(const StepContext& ctx, WorldState& w)
     }
 }
 
+// M3's combat tick (Step.hpp), beside M1's step, which stays as it was (D1). The caller holds the simulation's MXCSR
+// and has zeroed the counters.
+void stepCombat(const StepContext& ctx, WorldState& w, std::span<const InputCmd, kMaxKarts> inputs, EventBuffer& events,
+                StepDiagnostics& counters, PartClock& clock)
+{
+    const MatchRules& rules = *ctx.rules;
+    const bool over = matchOver(w, rules);
+    // After the end every input is neutral (D3): the karts coast to rest, and nobody fires.
+    std::array<InputCmd, kMaxKarts> cmds{};
+    if (!over) {
+        std::copy(inputs.begin(), inputs.end(), cmds.begin());
+    }
+
+    // Phases 1 and 2, a spiked kart on the Spike Ring's handling.
+    std::array<KartScratch, kMaxKarts> scratch{};
+    for (std::size_t seat = 0; seat < w.karts.size(); ++seat) {
+        KartState& kart = w.karts[seat];
+        if (!isLive(kart)) {
+            scratch[seat] = idleScratch(kart);
+        } else if (spikeActive(kart)) {
+            driveKart(ctx.world, spikedHandling(ctx.handling), kart, cmds[seat], scratch[seat], counters);
+        } else {
+            driveKart(ctx.world, ctx.handling, kart, cmds[seat], scratch[seat], counters);
+        }
+    }
+    clock.lap(Part::Drive);
+    // Phase 3.
+    for (std::size_t seat = 0; seat < w.karts.size(); ++seat) {
+        if (isLive(w.karts[seat])) {
+            applyArenaSweep(ctx.sweeper, ctx.handling, w.karts[seat], scratch[seat], counters);
+        }
+    }
+    clock.lap(Part::Sweep);
+    // Phases 4 and 5 push into the tick's own buffer, which collectRams reads and which joins `events` last, so that
+    // an overflow drops bumps and entity events, never a wreck or a pickup (review minor 3).
+    EventBuffer local;
+    uint32_t touchingPairs = 0;
+    resolveKartContacts(ctx.handling, w, scratch, ctx.sweeper, local, counters, &touchingPairs);
+    DamageList damage;
+    if (!over) {
+        collectRams(w, touchingPairs, local.view(), damage); // 4b
+    }
+    clock.lap(Part::Contacts);
+    // Phase 5: this tick's presses fire first, so a rocket is stepped in the tick it is fired; then 5c applies every
+    // hit of the tick at once (ADR-004's two phases): nothing reads health before it.
+    fireWeapons(ctx, w, cmds, local, damage);
+    stepEntities(ctx.world, ctx.handling, w, scratch, local, counters, over ? nullptr : &damage);
+    if (!over) {
+        applyDamage(rules, ctx, w, damage, events);
+    }
+    clock.lap(Part::Entities);
+    // Phase 6: the timers, then respawns and void deaths, then the loot boxes. The last two run after the end too, for
+    // their clean-up (review minor 1).
+    tickTimers(w);
+    stepMatchFlow(ctx, w, events);
+    stepLoot(ctx, w, events);
+    clock.lap(Part::Timers);
+
+    for (const SimEvent& e : local.view()) {
+        events.push(e);
+    }
+    events.dropped += local.dropped;
+    events.sortCanonical();
+    ++w.tick;
+    clock.lap(Part::Sort);
+}
+
 } // namespace
 
 void placeAtSpawn(KartState& k, const HandlingDef& h, const SpawnPoint& s)
@@ -157,6 +226,10 @@ void stepWorld(const StepContext& ctx, WorldState& w, std::span<const InputCmd, 
     StepDiagnostics& counters = diag != nullptr ? *diag : localDiag;
     // driveKart and the sweeps add to four of the counters and assign the fifth, so a reused diag would mix ticks.
     counters = StepDiagnostics{};
+    if (ctx.rules != nullptr && ctx.rules->combat) {
+        stepCombat(ctx, w, inputs, events, counters, clock);
+        return;
+    }
 
     // Phases 1 and 2. The scratch lives for this tick only; every live kart's startPosition is set here, before the
     // pair phase reads it (a zero start would make every pair with that kart a spurious fast pair).

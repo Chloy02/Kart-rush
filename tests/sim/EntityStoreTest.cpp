@@ -533,7 +533,8 @@ TEST_CASE("a request that names no kind or no seat spawns nothing, changes nothi
     const WorldState before = w;
     events.clear();
 
-    for (const EntityKind kind : {EntityKind::None, static_cast<EntityKind>(5), static_cast<EntityKind>(255)}) {
+    // M3: 7, not 5, is a kind nobody has: 5 and 6 are now the Rocket and the Mine (M3 Task 1).
+    for (const EntityKind kind : {EntityKind::None, static_cast<EntityKind>(7), static_cast<EntityKind>(255)}) {
         const SpawnResult r = spawnEntity(w, request(kind, 0), events);
         CHECK(r.id == EntityId{});
         CHECK_FALSE(r.evicted.has_value());

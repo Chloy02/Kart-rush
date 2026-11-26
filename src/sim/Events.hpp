@@ -20,8 +20,15 @@ enum class EventKind : uint8_t {
     EntitySpawned = 2,
     EntityDespawned = 3,
     EntityHitKart = 4,
-    EntityEvicted = 5
+    EntityEvicted = 5,
+    // M3 (D10). KartWrecked: seatA the victim, seatB the credited seat or kNoSeat, reserved the DamageCause.
+    // LootPicked: seatA the picker, reserved the WeaponKind, entity the box's index. The wire's u3 kind is now full.
+    KartWrecked = 6,
+    LootPicked = 7
 };
+
+// What wrecked a kart: KartWrecked's `reserved`, and a DamageEntry's cause.
+enum class DamageCause : uint8_t { Stinger = 1, Rocket = 2, Mine = 3, Ram = 4, Void = 5 };
 
 // The whole struct is the ledger key: two events are the same event exactly when every field is equal, and they order
 // field by field, tick first.

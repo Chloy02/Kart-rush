@@ -138,12 +138,12 @@ TEST_CASE("the decoder rejects what dequantize would trust")
     };
     const RawEntity a{1, 0, 5, 1, {}}, b{1, 1, 5, 2, {}}, c{2, 0, 9, 3, {}}; // ids ascend: owner, then tick, then slot
     CHECK(status(3, {a, b, c}) == DecodeStatus::Complete);
-    for (const uint32_t kind : {0u, 5u, 6u, 7u}) { // None and the kinds nobody has
+    for (const uint32_t kind : {0u, 7u}) { // None and the kind nobody has (M3: 5 and 6 are the Rocket and the Mine)
         RawEntity bad = b;
         bad.kind = kind;
         CHECK(status(3, {a, bad, c}) == DecodeStatus::Malformed);
     }
-    for (const uint32_t kind : {1u, 2u, 3u, 4u}) {
+    for (const uint32_t kind : {1u, 2u, 3u, 4u, 5u, 6u}) { // M3: a kind with a kindDef row is known (Task 1)
         RawEntity good = b;
         good.kind = kind;
         CHECK(status(3, {a, good, c}) == DecodeStatus::Complete);

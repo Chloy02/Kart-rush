@@ -11,6 +11,7 @@
 
 #include "sim/SimTypes.hpp"
 #include "sim/kart/KartState.hpp"
+#include "sim/match/MatchState.hpp"
 #include "sim/world/EntityState.hpp"
 
 #include <array>
@@ -31,8 +32,10 @@ struct WorldState {
     std::array<EntityState, kMaxEntities> entities;
     // The bump cooldown of each pair, in ticks: symmetric, with a zero diagonal.
     std::array<std::array<uint8_t, kMaxKarts>, kMaxKarts> pairCooldown;
+    // M3's match block (D2), last, so the first 3,448 bytes are M1's whole world. All-zero with combat off.
+    MatchState match;
 };
-static_assert(sizeof(WorldState) == 3448 && std::is_trivially_copyable_v<WorldState>);
+static_assert(sizeof(WorldState) == 3544 && std::is_trivially_copyable_v<WorldState>);
 
 // All-zero bytes, then the RNG words of core::Rng(matchSeed, kSimRngStream): tick 0, no karts, no entities. Pins the
 // simulation's MXCSR for its duration (ADR-002 rule 4).

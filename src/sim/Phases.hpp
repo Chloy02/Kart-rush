@@ -23,6 +23,7 @@
 namespace kr::sim {
 
 class PhysicsWorld;
+struct DamageList; // sim/match/MatchPhases.hpp
 
 // What one kart's earlier phases hand to the later ones within a tick.
 struct KartScratch {
@@ -75,13 +76,19 @@ void applyArenaSweep(const ChassisSweeper& sweeper, const HandlingDef& h, KartSt
 // The response to a sweep's arena contacts: sliding along walls, and the impact response when asked (Task 3).
 void respondToArenaContacts(const HandlingDef& h, KartState& kart, const SweepResult& sweep, bool impactResponse);
 
-// Phase 4: kart against kart, Jacobi, with scripted bumps and swept separations (Task 12).
+// Phase 4: kart against kart, Jacobi, with scripted bumps and swept separations (Task 12). M3: if touchingPairs is
+// given, it receives the pairs whose capsules touch after the resolution, one bit per pair i < j in M1's pair order,
+// (0,1) as bit 0 to (6,7) as bit 27, whatever the bump cooldown (D8; M3 Task 5 fills it).
 void resolveKartContacts(const HandlingDef& h, WorldState& w, std::span<const KartScratch, kMaxKarts> scratch,
-                         const ChassisSweeper& sweeper, EventBuffer& events, StepDiagnostics& diag);
+                         const ChassisSweeper& sweeper, EventBuffer& events, StepDiagnostics& diag,
+                         uint32_t* touchingPairs = nullptr);
 
 // Phase 5: fire presses spawn test entities, then every entity moves and collides (Task 13).
 void fireTestLaunchers(WorldState& w, std::span<const InputCmd, kMaxKarts> inputs, EventBuffer& events);
+// M3: the weapons' kinds (Rocket, Mine) push their hits into `damage` when it is given; with it null (combat off, or
+// after the end) they still fly, fall and rest (M3 Task 3).
 void stepEntities(const PhysicsWorld& world, const HandlingDef& h, WorldState& w,
-                  std::span<const KartScratch, kMaxKarts> scratch, EventBuffer& events, StepDiagnostics& diag);
+                  std::span<const KartScratch, kMaxKarts> scratch, EventBuffer& events, StepDiagnostics& diag,
+                  DamageList* damage = nullptr);
 
 } // namespace kr::sim

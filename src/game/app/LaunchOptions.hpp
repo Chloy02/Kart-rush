@@ -24,6 +24,9 @@ struct LaunchOptions {
     float seconds = 0.0f; // --seconds N: quit after N seconds, 0 to a day; N x 60 frames under --fixed-step; 0 never
     std::string script, telemetry, screenshotDir; // --script FILE, --telemetry FILE, --screenshot-dir DIR
     std::string frameReport;                      // --frame-report FILE: the frame statistics as JSON, at the end
+    bool noAudio = false;                         // --no-audio: no audio device; the game runs silent (M3 P9)
+    int matchSeconds = 180;                       // --match-seconds N, 10-600: the combat match's length (M3 D3)
+    bool armedKarts = false;                      // --armed-karts: the scripted karts tap fire every 90 ticks (M3 D14)
 };
 
 enum class ParseStatus : uint8_t { Run, Help, Error };

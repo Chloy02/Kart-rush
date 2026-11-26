@@ -5,11 +5,14 @@
 #include "core/FpEnv.hpp"
 #include "net/server/MatchServer.hpp"
 #include "net/server/MatchServerThread.hpp"
+#include "sim/match/MatchRules.hpp"
 #include "sim/tools/ScriptedDriver.hpp"
 
 #include <algorithm>
 #include <cassert>
+#include <cstdint>
 #include <optional>
+#include <utility>
 
 namespace kr::game {
 
@@ -17,10 +20,20 @@ namespace {
 
 constexpr int64_t kUsPerSecond = 1'000'000;
 
+// The rules both ends run (D1, D3): the server's and the client's simulations must agree on them.
+[[nodiscard]] sim::MatchRules rulesFor(const LocalMatchConfig& cfg)
+{
+    sim::MatchRules rules;
+    rules.combat = cfg.combat;
+    rules.matchTicks = static_cast<uint32_t>(std::max(cfg.matchSeconds, 0)) * sim::kTickHz;
+    return rules;
+}
+
 // The server's half: every seat offered, and the clock starting once the player and the scripted karts are all in.
 [[nodiscard]] net::MatchConfig serverConfig(const LocalMatchConfig& cfg)
 {
     net::MatchConfig server;
+    server.rules = rulesFor(cfg);
     server.matchSeed = cfg.matchSeed;
     server.maxSeats = sim::kMaxKarts;
     server.expectedSeats = static_cast<uint8_t>(cfg.karts);
@@ -48,6 +61,8 @@ LocalMatchConfig matchConfigFrom(const LaunchOptions& o)
     cfg.karts = o.karts;
     cfg.virtualTime = o.fixedStep;
     cfg.autodrive = o.autodrive;
+    cfg.matchSeconds = o.matchSeconds;
+    cfg.armedKarts = o.armedKarts;
     return cfg;
 }
 
@@ -69,8 +84,10 @@ LocalMatch::LocalMatch(LocalMatchConfig cfg)
     // Built here, on the thread that pumps it (M1's contract notes). It takes seat 0, the lowest free one. With
     // autodrive its driver is made on the first call, as MatchHarness's scriptedLocalInput does: empty here, so that a
     // copy of the std::function never copies one that has run (a copy forks the LCG).
+    net::ClientConfig clientConfig;
+    clientConfig.rules = rulesFor(cfg_);
     client_ = std::make_unique<net::PredictedClient>(
-        net::ClientConfig{}, *clientEnd_, clock_,
+        std::move(clientConfig), *clientEnd_, clock_,
         [this, driver = std::optional<sim::ScriptedDriver>{}](const sim::WorldState& w, uint8_t seat,
                                                               sim::Tick tick) mutable {
             assert(core::simFpStateActive()); // pump() holds the simulation's floating-point state

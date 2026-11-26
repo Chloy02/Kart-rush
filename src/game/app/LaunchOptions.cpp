@@ -69,6 +69,12 @@ bool parseValue(std::string_view option, std::string_view value, LaunchOptions& 
             return false;
         }
         out.seconds = seconds;
+    } else if (option == "--match-seconds") {
+        int seconds = 0;
+        if (!parseWhole(value, seconds) || seconds < 10 || seconds > 600) {
+            return false;
+        }
+        out.matchSeconds = seconds;
     } else if (option == "--script") {
         out.script = value;
     } else if (option == "--telemetry") {
@@ -100,9 +106,13 @@ ParseStatus parseLaunchOptions(std::span<const std::string_view> args, LaunchOpt
             out.vsync = false;
         } else if (arg == "--autodrive") {
             out.autodrive = true;
+        } else if (arg == "--no-audio") {
+            out.noAudio = true;
+        } else if (arg == "--armed-karts") {
+            out.armedKarts = true;
         } else if (arg == "--size" || arg == "--render-scale" || arg == "--karts" || arg == "--frames" ||
                    arg == "--seconds" || arg == "--script" || arg == "--telemetry" || arg == "--screenshot-dir" ||
-                   arg == "--frame-report") {
+                   arg == "--frame-report" || arg == "--match-seconds") {
             if (i + 1 == args.size()) {
                 error = std::string(arg) + " needs a value";
                 return ParseStatus::Error;
@@ -144,6 +154,8 @@ std::string_view launchOptionsHelp()
            "  --fullscreen          play fullscreen; F11 or Alt + Enter switch at any time\n"
            "  --render-scale S      draw the 3D scene at S times the window's resolution, 0.25 to 1.0 (default 1.0)\n"
            "  --karts N             you and N - 1 scripted karts, 1 to 8 (default 8)\n"
+           "  --match-seconds N     the match's length in seconds, 10 to 600 (default 180)\n"
+           "  --no-audio            play without sound\n"
            "  --no-vsync            do not wait for the display's refresh, and set no frame-rate target\n"
            "  --gl-debug            log the OpenGL driver's debug messages\n"
            "\n"
@@ -152,6 +164,7 @@ std::string_view launchOptionsHelp()
            "  --frames N            quit after N frames\n"
            "  --seconds N           quit after N seconds (N x 60 frames with --fixed-step); N may be a decimal\n"
            "  --autodrive           a scripted driver steers your kart\n"
+           "  --armed-karts         the scripted karts tap fire every 90 ticks\n"
            "  --script FILE         run an automation script, one command to a line: wait N, wait-synced N, press "
            "KEY,\n"
            "                        release KEY, tap KEY [N], screenshot NAME, log TEXT, quit\n"

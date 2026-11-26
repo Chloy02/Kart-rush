@@ -33,7 +33,10 @@ struct LocalMatchConfig {
     int karts = 8;            // seat 0 is the player's; seats 1 .. karts - 1 are server-side scripted karts (D4)
     bool virtualTime = false; // --fixed-step: a ManualClock moved on one frame per pump, the server pumped inline
     uint64_t matchSeed = 1;
-    bool autodrive = false; // --autodrive: seat 0 is driven by sim::mixedDriverFor, and setLocalInput is ignored
+    bool autodrive = false;  // --autodrive: seat 0 is driven by sim::mixedDriverFor, and setLocalInput is ignored
+    bool combat = false;     // M3: the combat match (D1); M3 Task 12 turns it on
+    int matchSeconds = 180;  // --match-seconds: the combat match's length (D3)
+    bool armedKarts = false; // --armed-karts: the scripted karts tap fire every 90 ticks (D14; M3 Task 12)
 };
 
 [[nodiscard]] LocalMatchConfig matchConfigFrom(const LaunchOptions& o);

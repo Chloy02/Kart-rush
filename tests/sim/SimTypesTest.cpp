@@ -106,7 +106,7 @@ TEST_CASE("the state types have the sizes the wire and the state hash depend on,
     CHECK(sizeof(KartState) == 100);
     CHECK(sizeof(EntityState) == 40);
     CHECK(sizeof(SimEvent) == 12);
-    CHECK(sizeof(WorldState) == 3448);
+    CHECK(sizeof(WorldState) == 3544); // M3: 3,448 + the 96-byte match block after pairCooldown (D2)
     CHECK(std::is_trivially_copyable_v<InputCmd>);
     CHECK(std::is_trivially_copyable_v<KartState>);
     CHECK(std::is_trivially_copyable_v<EntityState>);

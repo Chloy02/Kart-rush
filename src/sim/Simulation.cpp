@@ -12,15 +12,16 @@
 
 namespace kr::sim {
 
-Simulation::Simulation(const ArenaDef& arena, const HandlingDef& handling, uint64_t matchSeed)
-    : Simulation(std::make_shared<const PhysicsWorld>(arena, handling), handling, matchSeed)
+Simulation::Simulation(const ArenaDef& arena, const HandlingDef& handling, uint64_t matchSeed, MatchRules rules)
+    : Simulation(std::make_shared<const PhysicsWorld>(arena, handling), handling, matchSeed, rules)
 {
 }
 
 // emptyWorld pins the simulation's MXCSR for the state it builds, in the initialiser list, and the guard below covers
 // the rest of the construction.
-Simulation::Simulation(std::shared_ptr<const PhysicsWorld> world, const HandlingDef& handling, uint64_t matchSeed)
-    : world_(std::move(world)), handling_(handling), state_(emptyWorld(matchSeed))
+Simulation::Simulation(std::shared_ptr<const PhysicsWorld> world, const HandlingDef& handling, uint64_t matchSeed,
+                       MatchRules rules)
+    : world_(std::move(world)), handling_(handling), rules_(rules), state_(emptyWorld(matchSeed))
 {
     const core::ScopedSimFpState fpState;
     assert(world_ != nullptr);
@@ -49,10 +50,15 @@ const PhysicsWorld* Simulation::physics() const
     return world_.get();
 }
 
+const MatchRules& Simulation::rules() const
+{
+    return rules_;
+}
+
 void Simulation::step(std::span<const InputCmd, kMaxKarts> inputs, EventBuffer& events, StepDiagnostics* diag)
 {
     const ChassisSweeper& sweeper = injectedSweeper_ != nullptr ? *injectedSweeper_ : *arenaSweeper_;
-    stepWorld(StepContext{*world_, handling_, sweeper}, state_, inputs, events, diag);
+    stepWorld(StepContext{*world_, handling_, sweeper, &rules_}, state_, inputs, events, diag);
 }
 
 void Simulation::advance(std::span<const InputCmd, kMaxKarts> inputs, EventBuffer& events, StepDiagnostics* diag)

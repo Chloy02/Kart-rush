@@ -229,4 +229,39 @@ TEST_CASE("the help text lists every script command")
         CHECK(help.find(command) != std::string_view::npos);
     }
 }
+
+TEST_CASE("M3: --no-audio, --armed-karts and --match-seconds N, 10 to 600 (default 180)")
+{
+    const Parsed defaults = parse({});
+    REQUIRE(defaults.status == ParseStatus::Run);
+    CHECK_FALSE(defaults.options.noAudio);
+    CHECK_FALSE(defaults.options.armedKarts);
+    CHECK(defaults.options.matchSeconds == 180);
+
+    const Parsed p = parse({"--no-audio", "--armed-karts", "--match-seconds", "30"});
+    REQUIRE(p.status == ParseStatus::Run);
+    CHECK(p.options.noAudio);
+    CHECK(p.options.armedKarts);
+    CHECK(p.options.matchSeconds == 30);
+    CHECK(p.options.karts == 8); // and nothing else
+    CHECK_FALSE(p.options.autodrive);
+
+    CHECK(parse({"--match-seconds", "10"}).options.matchSeconds == 10);
+    CHECK(parse({"--match-seconds", "600"}).options.matchSeconds == 600);
+    for (const std::string_view bad : {"5", "9", "601", "-30", "30s", "", "1.5"}) {
+        CAPTURE(bad);
+        const Parsed e = parse({"--match-seconds", bad});
+        CHECK(e.status == ParseStatus::Error);
+        CHECK(names(e.error, "--match-seconds"));
+    }
+    const Parsed missing = parse({"--match-seconds"});
+    CHECK(missing.status == ParseStatus::Error);
+    CHECK(names(missing.error, "--match-seconds"));
+
+    const std::string_view help = kr::game::launchOptionsHelp();
+    for (const std::string_view option : {"--no-audio", "--armed-karts", "--match-seconds"}) {
+        CAPTURE(option);
+        CHECK(help.find(option) != std::string_view::npos);
+    }
+}
 } // TEST_SUITE("game/launch-options")

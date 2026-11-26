@@ -33,6 +33,8 @@
 #include "sim/Simulation.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
+#include "sim/match/MatchRules.hpp"
+#include "sim/match/MatchState.hpp"
 #include "sim/world/ArenaDef.hpp"
 #include "sim/world/ProvingGrounds.hpp"
 
@@ -61,6 +63,7 @@ using LocalInputSource = std::function<sim::InputCmd(const sim::WorldState& pred
 struct ClientConfig {
     sim::ArenaDef arena = sim::provingGrounds();
     sim::HandlingDef handling{};
+    sim::MatchRules rules{}; // M3: the server's rules, set on both ends (D1, D3; M5 puts the length in Welcome)
 };
 
 // Why the client replayed, or resynced, at a snapshot.
@@ -144,6 +147,11 @@ class PredictedClient {
     [[nodiscard]] float rate() const { return tickClock_.rate(); }
 
     [[nodiscard]] EventLedger& ledger() { return ledger_; }
+    [[nodiscard]] const EventLedger& ledger() const { return ledger_; }
+    // The match block of the newest processed snapshot: the scoreboard's, as the score waits for the server (ADR-004).
+    // All-zero before the first one. M3: protocol 1 carries no block, so it stays zero until Task 2's protocol 2.
+    [[nodiscard]] const sim::MatchState& confirmedMatch() const { return newest_.match; }
+    [[nodiscard]] const sim::MatchRules& rules() const { return sim_.rules(); }
     [[nodiscard]] const ClientStats& stats() const { return stats_; }
     [[nodiscard]] const ErrorSmoother& smoother() const { return smoother_; }
     // For ownerThreadViolations() in Task 22a.

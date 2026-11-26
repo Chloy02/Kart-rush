@@ -27,6 +27,7 @@
 #include "sim/Simulation.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
+#include "sim/match/MatchRules.hpp"
 #include "sim/world/ArenaDef.hpp"
 #include "sim/world/ProvingGrounds.hpp"
 
@@ -51,6 +52,7 @@ struct MatchConfig {
     uint64_t matchSeed = 1;
     // The seats a match offers, and how many must be occupied (clients plus brains) before the tick clock starts.
     uint8_t maxSeats = 8, expectedSeats = 1;
+    sim::MatchRules rules{}; // M3: the match's rules, the same on every client (D1, D3); combat off by default
 };
 
 // A server-side seat's driver, in ADR-006's hook shape: the input for planTick, from the world as it is now.

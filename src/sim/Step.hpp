@@ -13,6 +13,7 @@
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
 #include "sim/kart/KartState.hpp"
+#include "sim/match/MatchRules.hpp"
 #include "sim/world/ArenaDef.hpp"
 
 #include <span>
@@ -24,11 +25,12 @@ class PhysicsWorld;
 // What a tick reads besides the state. The sweeper is borrowed and answers for the same arena as the world: the
 // arena's own (makeArenaSweeper), or a test's or the control run's double. The world's wheelRadius, chassisRadius and
 // chassisHalfLen are baked into it, so a HandlingDef with another value for any of them needs a new PhysicsWorld; the
-// other handling fields are read live.
+// other handling fields are read live. The rules are borrowed too: nullptr is MatchRules{}'s defaults, combat off.
 struct StepContext {
     const PhysicsWorld& world;
     const HandlingDef& handling;
     const ChassisSweeper& sweeper;
+    const MatchRules* rules = nullptr; // M3 (D1)
 };
 
 // Puts k on a spawn point: at its position, rideHeight above its ground, facing its yaw, at rest (placeKart). The one
@@ -56,6 +58,21 @@ void placeAtSpawn(KartState& k, const HandlingDef& h, const SpawnPoint& s);
 // (EventBuffer::sortCanonical), so that the phases' push order never shows. They are stamped with w.tick, which is
 // incremented after the last phase. If diag is given, the step zeroes it first and then fills it, so it holds this
 // tick's counters, not a running total. Pins the simulation's MXCSR for its duration (ADR-002 rule 4).
+//
+// That is the step with combat off, M1's byte for byte (D1). With ctx.rules->combat, it is M3's combat tick instead
+// (MatchPhases.hpp; the M3 plan's Architecture):
+//   1-2  driveKart, with spikedHandling for a kart whose Spike Ring is on;
+//   3    applyArenaSweep;
+//   4    resolveKartContacts, which reports the pairs touching this tick; 4b collectRams;
+//   5    fireWeapons (no TestRocket: a press with no weapon is nothing), then stepEntities; every hit goes into one
+//        DamageList; 5c applyDamage applies them all at once (ADR-004's two phases);
+//   6    the timers as above; then stepMatchFlow (respawns, void deaths) and stepLoot. No re-placement at the kill
+//        height: a fallen kart is stepMatchFlow's (D12).
+// Phases 4 and 5 push into a tick-local buffer that collectRams reads; applyDamage, stepMatchFlow and stepLoot push
+// into `events` first, then the local buffer is appended, its dropped count included, so an overflow drops bumps and
+// entity events, never a wreck or a pickup (review minor 3). Once matchOver, every input is neutral, rams, fire and
+// damage are skipped and stepEntities gets no DamageList; stepMatchFlow and stepLoot still run every tick, for the
+// clean-up of review minor 1.
 void stepWorld(const StepContext& ctx, WorldState& w, std::span<const InputCmd, kMaxKarts> inputs, EventBuffer& events,
                StepDiagnostics* diag = nullptr);
 

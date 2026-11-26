@@ -78,8 +78,9 @@ core::Pose interpolatePose(const core::Pose& from, const core::Pose& to, float a
 // The decoder is large (about 100 KB), so it is on the heap and the client stays small enough for a small stack.
 static_assert(sizeof(PredictedClient) <= 64 * 1024, "keep the client small: its decoder belongs on the heap");
 
+// The client's match seed is moot (1, Simulation's default): its first snapshot brings the server's RNG words.
 PredictedClient::PredictedClient(ClientConfig cfg, Transport& transport, const Clock& clock, LocalInputSource input)
-    : transport_(transport), clock_(clock), input_(std::move(input)), sim_(cfg.arena, cfg.handling),
+    : transport_(transport), clock_(clock), input_(std::move(input)), sim_(cfg.arena, cfg.handling, 1, cfg.rules),
       decoder_(std::make_unique<SnapshotDecoder>())
 {
 }

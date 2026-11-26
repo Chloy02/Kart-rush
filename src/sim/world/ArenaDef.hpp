@@ -65,6 +65,8 @@ struct ArenaDef {
     std::string name;
     std::vector<ArenaPart> parts;
     std::array<SpawnPoint, kMaxKarts> spawns{};
+    // M3: where the loot boxes stand, on the floor; box i is MatchState::lootReadyTick[i]. At most kMaxLootBoxes (16).
+    std::vector<core::Vec3> lootPoints;
 };
 
 } // namespace kr::sim

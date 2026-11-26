@@ -38,6 +38,13 @@ void centred(const char* text, const UiRect& r, float logicalSize, float scale)
 
 } // namespace
 
+bool initHud()
+{
+    return true; // M3 Task 9 loads the font
+}
+
+void shutdownHud() {}
+
 void drawHud(const HudModel& m, int screenWidth, int screenHeight)
 {
     const float s = uiScale(screenWidth, screenHeight);

@@ -397,6 +397,24 @@ TEST_CASE("zero forms survive a round trip, and equal worlds serialise to equal 
     CHECK(serialized(viaParts) == serialized(w));
 }
 
+TEST_CASE("the match block is integers, carried verbatim: quantise, dequantise and applyQuantization keep it (M3 D2)")
+{
+    WorldState w = threeKartsFiveEntities();
+    w.match.seats[0] = {7, 3, 5, 0};
+    w.match.seats[7] = {255, 254, 7, 9}; // any byte, the reserved one too
+    w.match.lootReadyTick[0] = 1;
+    w.match.lootReadyTick[11] = 0xFFFFFFFFu;
+    w.match.lootReadyTick[15] = 0x12345678u;
+    const QuantizedWorld q = quantize(w);
+    CHECK(q.match == w.match);
+    WorldState back = zeroed();
+    dequantize(q, back);
+    CHECK(back.match == w.match);
+    WorldState applied = w;
+    applyQuantization(applied);
+    CHECK(applied.match == w.match);
+}
+
 TEST_CASE("round trips stay within the quantisation steps over 10,000 seeded random states")
 {
     Gen g(20261104);

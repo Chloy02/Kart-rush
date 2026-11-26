@@ -88,6 +88,17 @@ template <typename Sink> constexpr void put(Sink& s, const EntityState& e)
     s.u8(static_cast<uint8_t>(e.kind)), s.u8(e.ownerSeat), s.u8(e.bounces), s.u8(e.flags);
 }
 
+// M3's match block (D2): per seat its four bytes, then each box's ready tick.
+template <typename Sink> constexpr void put(Sink& s, const MatchState& m)
+{
+    for (const SeatScore& seat : m.seats) {
+        s.u8(seat.score), s.u8(seat.deaths), s.u8(seat.respawnPoint), s.u8(seat.reserved);
+    }
+    for (const uint32_t ready : m.lootReadyTick) {
+        s.u32(ready);
+    }
+}
+
 template <typename Sink> constexpr void put(Sink& s, const WorldState& w)
 {
     s.u32(w.tick);
@@ -104,6 +115,7 @@ template <typename Sink> constexpr void put(Sink& s, const WorldState& w)
             s.u8(cooldown);
         }
     }
+    put(s, w.match); // last, so the first 3,448 bytes are M1's whole world
 }
 
 template <typename T> constexpr size_t countedSize()
@@ -117,12 +129,13 @@ template <typename T> constexpr size_t countedSize()
 // The state types have no padding, so a layout that writes each field once has exactly sizeof(T) bytes. A field that a
 // type gains and the codec does not write changes sizeof(T) first (its own static_assert says so) and, if that is
 // updated, fails here. (WorldState itself is not counted this way: GCC 13 hits an internal compiler error on a
-// constexpr WorldState{}. Its parts are the two counted types, the 24-byte header (tick, entityCount, both RNG words)
-// and the cooldown matrix, and this checks that they are all it holds.)
+// constexpr WorldState{}. Its parts are the three counted types, the 24-byte header (tick, entityCount, both RNG
+// words) and the cooldown matrix, and this checks that they are all it holds.)
 static_assert(countedSize<KartState>() == sizeof(KartState));
 static_assert(countedSize<EntityState>() == sizeof(EntityState));
+static_assert(countedSize<MatchState>() == sizeof(MatchState));
 static_assert(24 + kMaxKarts * sizeof(KartState) + kMaxEntities * sizeof(EntityState) +
-                  sizeof(WorldState::pairCooldown) ==
+                  sizeof(WorldState::pairCooldown) + sizeof(MatchState) ==
               kSerializedWorldBytes);
 
 } // namespace

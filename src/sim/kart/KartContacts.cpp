@@ -174,7 +174,8 @@ using PairTable = std::array<std::array<bool, kMaxKarts>, kMaxKarts>;
 } // namespace
 
 void resolveKartContacts(const HandlingDef& h, WorldState& w, std::span<const KartScratch, kMaxKarts> scratch,
-                         const ChassisSweeper& sweeper, EventBuffer& events, StepDiagnostics& diag)
+                         const ChassisSweeper& sweeper, EventBuffer& events, StepDiagnostics& diag,
+                         uint32_t* /*touchingPairs*/)
 {
     assert(core::simFpStateActive());
     constexpr size_t kSeats = kMaxKarts;

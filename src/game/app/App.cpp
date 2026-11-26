@@ -10,6 +10,7 @@
 #include "game/app/Screen.hpp"
 #include "game/render/Gl.hpp"
 #include "game/screens/Screens.hpp"
+#include "game/ui/Hud.hpp"
 
 #include <raylib.h>
 #include <rlgl.h>
@@ -119,6 +120,9 @@ int App::run()
     if (!openWindow()) {
         return 4;
     }
+    if (!initHud()) {
+        KR_LOG_WARN("the HUD font did not load: raylib's own font stands in");
+    }
     if (options_.fullscreen) {
         toggleFullscreen();
         fullscreenFailed_ = !fullscreen_;
@@ -156,6 +160,7 @@ int App::run()
     const std::string screenSummary = screen_->finish();
     screen_.reset();
     renderer_.shutdown(); // before CloseWindow, which takes its GL objects with the context
+    shutdownHud();        // the same
     const int failures = automation_->failures();
     int exitCode = failures > 0 ? 3 : 0;
     if (failures > 0) {

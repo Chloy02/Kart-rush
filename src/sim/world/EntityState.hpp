@@ -14,7 +14,15 @@
 
 namespace kr::sim {
 
-enum class EntityKind : uint8_t { None = 0, TestRocket = 1, TestBouncer = 2, TestMine = 3, TestTurret = 4 };
+enum class EntityKind : uint8_t {
+    None = 0,
+    TestRocket = 1,
+    TestBouncer = 2,
+    TestMine = 3,
+    TestTurret = 4,
+    Rocket = 5, // M3: a Tri-Rocket, from its press tick (D6)
+    Mine = 6    // M3: a Pocket Mine
+};
 enum class EntityClass : uint8_t { Projectile, Trap, Deployable };
 
 struct EntityKindDef {
@@ -29,6 +37,8 @@ struct EntityKindDef {
 // The definition of kind k:
 //   TestRocket  {Projectile, 0.25, 0,   180,  false, false}   TestBouncer {Projectile, 0.25, 0.5, 600, true,  false}
 //   TestMine    {Trap,       0.40, 0,   1800, false, true }   TestTurret  {Deployable, 0.50, 0,   600, false, true }
+//   Rocket      {Projectile, 0.25, 0,   186,  false, true }   Mine        {Trap,       0.40, 1.0, 1800, false, true}
+// (the Rocket's 186: 6 arming + 180 flying).
 // Total: None, and any value no kind has (as a corrupt snapshot could carry), give the all-zero definition rather than
 // read past the table.
 [[nodiscard]] const EntityKindDef& kindDef(EntityKind k);
@@ -63,8 +73,12 @@ struct EntityState {
     uint32_t spawnTick = 0;          // the full tick, for evicting the oldest
     uint16_t ticksLeft = 0, aux = 0; // aux: a per-kind payload, for M3
     EntityKind kind = EntityKind::None;
-    uint8_t ownerSeat = 0, bounces = 0, flags = 0;
+    uint8_t ownerSeat = 0, bounces = 0, flags = 0; // flags: kEntityArming | kEntityResting (M3)
 };
 static_assert(sizeof(EntityState) == 40 && std::is_trivially_copyable_v<EntityState>);
+
+// EntityState::flags bits (M3). Arming: a Tri-Rocket in its wind-up, riding its owner's muzzle, with aux = ticks to
+// launch (D6). Resting: a Pocket Mine at rest where it first touched the arena.
+inline constexpr uint8_t kEntityArming = 1, kEntityResting = 2;
 
 } // namespace kr::sim

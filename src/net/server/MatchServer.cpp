@@ -64,6 +64,9 @@ void sendReject(Transport& transport, PeerId peer, RejectReason reason)
                e.seatB == sim::kNoSeat;
     case sim::EventKind::EntityHitKart:
         return e.seatA < sim::kMaxKarts && (e.entity >> 24) < sim::kMaxKarts && e.seatB == sim::kNoSeat;
+    case sim::EventKind::KartWrecked: // M3: on the wire from protocol 2 (M3 Task 2, which replaces this check)
+    case sim::EventKind::LootPicked:
+        return false;
     }
     return false;
 }
@@ -71,7 +74,8 @@ void sendReject(Transport& transport, PeerId peer, RejectReason reason)
 } // namespace
 
 MatchServer::MatchServer(MatchConfig cfg, Transport& transport, const Clock& clock)
-    : cfg_(std::move(cfg)), transport_(transport), clock_(clock), sim_(cfg_.arena, cfg_.handling, cfg_.matchSeed)
+    : cfg_(std::move(cfg)), transport_(transport), clock_(clock),
+      sim_(cfg_.arena, cfg_.handling, cfg_.matchSeed, cfg_.rules)
 {
 }
 

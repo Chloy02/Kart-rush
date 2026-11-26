@@ -233,6 +233,7 @@ QuantizedWorld quantize(const WorldState& w)
             q.pairCooldown[pair++] = w.pairCooldown[i][j];
         }
     }
+    q.match = w.match;
     return q;
 }
 
@@ -258,6 +259,7 @@ void dequantize(const QuantizedWorld& q, WorldState& out)
             out.pairCooldown[i][j] = out.pairCooldown[j][i] = q.pairCooldown[pair++];
         }
     }
+    out.match = q.match;
 }
 
 void applyQuantization(WorldState& w)

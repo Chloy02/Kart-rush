@@ -11,6 +11,7 @@
 #include "core/Hash.hpp"
 #include "core/Log.hpp"
 #include "core/MathUtil.hpp"
+#include "sim/match/MatchState.hpp"
 #include "sim/world/ProvingGrounds.hpp"
 
 #include <Jolt/Jolt.h>
@@ -514,8 +515,9 @@ JPH::RefConst<JPH::Shape> wedgeShape(const WedgePart& w)
 
 struct PhysicsWorld::Impl {
     Impl(const ArenaDef& arena, const HandlingDef& handling, WorldBuildOptions options)
-        : spawns(arena.spawns), owner(std::this_thread::get_id())
+        : spawns(arena.spawns), lootPoints(arena.lootPoints), owner(std::this_thread::get_id())
     {
+        assert(lootPoints.size() <= static_cast<std::size_t>(kMaxLootBoxes));
         system = std::make_unique<JPH::PhysicsSystem>();
         system->Init(kMaxBodies, 0, kMaxBodies, kMaxBodies, layers, objectVsBroadPhase, objectPairs);
 
@@ -889,6 +891,7 @@ struct PhysicsWorld::Impl {
 
     int bodies = 0;
     std::array<SpawnPoint, kMaxKarts> spawns;
+    std::vector<core::Vec3> lootPoints;
     std::thread::id owner;
     // The two diagnostics below are written from const queries, and the second only on the owner's thread.
     mutable std::atomic<uint64_t> violations{0};
@@ -1038,6 +1041,11 @@ int PhysicsWorld::bodyCount() const
 const std::array<SpawnPoint, kMaxKarts>& PhysicsWorld::spawns() const
 {
     return impl_->spawns;
+}
+
+std::span<const core::Vec3> PhysicsWorld::lootPoints() const
+{
+    return impl_->lootPoints;
 }
 
 uint64_t PhysicsWorld::rawArrivalOrderHash() const

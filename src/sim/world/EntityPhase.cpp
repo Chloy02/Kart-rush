@@ -204,7 +204,8 @@ void fireTestLaunchers(WorldState& w, std::span<const InputCmd, kMaxKarts> input
 }
 
 void stepEntities(const PhysicsWorld& world, const HandlingDef& h, WorldState& w,
-                  std::span<const KartScratch, kMaxKarts> scratch, EventBuffer& events, StepDiagnostics& diag)
+                  std::span<const KartScratch, kMaxKarts> scratch, EventBuffer& events, StepDiagnostics& diag,
+                  DamageList* /*damage*/)
 {
     assert(core::simFpStateActive());
     assert(w.entityCount <= kMaxEntities);

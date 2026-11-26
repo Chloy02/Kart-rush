@@ -17,4 +17,10 @@ struct HudModel {
 
 void drawHud(const HudModel& m, int screenWidth, int screenHeight); // at full window resolution
 
+// The HUD's resources, around the window's life: App calls initHud once the window is open and shutdownHud before it
+// closes. M3 Task 9 loads the font here; false means it did not load and raylib's own font stands in (D19). Until
+// then there is nothing to load.
+[[nodiscard]] bool initHud();
+void shutdownHud();
+
 } // namespace kr::game

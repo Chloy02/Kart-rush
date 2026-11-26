@@ -11,6 +11,7 @@
 #include "sim/SimTypes.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
+#include "sim/match/MatchRules.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -37,13 +38,15 @@ inline constexpr Tick kQuantizeEveryTicks = 2;
 // and so does one that changes state().tick.
 class Simulation {
   public:
-    // Builds its own PhysicsWorld from the arena, on this thread.
-    Simulation(const ArenaDef& arena, const HandlingDef& handling, uint64_t matchSeed = 1);
+    // Builds its own PhysicsWorld from the arena, on this thread. Every tick runs under `rules`: the defaults are
+    // combat off, M1's step (D1).
+    Simulation(const ArenaDef& arena, const HandlingDef& handling, uint64_t matchSeed = 1, MatchRules rules = {});
     // Shares a PhysicsWorld built earlier (tests, tools), which must not be null and must be used on this thread only.
     // The world's wheelRadius, chassisRadius and chassisHalfLen are baked into it, so `handling` must carry the values
     // the world was built with.
     // The simulation keeps the pointer for its own lifetime: the arena sweeper borrows the world.
-    Simulation(std::shared_ptr<const PhysicsWorld> world, const HandlingDef& handling, uint64_t matchSeed = 1);
+    Simulation(std::shared_ptr<const PhysicsWorld> world, const HandlingDef& handling, uint64_t matchSeed = 1,
+               MatchRules rules = {});
     ~Simulation();
 
     Simulation(const Simulation&) = delete;
@@ -53,6 +56,7 @@ class Simulation {
     [[nodiscard]] const WorldState& state() const;
     [[nodiscard]] const HandlingDef& handling() const;
     [[nodiscard]] const PhysicsWorld* physics() const;
+    [[nodiscard]] const MatchRules& rules() const;
 
     // One tick of stepWorld (Step.hpp) on the state, with no quantisation: state().tick == T becomes T + 1, with
     // inputs[seat] as each seat's input for tick T. The events are appended to `events`, sorted, and the caller clears
@@ -84,6 +88,7 @@ class Simulation {
     // world_ comes before the sweeper that borrows it, so the sweeper is destroyed first.
     std::shared_ptr<const PhysicsWorld> world_;
     HandlingDef handling_;
+    MatchRules rules_;
     std::unique_ptr<ChassisSweeper> arenaSweeper_;
     const ChassisSweeper* injectedSweeper_ = nullptr;
     WorldState state_;
