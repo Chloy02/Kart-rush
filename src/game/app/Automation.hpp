@@ -3,16 +3,26 @@
 //
 // Drives the game from a text script for automated play-tests, as HillRush's Automation does, and writes the
 // telemetry. A script has one command per line, and '#' starts a comment:
-//   wait <frames>      let that many frames be made
-//   screenshot <name>  capture the next frame, after its HUD, as <screenshot dir>/<name>.png
-//   log <text>         write the text to the log
-//   quit               end the run before another frame is made
-// An unknown command or a bad argument fails the load, and App::run exits 2.
+//   wait <frames>         let that many frames be made
+//   wait-synced <frames>  wait until the screen is ready (Screen::ready: practice's client is synced), for at most that
+//                         many frames; giving up is a failure
+//   press <key>           hold a key down, from the next frame on, until a release
+//   release <key>         let it go
+//   tap <key> [frames]    hold it for that many frames (1 if not given), then let it go; the script goes on meanwhile
+//   screenshot <name>     capture the next frame, after its HUD, as <screenshot dir>/<name>.png
+//   log <text>            write the text to the log
+//   quit                  end the run before another frame is made
+// A key is named as Key's enumerator in lower case (InputMap.hpp's keyNamed: w, escape, leftalt, f11, ...). The keys go
+// through Input's virtual keys, the same mapping as a real key's; a run with a script ignores the real devices
+// (Input::setExclusiveVirtual), so a gamepad on the desk cannot steer it. An unknown command or a bad argument fails
+// the load, and App::run exits 2.
 //
 // --telemetry FILE writes one JSON line per frame, {"frame", "t", "screen", ...} with the screen's telemetry() fields
 // merged in, and then a last line {"summary": {"frames", "gl_errors", "gl_renderer", "gl_version", "framebuffer",
 // "exit", ...}} with the screen's finish() fields.
 #pragma once
+
+#include "game/app/InputMap.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -27,10 +37,11 @@ class App;
 class Screen;
 
 struct ScriptCommand {
-    std::string op;  // wait, screenshot, log or quit
-    std::string arg; // screenshot: the name; log: the text
-    int frames = 0;  // wait: how many frames
-    int line = 0;    // its line in the script, from 1
+    std::string op;       // wait, wait-synced, press, release, tap, screenshot, log or quit
+    std::string arg;      // screenshot: the name; log: the text; press, release and tap: the key's name
+    int frames = 0;       // wait and wait-synced: how many frames; tap: how many frames the key is held
+    int line = 0;         // its line in the script, from 1
+    Key key = Key::Count; // press, release and tap: the key
 };
 
 // Reads a whole script into `out`. False, with `error` naming the line, on an unknown command or a bad argument.
@@ -57,15 +68,26 @@ class Automation {
     void afterFrame(const Screen& screen);
     // Writes the summary line, whose JSON object is `fields`, and closes the telemetry file.
     void finish(std::string_view fields);
-    // Commands that could not do what they asked; App::run exits 3 if there were any. (Task 1b's wait-synced is the
-    // first command that can fail.)
+    // Commands that could not do what they asked (a wait-synced that gave up); App::run exits 3 if there were any.
     [[nodiscard]] int failures() const { return failures_; }
 
   private:
+    struct Release {
+        Key key;
+        uint64_t at; // once this many frames have been made
+    };
+
+    // Whether a wait-synced still holds the script back, with `made` frames made. It ends when the screen is ready
+    // or, as a failure, when its frames are up.
+    [[nodiscard]] bool waitingForReady(uint64_t made);
+
     App& app_;
     std::vector<ScriptCommand> commands_;
     size_t next_ = 0;
-    uint64_t waitUntil_ = 0; // the next command runs once this many frames have been made
+    uint64_t waitUntil_ = 0;                   // the next command runs once this many frames have been made
+    const ScriptCommand* readyWait_ = nullptr; // the wait-synced that holds the script back, if any
+    uint64_t readyDeadline_ = 0;               // it gives up once this many frames have been made
+    std::vector<Release> releases_;            // the taps' keys, still down
     int failures_ = 0;
     double seconds_ = 0.0;
     std::FILE* telemetry_ = nullptr;

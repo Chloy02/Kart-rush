@@ -18,6 +18,7 @@
 #include "net/model/SnapshotCodec.hpp"
 #include "net/model/Wire.hpp"
 #include "sim/StateCodec.hpp"
+#include "sim/world/PhysicsWorld.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -92,6 +93,11 @@ bool PredictedClient::synced() const
 sim::Tick PredictedClient::predictedTick() const
 {
     return synced_ ? sim_.state().tick : 0;
+}
+
+uint64_t PredictedClient::ownerThreadViolations() const
+{
+    return sim_.physics()->ownerThreadViolations();
 }
 
 core::Vec3 PredictedClient::renderPosition(uint8_t seat) const

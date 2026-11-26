@@ -1,0 +1,9 @@
+# The drive smoke of scripts/test-offscreen.sh: wait until the client is synced (at most 300 frames), hold W for 300
+# frames, capture drive.png with W still held, then release it and quit 10 frames later.
+wait-synced 300
+press w
+wait 300
+screenshot drive
+release w
+wait 10
+quit

@@ -5,7 +5,9 @@
 // every presentation object (rule P3).
 #pragma once
 
+#include "game/app/Input.hpp"
 #include "game/app/LaunchOptions.hpp"
+#include "game/render/Renderer.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -35,6 +37,12 @@ class App {
     // <hhmmss>. Without --screenshot-dir, the dir is screenshots/ in the data directory, never the current one.
     void requestScreenshot(std::string name);
     void quit() { quit_ = true; }
+    // The devices, updated at the start of each frame; Automation presses its virtual keys here.
+    [[nodiscard]] Input& input() { return input_; }
+    // The 3D world's renderer: a screen initialises it with its meshes; App begins and ends its frames.
+    [[nodiscard]] Renderer& renderer() { return renderer_; }
+    // The current screen; nullptr before the window opens and after the run.
+    [[nodiscard]] Screen* screen() { return screen_.get(); }
 
   private:
     bool openWindow(); // false: no OpenGL 3.3 window
@@ -42,6 +50,8 @@ class App {
     void captureScreenshot();
 
     LaunchOptions options_;
+    Input input_;
+    Renderer renderer_;
     std::unique_ptr<Automation> automation_;
     std::unique_ptr<Screen> screen_;
     std::string pendingScreenshot_;

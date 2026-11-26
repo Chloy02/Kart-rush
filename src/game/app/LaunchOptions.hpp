@@ -32,4 +32,8 @@ enum class ParseStatus : uint8_t { Run, Help, Error };
 // The game options' part of --help.
 [[nodiscard]] std::string_view launchOptionsHelp();
 
+struct RenderSettings; // game/render/Renderer.hpp
+// What the renderer is asked for: --render-scale, and the defaults for the rest (D12). Task 10 owns it.
+[[nodiscard]] RenderSettings renderSettingsFrom(const LaunchOptions& o);
+
 } // namespace kr::game

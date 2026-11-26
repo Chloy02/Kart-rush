@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "game/app/LaunchOptions.hpp"
 
+#include "game/render/Renderer.hpp"
+
 #include <charconv>
 #include <cstdlib>
 #include <system_error>
@@ -101,6 +103,13 @@ ParseStatus parseLaunchOptions(std::span<const std::string_view> args, LaunchOpt
         }
     }
     return ParseStatus::Run;
+}
+
+RenderSettings renderSettingsFrom(const LaunchOptions& o)
+{
+    RenderSettings s;
+    s.renderScale = o.renderScale;
+    return s;
 }
 
 std::string_view launchOptionsHelp()

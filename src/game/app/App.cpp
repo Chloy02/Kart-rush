@@ -110,6 +110,7 @@ int App::run()
 
     const std::string screenSummary = screen_->finish();
     screen_.reset();
+    renderer_.shutdown(); // before CloseWindow, which takes its GL objects with the context
     const int failures = automation_->failures();
     const int exitCode = failures > 0 ? 3 : 0;
     if (failures > 0) {
@@ -183,12 +184,15 @@ bool App::openWindow()
 void App::frameStep()
 {
     frameSeconds_ = options_.fixedStep ? 1.0f / 60.0f : std::min(GetFrameTime(), 0.1f);
-    if (IsKeyPressed(KEY_F12)) {
+    input_.update();
+    if (input_.pressed(Action::Screenshot)) {
         requestScreenshot("");
     }
     screen_->update(frameSeconds_);
     BeginDrawing();
+    renderer_.beginFrame(frame_);
     screen_->draw();
+    renderer_.endFrame();
     if (!pendingScreenshot_.empty()) {
         captureScreenshot();
     }

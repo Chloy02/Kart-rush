@@ -4,13 +4,16 @@
 
 #include "core/Log.hpp"
 #include "game/app/App.hpp"
+#include "game/app/Input.hpp"
 #include "game/app/Screen.hpp"
 
 #include <array>
 #include <charconv>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <system_error>
+#include <utility>
 
 namespace kr::game {
 
@@ -38,18 +41,47 @@ std::string_view members(std::string_view object)
     return object;
 }
 
+// The whole of `text` as a count, 0 or more: "12x", "-1" and "" are not one.
+bool parseCount(std::string_view text, int& value)
+{
+    const char* const end = text.data() + text.size();
+    const auto [stop, status] = std::from_chars(text.data(), end, value);
+    return !text.empty() && status == std::errc{} && stop == end && value >= 0;
+}
+
+// The first word of `text`, and the rest of it, trimmed.
+std::pair<std::string_view, std::string_view> firstWord(std::string_view text)
+{
+    const size_t end = text.find_first_of(kSpace);
+    return {text.substr(0, end), end == std::string_view::npos ? std::string_view{} : trim(text.substr(end))};
+}
+
 // Reads the command on one line of a script, which is neither blank nor a comment. False, with `error`, if it is not
 // one.
 bool parseLine(std::string_view text, ScriptCommand& command, std::string& error)
 {
-    const size_t opEnd = text.find_first_of(kSpace);
-    command.op = text.substr(0, opEnd);
-    const std::string_view arg = opEnd == std::string_view::npos ? std::string_view{} : trim(text.substr(opEnd));
-    if (command.op == "wait") {
-        const char* const end = arg.data() + arg.size();
-        const auto [stop, status] = std::from_chars(arg.data(), end, command.frames);
-        if (arg.empty() || status != std::errc{} || stop != end || command.frames < 0) {
-            error = "wait takes a number of frames, 0 or more";
+    const auto [op, arg] = firstWord(text);
+    command.op = op;
+    if (command.op == "wait" || command.op == "wait-synced") {
+        if (!parseCount(arg, command.frames)) {
+            error = command.op + " takes a number of frames, 0 or more";
+            return false;
+        }
+    } else if (command.op == "press" || command.op == "release" || command.op == "tap") {
+        const auto [name, rest] = firstWord(arg);
+        const std::optional<Key> key = keyNamed(name);
+        if (!key) {
+            error = command.op + " takes a key's name in lower case, such as w, escape or f11";
+            return false;
+        }
+        command.key = *key;
+        command.arg = name;
+        command.frames = 1;
+        const bool restOk =
+            rest.empty() || (command.op == "tap" && parseCount(rest, command.frames) && command.frames > 0);
+        if (!restOk) {
+            error = command.op == "tap" ? "tap takes a key and a number of frames, 1 or more"
+                                        : command.op + " takes one key";
             return false;
         }
     } else if (command.op == "screenshot") {
@@ -154,6 +186,7 @@ bool Automation::load(const std::string& scriptPath, const std::string& telemetr
             return false;
         }
         KR_LOG_INFO("automation: %zu commands from %s", commands_.size(), scriptPath.c_str());
+        app_.input().setExclusiveVirtual(true); // only the script's keys reach the game (review I5)
     }
     if (!telemetryPath.empty()) {
         // Binary, so that Windows writes the same \n line ends.
@@ -169,10 +202,26 @@ bool Automation::load(const std::string& scriptPath, const std::string& telemetr
 void Automation::beforeFrame()
 {
     const uint64_t made = app_.frame();
-    while (next_ < commands_.size() && made >= waitUntil_) {
+    Input& input = app_.input();
+    std::erase_if(releases_, [made, &input](const Release& tap) {
+        if (made < tap.at) {
+            return false;
+        }
+        input.setVirtualKey(tap.key, false);
+        return true;
+    });
+    while (next_ < commands_.size() && made >= waitUntil_ && !waitingForReady(made)) {
         const ScriptCommand& command = commands_[next_++];
         if (command.op == "wait") {
             waitUntil_ = made + static_cast<uint64_t>(command.frames);
+        } else if (command.op == "wait-synced") {
+            readyWait_ = &command;
+            readyDeadline_ = made + static_cast<uint64_t>(command.frames);
+        } else if (command.op == "press" || command.op == "release") {
+            input.setVirtualKey(command.key, command.op == "press");
+        } else if (command.op == "tap") {
+            input.setVirtualKey(command.key, true);
+            releases_.push_back({command.key, made + static_cast<uint64_t>(command.frames)});
         } else if (command.op == "screenshot") {
             app_.requestScreenshot(command.arg);
             waitUntil_ = made + 1; // the next frame is the one captured: nothing else happens before it
@@ -183,6 +232,23 @@ void Automation::beforeFrame()
             return;
         }
     }
+}
+
+bool Automation::waitingForReady(uint64_t made)
+{
+    if (readyWait_ == nullptr) {
+        return false;
+    }
+    if (const Screen* screen = app_.screen(); screen != nullptr && screen->ready()) {
+        KR_LOG_INFO("script line %d: ready after frame %llu", readyWait_->line, static_cast<unsigned long long>(made));
+    } else if (made < readyDeadline_) {
+        return true;
+    } else {
+        KR_LOG_ERROR("script line %d: gave up, not ready within %d frames", readyWait_->line, readyWait_->frames);
+        ++failures_;
+    }
+    readyWait_ = nullptr;
+    return false;
 }
 
 void Automation::afterFrame(const Screen& screen)

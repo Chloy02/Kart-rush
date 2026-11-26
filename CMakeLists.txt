@@ -212,7 +212,9 @@ foreach(test_source IN LISTS KR_TEST_SOURCES)
     add_test(NAME "${test_name}" COMMAND kr_tests "--source-file=*/tests/${test_file}")
     # A filter that matches nothing makes doctest exit 0 having run nothing.
     # Fail instead, so that a mistyped or moved file is never a silent pass.
-    set_tests_properties("${test_name}" PROPERTIES FAIL_REGULAR_EXPRESSION "test cases: +0 \\|")
+    # TIMEOUT: a hung server thread fails the run instead of blocking check-all for good (M2 wave-S review I2;
+    # the slowest file takes about 203 s under ASan).
+    set_tests_properties("${test_name}" PROPERTIES FAIL_REGULAR_EXPRESSION "test cases: +0 \\|" TIMEOUT 1200)
     # The cases of a *RealtimeTest.cpp run on the wall clock, and only here: a
     # direct kr_tests run (the Linux container, Wine) lacks KR_REALTIME=1, so
     # their KR_REALTIME_ONLY() skips them (tests/support/Realtime.hpp, M4).
@@ -232,3 +234,4 @@ set_tests_properties(tools/version PROPERTIES PASS_REGULAR_EXPRESSION "^Kart Rus
 add_test(NAME tools/handling-test COMMAND kartrush --handling-test --no-timing)
 add_test(NAME tools/bench-sim COMMAND kartrush --bench-sim --smoke)
 add_test(NAME tools/sim-match COMMAND kartrush --sim-match --clients 2 --seconds 5)
+set_tests_properties(tools/version tools/handling-test tools/bench-sim tools/sim-match PROPERTIES TIMEOUT 1200)

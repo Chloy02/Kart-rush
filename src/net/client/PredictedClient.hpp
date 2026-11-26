@@ -131,6 +131,9 @@ class PredictedClient {
     [[nodiscard]] const ErrorSmoother& smoother() const { return smoother_; }
     // For ownerThreadViolations() in Task 22a.
     [[nodiscard]] const sim::Simulation& simulation() const { return sim_; }
+    // Queries of its simulation's PhysicsWorld made from another thread than the one that built it: 0 in a correct
+    // program. An accessor of its own, as rule P1 keeps sim/world/PhysicsWorld.hpp out of src/game (M2 review I2).
+    [[nodiscard]] uint64_t ownerThreadViolations() const;
 
     // Audit hooks (Task 22a), called on this thread from pump().
     void setTickLog(std::function<void(const TickLogEntry&)> log) { tickLog_ = std::move(log); }
