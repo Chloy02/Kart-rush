@@ -156,8 +156,11 @@ TEST_CASE("renderPose: alpha 0 is the previous tick's smoothed pose, alpha 1 the
     }
 }
 
-TEST_CASE("a smoothed correction leaves renderPose(s, 1) where it was, across a correcting pump that runs no tick")
+TEST_CASE("a smoothed correction leaves renderPose(s, alpha) where it was, for every alpha, across a correcting pump "
+          "that runs no tick")
 {
+    // Every alpha, not just 1: a correction that also snapped the previous pose would leave alpha 1 alone (review I1).
+    constexpr std::array<float, 3> kAlphas{0.0f, 0.5f, 1.0f};
     Rig rig;
     // The server shifts the client's kart by 0.5 m every 20 ticks: each one a correction between 0.1 and 2 m.
     rig.server.tamper = [](WorldState& w, Tick t) {
@@ -170,7 +173,10 @@ TEST_CASE("a smoothed correction leaves renderPose(s, 1) where it was, across a 
     for (int i = 0; i < 6'000; ++i) {
         const Tick tick = rig.client.predictedTick();
         const uint32_t corrections = rig.client.stats().corrections;
-        const Vec3 drawn = rig.client.renderPose(kSeat, 1.0f).position;
+        std::array<Vec3, kAlphas.size()> drawn{};
+        for (size_t k = 0; k < kAlphas.size(); ++k) {
+            drawn[k] = rig.client.renderPose(kSeat, kAlphas[k]).position;
+        }
         const Vec3 simulated = rig.client.predicted().karts[kSeat].position;
         rig.pumpOnce();
         const float jump = distance(rig.client.predicted().karts[kSeat].position, simulated);
@@ -178,7 +184,10 @@ TEST_CASE("a smoothed correction leaves renderPose(s, 1) where it was, across a 
             continue;
         }
         CAPTURE(jump);
-        CHECK(distance(rig.client.renderPose(kSeat, 1.0f).position, drawn) < 1e-4f);
+        for (size_t k = 0; k < kAlphas.size(); ++k) {
+            CAPTURE(kAlphas[k]);
+            CHECK(distance(rig.client.renderPose(kSeat, kAlphas[k]).position, drawn[k]) < 1e-4f);
+        }
         ++checked;
     }
     CHECK(checked >= 3);

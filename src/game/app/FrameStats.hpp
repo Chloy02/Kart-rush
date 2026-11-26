@@ -49,7 +49,8 @@ class FrameStats {
     // previous frame's end. Counted once `timeSeconds` reaches the warm-up's end.
     void addFrame(uint64_t frame, double timeSeconds, double frameMs);
     // A frame's GPU times, whenever the GPU finishes it. Counted if the frame is one that addFrame counted or a later
-    // one: a frame can reach the GPU long after the CPU is done with it.
+    // one: a frame can reach the GPU long after the CPU is done with it. The GPU series ends about 6 frames (the
+    // timer's ring) before the CPU series: results retire only when their slot comes round again (wave-A review m3).
     void addGpu(const GpuFrameTimes& t);
     // A sample of the GPU's clock, in MHz, while measuring.
     void addGpuMhz(int mhz) { gpuMhz_.push_back(mhz); }

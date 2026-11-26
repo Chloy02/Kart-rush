@@ -108,14 +108,16 @@ TEST_CASE("virtual time, 2 karts: W from the keyboard drives seat 0 at least 5 m
     CHECK(alongSpawnHeading(match) >= 5.0f);
 }
 
-// The farthest seat 0 gets from its spawn in `frames` pumps with no setLocalInput, once it is in the match (before that
-// it sits at the origin), and its position at the end.
-float farthestFromSpawn(const LocalMatchConfig& cfg, int frames, kr::core::Vec3* end = nullptr)
+// The farthest seat 0 gets from its spawn in `frames` pumps, with `hold` as the local input before each one, once it
+// is in the match (before that it sits at the origin), and its position at the end.
+float farthestFromSpawn(const LocalMatchConfig& cfg, int frames, kr::core::Vec3* end = nullptr,
+                        kr::sim::InputCmd hold = {})
 {
     LocalMatch match(cfg);
     const kr::core::Vec3 spawn = kr::sim::provingGrounds().spawns[0].ground;
     float farthest = 0.0f;
     for (int i = 0; i < frames; ++i) {
+        match.setLocalInput(hold);
         match.pump();
         const kr::sim::KartState& own = match.client().predicted().karts[0];
         if (own.active == 1) {
@@ -129,7 +131,7 @@ float farthestFromSpawn(const LocalMatchConfig& cfg, int frames, kr::core::Vec3*
     return farthest;
 }
 
-TEST_CASE("autodrive: seat 0 drives itself without any setLocalInput, the same way every run; without it, it stands")
+TEST_CASE("autodrive: seat 0 drives itself, the same way every run, whatever setLocalInput says; without it, it stands")
 {
     LocalMatchConfig cfg = virtualMatch(2);
     CHECK(farthestFromSpawn(cfg, 600) < 2.0f); // the control: neutral input leaves the kart about where it spawned
@@ -139,7 +141,8 @@ TEST_CASE("autodrive: seat 0 drives itself without any setLocalInput, the same w
     const float driven = farthestFromSpawn(cfg, 600, &first);
     CAPTURE(driven);
     CHECK(driven >= 5.0f);
-    farthestFromSpawn(cfg, 600, &second);
+    // Full reverse held all the way is ignored, so the same walk (wave-A review m4).
+    farthestFromSpawn(cfg, 600, &second, kr::sim::InputCmd{0, -127, 0, 0});
     CHECK(first.x == second.x); // a fresh driver per run: the same walk
     CHECK(first.z == second.z);
 }

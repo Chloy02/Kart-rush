@@ -147,9 +147,6 @@ int App::run()
 
     std::string reportText;
     if (report.is_open()) { // the renderer and the window are read before they go
-        for (const GpuFrameTimes& g : renderer_.takeGpuTimes()) {
-            stats_.addGpu(g);
-        }
         if (stats_.frame().n == 0) {
             KR_LOG_WARN("--frame-report: the run ended within the first %.0f s, which are warm-up: no frames counted",
                         kWarmupSeconds);

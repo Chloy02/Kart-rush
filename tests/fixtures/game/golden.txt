@@ -1,0 +1,11 @@
+# The goldens of scripts/test-offscreen.sh (--fixed-step --karts 8 --size 640x360): the karts at the start, and then
+# your kart after 120 frames of W, the last 45 of them turning right with D.
+wait 120
+screenshot spawn
+press w
+wait 120
+press d
+wait 45
+release d
+screenshot drive
+quit

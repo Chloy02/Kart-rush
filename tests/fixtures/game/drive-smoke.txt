@@ -1,0 +1,6 @@
+# The 8-kart drive smoke of scripts/test-offscreen.sh (--karts 8 --frames 900): wait until the client is synced (at
+# most 300 frames), then hold W for 450 frames and quit, so that every frame after the press has W held.
+wait-synced 300
+press w
+wait 450
+quit

@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The game's entry point. It answers --version, runs the headless tools (--handling-test, --bench-sim, --sim-match),
-// which never reach the game, and otherwise starts the game.
+// The game's entry point. It answers --version, runs the headless tools (--handling-test, --bench-sim, --sim-match,
+// --compare-images), which never reach the game, and otherwise starts the game.
 #include "core/Version.hpp"
 #include "cpucheck/CpuCheck.hpp"
 #include "game/app/App.hpp"
+#include "game/app/ImageCompare.hpp"
 #include "game/app/LaunchOptions.hpp"
 #include "game/app/Platform.hpp"
 #include "net/tools/SimMatch.hpp"
@@ -29,10 +30,11 @@ struct HeadlessMode {
     int (*run)(std::span<const std::string_view> args);
 };
 
-constexpr std::array<HeadlessMode, 3> kHeadlessModes{{
+constexpr std::array<HeadlessMode, 4> kHeadlessModes{{
     {"--handling-test", &kr::sim::runHandlingTest},
     {"--bench-sim", &kr::sim::runSimBench},
     {"--sim-match", &kr::net::runSimMatch},
+    {"--compare-images", &kr::game::runCompareImages},
 }};
 
 void printUsage()
@@ -48,7 +50,9 @@ void printUsage()
                 "Headless modes, with no window; the ARGS go to the mode:\n"
                 "  --handling-test  run the handling scenarios and print the results as JSON\n"
                 "  --bench-sim      time the simulation step\n"
-                "  --sim-match      run a match over the loopback transport and print its statistics as JSON\n",
+                "  --sim-match      run a match over the loopback transport and print its statistics as JSON\n"
+                "  --compare-images A.png B.png [--region x,y,w,h] [--exact]\n"
+                "                   compare two screenshots under the goldens' tolerance and print the diff as JSON\n",
                 name, kProgram.data(), name, kProgram.data(), name, kProgram.data(), static_cast<int>(game.size()),
                 game.data());
 }

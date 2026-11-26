@@ -26,11 +26,13 @@ class PracticeScreen final : public Screen {
     [[nodiscard]] const char* name() const override { return "practice"; }
     void update(float dtSeconds) override;
     void draw() override;
-    // synced, seat, tick, active, x, y, z and speed (the own kart's, as predicted), karts_active, corrections, resyncs
-    // and stalls.
+    // synced, seat, tick, active, x, y, z and speed (the own kart's, as predicted), rendered (its drawn position, as
+    // [x, y, z]), karts_active, corrections, resyncs and stalls.
     [[nodiscard]] std::string telemetry() const override;
     // Stops the match. client_owner_thread_violations, server_owner_thread_violations, and spawn: the own seat's spawn
-    // point as [x, z, yaw], which the drive smoke measures from.
+    // point as [x, z, yaw], which the drive smoke measures from; and hud_status_panel: the Status panel's inside as
+    // [x, y, w, h] in screen pixels (on X11 the framebuffer's), where the goldens must match exactly across render
+    // scales.
     [[nodiscard]] std::string finish() override;
     [[nodiscard]] bool ready() const override;
 
@@ -41,6 +43,7 @@ class PracticeScreen final : public Screen {
     ChaseCamera camera_;
     CameraView view_;
     RenderList list_;
+    SeatPose own_; // your seat's, as drawn this frame
     bool paused_ = false;
 };
 
