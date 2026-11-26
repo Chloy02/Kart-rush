@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The 3D world, drawn from a RenderList and a CameraView (ADR-001's thin render layer). App owns it, on the main thread
-// (rule P3), and raylib's meshes and shaders live behind the pimpl (rule P6). Until Task 6 implements the shadow, scene
-// and post passes, each MeshData is uploaded as a raylib mesh and drawn unlit with raylib's default shader, which
-// multiplies in the vertex colours, inside BeginMode3D with the clip planes at 0.3 and 400 m.
+// (rule P3), and raylib's meshes and shaders live behind the pimpl (rule P6). Each frame has three passes: the shadow
+// pass from the sun, over the box that follows the camera (ShadowBox.hpp, D11); the scene pass into a target at the
+// render scale (the sky's gradient, then the lit, fogged world, with the clip planes at 0.3 and 400 m); and the post
+// pass, FXAA and the upscale, into the backbuffer. Shaders come from assets/shaders, embedded in the game.
 #pragma once
 
 #include "game/app/ChaseCamera.hpp"
@@ -46,16 +47,21 @@ class Renderer {
     Renderer& operator=(const Renderer&) = delete;
 
     // Uploads the arena's chunks and one kart mesh per seat (kartMeshes[seat]); a second init replaces the first.
-    // False, with `error` saying why, when a mesh breaks MeshData's rules.
+    // False, with `error` saying why and nothing left allocated, when a mesh breaks MeshData's rules, a shader does not
+    // compile or link, or the shadow map's framebuffer is incomplete.
     bool init(const RenderSettings& s, const ArenaVisual& arena, std::span<const MeshData> kartMeshes,
               std::string& error);
     void shutdown();                 // idempotent
     void beginFrame(uint64_t frame); // App: before the screen draws
-    // The shadow, scene and post passes, into the backbuffer, before the HUD.
+    // The shadow, scene and post passes, into the backbuffer, before the HUD. It leaves raylib's 2D state as
+    // BeginDrawing set it (the default framebuffer bound, the viewport over all of it, depth testing off, raylib's
+    // default shader, rlgl's matrices restored), so the HUD and a screenshot can follow at once. The scene target is
+    // re-created whenever the framebuffer's size changes; a 0 x 0 framebuffer (a minimised window) draws nothing.
     void drawWorld(const RenderList& list, const CameraView& view, int framebufferWidth, int framebufferHeight);
-    void endFrame();                                         // App: after the HUD, before EndDrawing
-    [[nodiscard]] RenderStats stats() const;                 // the last drawWorld's
-    [[nodiscard]] std::vector<GpuFrameTimes> takeGpuTimes(); // the frames the GPU finished since the last call
+    void endFrame();                         // App: after the HUD, before EndDrawing
+    [[nodiscard]] RenderStats stats() const; // the last drawWorld's: every pass's draws, and the scene target's size
+    // The frames the GPU finished since the last call, about 6 frames late; none without GPU timestamps.
+    [[nodiscard]] std::vector<GpuFrameTimes> takeGpuTimes();
     [[nodiscard]] const RenderSettings& settings() const;
 
   private:

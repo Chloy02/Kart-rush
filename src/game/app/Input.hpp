@@ -3,7 +3,8 @@
 //
 // The devices, once a frame: a DeviceState read from raylib, with the virtual keys of automation merged in, and the
 // actions it holds, edge-detected. App owns it and updates it before the screen's update; main thread only (rule P3).
-// Until Task 2 completes the device reading, it reads the keyboard alone.
+// Exclusive mode (automation) ignores the gamepad as well as the keyboard: GLFW reads joysticks from /dev/input, not
+// through the display, so an off-screen run would otherwise see the owner's pad.
 #pragma once
 
 #include "game/app/InputMap.hpp"

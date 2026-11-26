@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <optional>
 
 namespace kr::game {
 
@@ -46,6 +47,7 @@ LocalMatchConfig matchConfigFrom(const LaunchOptions& o)
     LocalMatchConfig cfg;
     cfg.karts = o.karts;
     cfg.virtualTime = o.fixedStep;
+    cfg.autodrive = o.autodrive;
     return cfg;
 }
 
@@ -64,11 +66,21 @@ LocalMatch::LocalMatch(LocalMatchConfig cfg)
         addScriptedKarts(*serverThread_, cfg_.karts);
         serverThread_->start();
     }
-    // Built here, on the thread that pumps it (M1's contract notes). It takes seat 0, the lowest free one.
+    // Built here, on the thread that pumps it (M1's contract notes). It takes seat 0, the lowest free one. With
+    // autodrive its driver is made on the first call, as MatchHarness's scriptedLocalInput does: empty here, so that a
+    // copy of the std::function never copies one that has run (a copy forks the LCG).
     client_ = std::make_unique<net::PredictedClient>(
-        net::ClientConfig{}, *clientEnd_, clock_, [this](const sim::WorldState&, uint8_t, sim::Tick) {
+        net::ClientConfig{}, *clientEnd_, clock_,
+        [this, driver = std::optional<sim::ScriptedDriver>{}](const sim::WorldState& w, uint8_t seat,
+                                                              sim::Tick tick) mutable {
             assert(core::simFpStateActive()); // pump() holds the simulation's floating-point state
-            return localInput_;
+            if (!cfg_.autodrive) {
+                return localInput_;
+            }
+            if (!driver) {
+                driver.emplace(sim::mixedDriverFor(seat, sim::Site::Open));
+            }
+            return driver->think(w, seat, tick);
         });
 }
 

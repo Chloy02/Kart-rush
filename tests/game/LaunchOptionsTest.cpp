@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "game/app/LaunchOptions.hpp"
 
+#include "game/render/Renderer.hpp"
+
 #include <doctest/doctest.h>
 #include <initializer_list>
 #include <string>
@@ -51,6 +53,10 @@ TEST_CASE("no arguments: the defaults")
     CHECK(p.options.script.empty());
     CHECK(p.options.telemetry.empty());
     CHECK(p.options.screenshotDir.empty());
+    CHECK(p.options.vsync);
+    CHECK(p.options.seconds == 0.0f);
+    CHECK_FALSE(p.options.autodrive);
+    CHECK(p.options.frameReport.empty());
 }
 
 TEST_CASE("--size WxH sets the window's size; a missing, zero or malformed dimension is an error")
@@ -103,6 +109,47 @@ TEST_CASE("--frames takes 0 (never stop) or more")
     CHECK(names(e.error, "--frames"));
 }
 
+TEST_CASE("--seconds takes 0 (never stop) to a day, as a decimal")
+{
+    CHECK(parse({"--seconds", "5"}).options.seconds == 5.0f);
+    CHECK(parse({"--seconds", "0.5"}).options.seconds == 0.5f);
+    CHECK(parse({"--seconds", "0"}).status == ParseStatus::Run);
+    CHECK(parse({"--seconds", "86400"}).status == ParseStatus::Run);
+    for (const std::string_view bad : {"-1", "86401", "1e30", "nan", "inf", "abc", "5s", ""}) {
+        CAPTURE(bad);
+        const Parsed e = parse({"--seconds", bad});
+        CHECK(e.status == ParseStatus::Error);
+        CHECK(names(e.error, "--seconds"));
+    }
+}
+
+TEST_CASE("--no-vsync, --autodrive and --frame-report FILE")
+{
+    const Parsed p = parse({"--no-vsync", "--autodrive", "--frame-report", "report.json"});
+    REQUIRE(p.status == ParseStatus::Run);
+    CHECK_FALSE(p.options.vsync);
+    CHECK(p.options.autodrive);
+    CHECK(p.options.frameReport == "report.json");
+    CHECK(parse({"--frame-report"}).status == ParseStatus::Error);
+}
+
+TEST_CASE(
+    "the frame limit: --frames, and --seconds as 60 frames a second under --fixed-step; the smaller wins; 0 never")
+{
+    using kr::game::frameLimit;
+    CHECK(frameLimit(parse({}).options) == 0);
+    CHECK(frameLimit(parse({"--frames", "120"}).options) == 120);
+    CHECK(frameLimit(parse({"--fixed-step", "--seconds", "5"}).options) == 300);
+    CHECK(frameLimit(parse({"--fixed-step", "--seconds", "0.1"}).options) == 6); // 0.1f x 60 is just over 6
+    CHECK(frameLimit(parse({"--fixed-step", "--seconds", "0.001"}).options) == 1);
+    CHECK(frameLimit(parse({"--fixed-step", "--seconds", "5", "--frames", "100"}).options) == 100);
+    CHECK(frameLimit(parse({"--fixed-step", "--seconds", "1", "--frames", "100"}).options) == 60);
+    CHECK(frameLimit(parse({"--fixed-step", "--seconds", "0"}).options) == 0);
+    // In real time --seconds is wall-clock time, which App watches: it makes no frame count.
+    CHECK(frameLimit(parse({"--seconds", "5"}).options) == 0);
+    CHECK(frameLimit(parse({"--seconds", "5", "--frames", "100"}).options) == 100);
+}
+
 TEST_CASE("an unknown option or a stray argument is an error that names it")
 {
     const Parsed option = parse({"--fixed-step", "--bogus"});
@@ -116,8 +163,8 @@ TEST_CASE("an unknown option or a stray argument is an error that names it")
 
 TEST_CASE("an option without its value is an error that names it")
 {
-    for (const std::string_view option :
-         {"--size", "--render-scale", "--karts", "--frames", "--script", "--telemetry", "--screenshot-dir"}) {
+    for (const std::string_view option : {"--size", "--render-scale", "--karts", "--frames", "--seconds", "--script",
+                                          "--telemetry", "--screenshot-dir", "--frame-report"}) {
         CAPTURE(option);
         const Parsed e = parse({option});
         CHECK(e.status == ParseStatus::Error);
@@ -146,15 +193,40 @@ TEST_CASE("the test options set every field they name, and nothing else")
     CHECK(p.options.width == 0);
     CHECK(p.options.karts == 8);
     CHECK(p.options.renderScale == 1.0f);
+    CHECK(p.options.vsync);
+    CHECK(p.options.seconds == 0.0f);
+    CHECK_FALSE(p.options.autodrive);
+    CHECK(p.options.frameReport.empty());
+}
+
+TEST_CASE("the render settings carry --render-scale, and keep D12's defaults for the rest: 2048 shadows, FXAA")
+{
+    const kr::game::RenderSettings defaults = kr::game::renderSettingsFrom(parse({}).options);
+    CHECK(defaults.renderScale == 1.0f);
+    CHECK(defaults.shadowMapSize == 2048);
+    CHECK(defaults.shadows);
+    CHECK(defaults.fxaa);
+    CHECK(kr::game::renderSettingsFrom(parse({"--render-scale", "0.75"}).options).renderScale == 0.75f);
 }
 
 TEST_CASE("the help text lists every game option")
 {
     const std::string_view help = kr::game::launchOptionsHelp();
-    for (const std::string_view option : {"--size", "--fullscreen", "--render-scale", "--karts", "--fixed-step",
-                                          "--gl-debug", "--frames", "--script", "--telemetry", "--screenshot-dir"}) {
+    for (const std::string_view option :
+         {"--size", "--fullscreen", "--render-scale", "--karts", "--no-vsync", "--gl-debug", "--fixed-step", "--frames",
+          "--seconds", "--autodrive", "--script", "--telemetry", "--screenshot-dir", "--frame-report"}) {
         CAPTURE(option);
         CHECK(help.find(option) != std::string_view::npos);
+    }
+}
+
+TEST_CASE("the help text lists every script command")
+{
+    const std::string_view help = kr::game::launchOptionsHelp();
+    for (const std::string_view command :
+         {"wait ", "wait-synced", "press", "release", "tap", "screenshot", "log", "quit"}) {
+        CAPTURE(command);
+        CHECK(help.find(command) != std::string_view::npos);
     }
 }
 } // TEST_SUITE("game/launch-options")

@@ -63,6 +63,10 @@ class TickClock {
     // check, and a tick taken early would make the next one's start time a lie.
     sim::Tick consume();
 
+    // How far nowUs is between the start of the last tick consumed and the start of the next one, clamped to [0, 1]:
+    // the render alpha (M2, D10). 0 before any tick has been consumed since start() or resync().
+    [[nodiscard]] float tickProgress(int64_t nowUs) const;
+
     // The last KNOWN lead is beyond ±kResyncLeadTicks, or more than kMaxDueTicks ticks are due (finding 25, M7).
     [[nodiscard]] bool needsResync(int64_t nowUs) const;
 
@@ -79,6 +83,8 @@ class TickClock {
     bool started_ = false;
     sim::Tick nextTick_ = 0;
     int64_t nextStartUs_ = 0; // when nextTick_ starts
+    bool consumedAny_ = false;
+    int64_t lastStartUs_ = 0; // when the last tick consumed started; meaningful only while consumedAny_
     int64_t remainder_ = 0;   // in [0, denominator_): what advance() carries between ticks
     float rate_ = 1.0f;
     int64_t denominator_ = sim::kTickHz * 1'000'000; // 60 × rate in ppm: a tick lasts 10^12 / denominator_ µs

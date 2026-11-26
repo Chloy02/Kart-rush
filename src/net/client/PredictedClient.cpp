@@ -59,6 +59,22 @@ constexpr int64_t kLateReadUs = 50'000;
 
 } // namespace
 
+core::Pose interpolatePose(const core::Pose& from, const core::Pose& to, float alpha)
+{
+    // "Not within" rather than "beyond", as in the smoother: a non-finite position draws `to` instead of a NaN.
+    if (!(core::lengthSq(to.position - from.position) <= kSnapDistance * kSnapDistance)) {
+        return to;
+    }
+    const float t = std::clamp(alpha, 0.0f, 1.0f);
+    const float s = 1.0f - t;
+    const core::Quat a = from.rotation, b = to.rotation;
+    // q and -q are one rotation: blending towards whichever is nearer a takes the shorter arc.
+    const float u = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0.0f ? -t : t;
+    // Two terms, so that alpha 0 and 1 give each end's position exactly.
+    return {from.position * s + to.position * t,
+            core::normalized({s * a.x + u * b.x, s * a.y + u * b.y, s * a.z + u * b.z, s * a.w + u * b.w})};
+}
+
 // The decoder is large (about 100 KB), so it is on the heap and the client stays small enough for a small stack.
 static_assert(sizeof(PredictedClient) <= 64 * 1024, "keep the client small: its decoder belongs on the heap");
 
@@ -106,6 +122,20 @@ core::Vec3 PredictedClient::renderPosition(uint8_t seat) const
         return {};
     }
     return smoother_.renderPosition(seat, sim_.state().karts[seat].position);
+}
+
+// The tick clock starts at the first sync, so this is 0 until then.
+float PredictedClient::renderAlpha(int64_t nowUs) const
+{
+    return tickClock_.tickProgress(nowUs);
+}
+
+core::Pose PredictedClient::renderPose(uint8_t seat, float alpha) const
+{
+    if (seat >= sim::kMaxKarts || sim_.state().karts[seat].active == 0) {
+        return {};
+    }
+    return interpolatePose(previousPoses_[seat], currentPoses_[seat], alpha);
 }
 
 void PredictedClient::pump()
@@ -371,6 +401,7 @@ void PredictedClient::firstSync(int64_t nowUs)
     // S is already half an RTT old, and an input sent now needs another half to get back: the whole SRTT counts.
     const sim::Tick first = initialPredictedTick(newestTick_, stats_.srttUs);
     replayTo(first, 0); // on guesses: the client has sent nothing yet
+    previousPoses_ = currentPoses_ = smoothedPoses();
     tickClock_.start(nowUs, first);
     synced_ = true;
     logReconcile(ReplayTrigger::FirstSync);
@@ -385,7 +416,7 @@ void PredictedClient::replayMismatch()
     const sim::Tick present = sim_.state().tick;
     ledger_.beginReplay(newestTick_);
     replayTo(present, ++replayPass_);
-    ledger_.endReplay();
+    ledger_.endReplay(present); // after a backward resync, keys at or after the present are not this replay's (N2)
     stats_.replayedTicks += present - newestTick_;
     ++stats_.corrections;
 
@@ -393,6 +424,7 @@ void PredictedClient::replayMismatch()
     for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
         smoother_.onCorrection(seat, before[seat], after[seat]);
     }
+    currentPoses_ = smoothedPoses(); // the smoother keeps the position where it was; the rotation may jump (D9)
     const auto own = static_cast<size_t>(seat_);
     stats_.localCorrectionMeters.push_back(core::length(after[own] - before[own]));
 }
@@ -405,7 +437,9 @@ void PredictedClient::resync(int64_t nowUs)
     const sim::Tick first = initialPredictedTick(newestTick_, stats_.srttUs);
     ledger_.beginReplay(newestTick_);
     replayTo(first, ++replayPass_);
-    ledger_.endReplay();
+    // N2: the clock runs the ticks from `first` again, and they meet their keys then, so they are not judged here. A
+    // key that the re-run does not emit is left to R6's horizon.
+    ledger_.endReplay(first);
     stats_.replayedTicks += first - newestTick_;
 
     // The jump is counted, and no offset from before it is left to be dragged across the arena (R7). Every kart: a
@@ -414,6 +448,7 @@ void PredictedClient::resync(int64_t nowUs)
     for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
         smoother_.onCorrection(seat, before[seat], after[seat]);
     }
+    previousPoses_ = currentPoses_ = smoothedPoses(); // a snap, as R7 has it
     tickClock_.resync(nowUs, first);
     leadIgnoreBefore_ = first + kLeadWindowTicks;
     ++stats_.resyncs;
@@ -514,6 +549,15 @@ PredictedClient::Positions PredictedClient::positions() const
     return p;
 }
 
+PredictedClient::Poses PredictedClient::smoothedPoses() const
+{
+    Poses p{};
+    for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
+        p[seat] = {renderPosition(seat), core::normalized(sim_.state().karts[seat].orientation)};
+    }
+    return p;
+}
+
 // ---- 3 and 4. the due ticks ----
 
 void PredictedClient::runDueTicks(int64_t nowUs)
@@ -542,6 +586,8 @@ void PredictedClient::runTick(sim::Tick tick, int64_t nowUs)
     stepTick(tick, gather(tick), anyRun_ && tick <= highestRun_ ? replayPass_ : 0);
     sendInputUp(nowUs);
     smoother_.advanceTick();
+    previousPoses_ = currentPoses_;
+    currentPoses_ = smoothedPoses();
 }
 
 void PredictedClient::sendInputUp(int64_t nowUs)

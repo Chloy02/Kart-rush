@@ -33,9 +33,10 @@ struct LocalMatchConfig {
     int karts = 8;            // seat 0 is the player's; seats 1 .. karts - 1 are server-side scripted karts (D4)
     bool virtualTime = false; // --fixed-step: a ManualClock moved on one frame per pump, the server pumped inline
     uint64_t matchSeed = 1;
+    bool autodrive = false; // --autodrive: seat 0 is driven by sim::mixedDriverFor, and setLocalInput is ignored
 };
 
-[[nodiscard]] LocalMatchConfig matchConfigFrom(const LaunchOptions& o); // Task 10 extends it (--autodrive)
+[[nodiscard]] LocalMatchConfig matchConfigFrom(const LaunchOptions& o);
 
 class LocalMatch {
   public:
@@ -44,7 +45,7 @@ class LocalMatch {
     LocalMatch(const LocalMatch&) = delete;
     LocalMatch& operator=(const LocalMatch&) = delete;
 
-    void setLocalInput(sim::InputCmd levels); // what the next predicted ticks sample
+    void setLocalInput(sim::InputCmd levels); // what the next predicted ticks sample; not with autodrive
     void pump(); // virtual time: on to the next frame's time, pump the server, then the client; real time: the client
     void stop(); // joins the server thread (real time); idempotent
     [[nodiscard]] const net::PredictedClient& client() const;

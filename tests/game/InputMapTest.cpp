@@ -1,0 +1,215 @@
+// SPDX-FileCopyrightText: 2026 Kart Rush contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The keyboard and the gamepad mapped to InputCmd and to actions (Task 2): the levels, the deadzones, the actions, and
+// the steer's sign through the real simulation. Headless: the mapping reads a DeviceState, not raylib.
+#include "game/app/InputMap.hpp"
+
+#include "core/FpEnv.hpp"
+#include "core/Vec3.hpp"
+#include "net/model/InputPipeline.hpp"
+#include "sim/Events.hpp"
+#include "sim/SimHarness.hpp"
+#include "sim/SimTypes.hpp"
+#include "sim/Simulation.hpp"
+#include "sim/kart/HandlingDef.hpp"
+#include "sim/kart/KartState.hpp"
+#include "sim/world/ProvingGrounds.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <doctest/doctest.h>
+#include <initializer_list>
+
+using kr::game::Action;
+using kr::game::DeviceState;
+using kr::game::Key;
+using kr::game::PadButton;
+using kr::sim::InputCmd;
+
+namespace {
+
+DeviceState holding(std::initializer_list<Key> keys)
+{
+    DeviceState d;
+    for (const Key k : keys) {
+        d.keys[static_cast<size_t>(k)] = true;
+    }
+    return d;
+}
+
+// A connected pad with the left stick at `x` and the triggers at `lt` and `rt` (raylib's axes: -1 released).
+DeviceState pad(float x, float lt = -1.0f, float rt = -1.0f)
+{
+    DeviceState d;
+    d.padConnected = true;
+    d.padLeftX = x;
+    d.padLeftTrigger = lt;
+    d.padRightTrigger = rt;
+    return d;
+}
+
+DeviceState padButton(PadButton b, bool connected = true)
+{
+    DeviceState d;
+    d.padConnected = connected;
+    d.padButtons[static_cast<size_t>(b)] = true;
+    return d;
+}
+
+// Seat 0 at its spawn, yaw 0, 10 m/s, driven 90 ticks on `held`: how far its x moved.
+float xMovedDriving(const DeviceState& held)
+{
+    const kr::core::ScopedSimFpState fpState;
+    const kr::sim::HandlingDef h;
+    kr::sim::Simulation sim(kr::test::provingGroundsWorld(), h);
+    kr::core::Vec3 at = kr::sim::provingGrounds().spawns[0].ground;
+    at.y += kr::sim::rideHeight(h);
+    kr::sim::placeKart(sim.state().karts[0], h, at, 0.0f, 10.0f);
+    std::array<InputCmd, kr::sim::kMaxKarts> inputs{};
+    inputs[0] = kr::game::mapDrive(held);
+    kr::sim::EventBuffer events;
+    for (int t = 0; t < 90; ++t) {
+        events.clear();
+        sim.advance(inputs, events);
+    }
+    REQUIRE(sim.state().karts[0].active == 1);
+    return sim.state().karts[0].position.x - at.x;
+}
+
+} // namespace
+
+TEST_SUITE("game/input-map") {
+TEST_CASE("keyboard: nothing held is neutral; W, S, A, D and the arrows are full levels; opposites cancel")
+{
+    CHECK(kr::game::mapDrive(DeviceState{}) == InputCmd{0, 0, 0, 0});
+    struct Row {
+        std::initializer_list<Key> keys;
+        InputCmd want; // steer, throttle, buttons, charge
+    };
+    const Row rows[] = {
+        {{Key::W}, {0, 127, 0, 0}},
+        {{Key::Up}, {0, 127, 0, 0}},
+        {{Key::S}, {0, -127, 0, 0}},
+        {{Key::Down}, {0, -127, 0, 0}},
+        {{Key::W, Key::S}, {0, 0, 0, 0}},
+        {{Key::Up, Key::S}, {0, 0, 0, 0}},
+        {{Key::A}, {127, 0, 0, 0}},
+        {{Key::Left}, {127, 0, 0, 0}},
+        {{Key::D}, {-127, 0, 0, 0}},
+        {{Key::Right}, {-127, 0, 0, 0}},
+        {{Key::A, Key::D}, {0, 0, 0, 0}},
+        {{Key::Left, Key::D}, {0, 0, 0, 0}},
+        {{Key::W, Key::D}, {-127, 127, 0, 0}},
+        {{Key::Space, Key::Enter, Key::Escape}, {0, 0, 0, 0}},
+    };
+    for (const Row& r : rows) {
+        CAPTURE(static_cast<int>(*r.keys.begin()));
+        CHECK(kr::game::mapDrive(holding(r.keys)) == r.want);
+    }
+}
+
+TEST_CASE("gamepad stick: a 0.15 deadzone, rescaled, with left (negative x) steering positive")
+{
+    CHECK(kr::game::mapDrive(pad(0.10f)).steer == 0);
+    CHECK(kr::game::mapDrive(pad(-0.10f)).steer == 0);
+    CHECK(kr::game::mapDrive(pad(1.0f)).steer == -127);
+    CHECK(kr::game::mapDrive(pad(-1.0f)).steer == 127);
+    CHECK(kr::game::mapDrive(pad(-0.66f)).steer == 76);
+    CHECK(kr::game::mapDrive(pad(0.66f)).steer == -76);
+    CHECK(kr::game::mapDrive(pad(-0.66f)).throttle == 0);
+}
+
+TEST_CASE("gamepad stick and keyboard add, then clamp")
+{
+    DeviceState d = pad(-0.66f); // +76
+    d.keys[static_cast<size_t>(Key::A)] = true;
+    CHECK(kr::game::mapDrive(d).steer == 127);
+    d.keys[static_cast<size_t>(Key::A)] = false;
+    d.keys[static_cast<size_t>(Key::D)] = true; // -127 + 76
+    CHECK(kr::game::mapDrive(d).steer == -51);
+}
+
+TEST_CASE("gamepad triggers: RT throttles, LT brakes, from the axis alone, with no jump above half travel")
+{
+    CHECK(kr::game::mapDrive(pad(0.0f, -1.0f, 1.0f)).throttle == 127);
+    CHECK(kr::game::mapDrive(pad(0.0f, -1.0f, -1.0f)).throttle == 0);
+    CHECK(kr::game::mapDrive(pad(0.0f, 1.0f, -1.0f)).throttle == -127);
+    CHECK(kr::game::mapDrive(pad(0.0f, -1.0f, 0.0f)).throttle == 58); // half travel is not full throttle
+    CHECK(kr::game::mapDrive(pad(0.0f, -1.0f, 0.2f)).throttle > 58);
+
+    DeviceState both = pad(0.0f, 1.0f, -1.0f); // LT fully pressed against W
+    both.keys[static_cast<size_t>(Key::W)] = true;
+    CHECK(kr::game::mapDrive(both).throttle == 0);
+
+    // RT travels the whole range in small steps: never down, and no step of more than 3 levels (a 55% button would
+    // jump by 127 at 0.1).
+    int last = 0;
+    for (int i = 0; i <= 200; ++i) {
+        const int t = kr::game::mapDrive(pad(0.0f, -1.0f, -1.0f + 0.01f * static_cast<float>(i))).throttle;
+        CAPTURE(i);
+        CHECK(t >= last);
+        CHECK(t - last <= 3);
+        last = t;
+    }
+    CHECK(last == 127);
+}
+
+TEST_CASE("a gamepad that is not connected contributes nothing, whatever its fields hold")
+{
+    DeviceState d = pad(-1.0f, 1.0f, 1.0f);
+    d.padButtons.fill(true);
+    d.padConnected = false;
+    CHECK(kr::game::mapDrive(d) == InputCmd{});
+    CHECK_FALSE(kr::game::actionHeld(d, Action::Pause));
+    CHECK_FALSE(kr::game::actionHeld(padButton(PadButton::Start, false), Action::Pause));
+}
+
+TEST_CASE("every mapped command is canonical, with no fire bit and no charge")
+{
+    for (const float x : {-1.0f, -0.5f, 0.0f, 0.3f, 1.0f}) {
+        for (const float trigger : {-1.0f, 0.0f, 1.0f}) {
+            for (const bool keys : {false, true}) {
+                DeviceState d = pad(x, trigger, -trigger);
+                d.keys[static_cast<size_t>(Key::W)] = keys;
+                d.keys[static_cast<size_t>(Key::A)] = keys;
+                const InputCmd r = kr::game::mapDrive(d);
+                CHECK(r.buttons == 0);
+                CHECK(r.charge == 0);
+                CHECK(kr::net::canonicalInput(r) == r);
+            }
+        }
+    }
+}
+
+TEST_CASE("actions: Esc, P and the pad's Start pause; Q quits; F11 and Alt + Enter go fullscreen; F12 screenshots")
+{
+    using kr::game::actionHeld;
+    CHECK(actionHeld(holding({Key::Escape}), Action::Pause));
+    CHECK(actionHeld(holding({Key::P}), Action::Pause));
+    CHECK(actionHeld(padButton(PadButton::Start), Action::Pause));
+    CHECK_FALSE(actionHeld(padButton(PadButton::FaceDown), Action::Pause));
+    CHECK_FALSE(actionHeld(padButton(PadButton::RightBumper), Action::Pause));
+    CHECK(actionHeld(holding({Key::Q}), Action::Quit));
+    CHECK_FALSE(actionHeld(holding({Key::Q}), Action::Pause));
+    CHECK(actionHeld(holding({Key::F11}), Action::Fullscreen));
+    CHECK(actionHeld(holding({Key::LeftAlt, Key::Enter}), Action::Fullscreen));
+    CHECK(actionHeld(holding({Key::RightAlt, Key::Enter}), Action::Fullscreen));
+    CHECK_FALSE(actionHeld(holding({Key::Enter}), Action::Fullscreen));
+    CHECK_FALSE(actionHeld(holding({Key::LeftAlt}), Action::Fullscreen));
+    CHECK(actionHeld(holding({Key::F12}), Action::Screenshot));
+    for (const Action a : {Action::Pause, Action::Quit, Action::Fullscreen, Action::Screenshot}) {
+        CHECK_FALSE(actionHeld(holding({Key::W, Key::A, Key::Space}), a));
+        CHECK_FALSE(actionHeld(DeviceState{}, a));
+    }
+}
+
+TEST_CASE("the steer's sign through the real simulation: D turns towards the camera's right (-x), A towards its left")
+{
+    CHECK(xMovedDriving(holding({Key::W, Key::D})) <= -1.0f);
+    CHECK(xMovedDriving(holding({Key::W, Key::A})) >= 1.0f);
+    CHECK(xMovedDriving(pad(1.0f, -1.0f, 1.0f)) <= -1.0f); // stick right
+    CHECK(xMovedDriving(pad(-1.0f, -1.0f, 1.0f)) >= 1.0f); // stick left
+}
+} // TEST_SUITE("game/input-map")

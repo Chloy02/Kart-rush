@@ -3,8 +3,7 @@
 //
 // The keyboard and the gamepad, mapped to what the game asks of them: the levels the local kart drives on, and the
 // actions. The mapping reads a DeviceState, one frame of the devices in our own types, so it is tested without a
-// window; Input.cpp fills one from raylib (rule P6). Until Task 2 completes it, the mapping is the keyboard's alone,
-// with no gamepad.
+// window; Input.cpp fills one from raylib (rule P6).
 #pragma once
 
 #include "sim/SimTypes.hpp"
@@ -53,8 +52,11 @@ enum class Action : uint8_t { Pause, Quit, Fullscreen, Screenshot, Count };
 
 // The levels this frame asks for, already canonical (net::canonicalInput): steer and throttle in [-127, 127];
 // positive steer turns left (the sim's convention, KartDrive.cpp); no fire bit and no charge in M2 (D3).
+// Throttle: W or Up minus S or Down, plus RT minus LT of a connected pad. Steer: A or Left minus D or Right, minus the
+// pad's left stick x. Each sum is clamped to [-1, 1], then round(127 x). The pad's fields count only while
+// padConnected.
 [[nodiscard]] sim::InputCmd mapDrive(const DeviceState& d);
-// Pause: Esc or P. Quit: Q. Fullscreen: F11, or either Alt with Enter. Screenshot: F12.
+// Pause: Esc, P, or the pad's Start. Quit: Q. Fullscreen: F11, or either Alt with Enter. Screenshot: F12.
 [[nodiscard]] bool actionHeld(const DeviceState& d, Action a);
 
 // The key a script's press, release or tap names (Automation.hpp): its enumerator in lower case, as "w", "escape",

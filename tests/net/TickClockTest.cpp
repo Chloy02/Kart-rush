@@ -319,4 +319,35 @@ TEST_CASE("initialPredictedTick uses the whole RTT plus 3")
     CHECK(initialPredictedTick(1000, INT64_MAX) == 1000u + 3600u + 3u);
     CHECK(initialPredictedTick(1000, INT64_MIN) == 1003u);
 }
+
+TEST_CASE("tickProgress: 0 before a tick is consumed, then how far through the last consumed tick, clamped to [0, 1]")
+{
+    TickClock clock;
+    CHECK(clock.tickProgress(0) == 0.0f);
+    clock.start(1'000, 7);
+    CHECK(clock.tickProgress(1'000) == 0.0f);
+    CHECK(clock.tickProgress(50'000) == 0.0f); // due, even overdue, but not consumed
+    REQUIRE(clock.dueTicks(1'000) == 1);
+    CHECK(clock.consume() == 7);
+
+    // Tick 7 runs from 1,000 to 17,666 at rate 1.
+    CHECK(clock.tickProgress(1'000) == 0.0f);
+    CHECK(clock.tickProgress(1'000 + 8'333) == doctest::Approx(0.5).epsilon(1e-4));
+    CHECK(clock.tickProgress(17'665) < 1.0f);
+    CHECK(clock.tickProgress(17'666) == 1.0f);
+    CHECK(clock.tickProgress(40'000) == 1.0f); // overdue: tick 8 has started and is not consumed yet
+    CHECK(clock.tickProgress(999) == 0.0f);    // a reading before the tick's start
+
+    // The next tick starts from 0 at its own start. Its length is fixed when it is consumed, at that rate: 0.95 here.
+    clock.onLeadReport(10);
+    REQUIRE(clock.dueTicks(17'666) == 1);
+    CHECK(clock.consume() == 8);
+    CHECK(clock.tickProgress(17'666) == 0.0f);
+    const double dilatedUs = 1e6 / (60 * 0.95);
+    CHECK(clock.tickProgress(17'666 + static_cast<int64_t>(dilatedUs / 2)) == doctest::Approx(0.5).epsilon(1e-3));
+
+    // A resync starts over: nothing consumed on the new timeline yet.
+    clock.resync(100'000, 3);
+    CHECK(clock.tickProgress(105'000) == 0.0f);
+}
 } // TEST_SUITE("net/smoothing")

@@ -12,11 +12,14 @@
 #include "game/app/Automation.hpp"
 #include "game/app/Input.hpp"
 #include "game/app/InputMap.hpp"
+#include "game/app/LaunchOptions.hpp"
 #include "net/client/PredictedClient.hpp"
 #include "sim/SimTypes.hpp"
+#include "sim/kart/KartState.hpp"
 #include "sim/world/ArenaDef.hpp"
 #include "sim/world/ProvingGrounds.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -103,6 +106,55 @@ TEST_CASE("virtual time, 2 karts: W from the keyboard drives seat 0 at least 5 m
     CHECK(karts[1].active == 1);
     CHECK(karts[2].active == 0);
     CHECK(alongSpawnHeading(match) >= 5.0f);
+}
+
+// The farthest seat 0 gets from its spawn in `frames` pumps with no setLocalInput, once it is in the match (before that
+// it sits at the origin), and its position at the end.
+float farthestFromSpawn(const LocalMatchConfig& cfg, int frames, kr::core::Vec3* end = nullptr)
+{
+    LocalMatch match(cfg);
+    const kr::core::Vec3 spawn = kr::sim::provingGrounds().spawns[0].ground;
+    float farthest = 0.0f;
+    for (int i = 0; i < frames; ++i) {
+        match.pump();
+        const kr::sim::KartState& own = match.client().predicted().karts[0];
+        if (own.active == 1) {
+            farthest = std::max(farthest, length(own.position - spawn));
+        }
+    }
+    REQUIRE(match.client().predicted().karts[0].active == 1);
+    if (end != nullptr) {
+        *end = match.client().predicted().karts[0].position;
+    }
+    return farthest;
+}
+
+TEST_CASE("autodrive: seat 0 drives itself without any setLocalInput, the same way every run; without it, it stands")
+{
+    LocalMatchConfig cfg = virtualMatch(2);
+    CHECK(farthestFromSpawn(cfg, 600) < 2.0f); // the control: neutral input leaves the kart about where it spawned
+
+    cfg.autodrive = true;
+    kr::core::Vec3 first, second;
+    const float driven = farthestFromSpawn(cfg, 600, &first);
+    CAPTURE(driven);
+    CHECK(driven >= 5.0f);
+    farthestFromSpawn(cfg, 600, &second);
+    CHECK(first.x == second.x); // a fresh driver per run: the same walk
+    CHECK(first.z == second.z);
+}
+
+TEST_CASE("autodrive, from the launch options: --autodrive and nothing else sets it")
+{
+    kr::game::LaunchOptions options;
+    CHECK_FALSE(kr::game::matchConfigFrom(options).autodrive);
+    options.autodrive = true;
+    options.karts = 3;
+    options.fixedStep = true;
+    const LocalMatchConfig cfg = kr::game::matchConfigFrom(options);
+    CHECK(cfg.autodrive);
+    CHECK(cfg.karts == 3);
+    CHECK(cfg.virtualTime);
 }
 
 TEST_CASE("virtual time, 1 kart: the match starts with the player alone (expectedSeats 1)")

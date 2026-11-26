@@ -52,6 +52,7 @@ void TickClock::start(int64_t nowUs, sim::Tick firstTick)
     nextTick_ = firstTick;
     nextStartUs_ = nowUs;
     remainder_ = 0;
+    consumedAny_ = false;
     leadKnown_ = false;
     lastLead_ = 0;
     setRate(1.0f);
@@ -92,8 +93,21 @@ int TickClock::dueTicks(int64_t nowUs) const
 sim::Tick TickClock::consume()
 {
     assert(started_ && "consume() before start()");
+    consumedAny_ = true;
+    lastStartUs_ = nextStartUs_;
     advance(nextStartUs_, remainder_);
     return nextTick_++;
+}
+
+float TickClock::tickProgress(int64_t nowUs) const
+{
+    if (!consumedAny_) {
+        return 0.0f;
+    }
+    // consume() has already moved nextStartUs_ on, so the tick's length is the one its rate gave it then.
+    const double progress =
+        static_cast<double>(nowUs - lastStartUs_) / static_cast<double>(nextStartUs_ - lastStartUs_);
+    return static_cast<float>(std::clamp(progress, 0.0, 1.0));
 }
 
 bool TickClock::needsResync(int64_t nowUs) const

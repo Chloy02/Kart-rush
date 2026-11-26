@@ -13,13 +13,17 @@ namespace kr::game {
 
 struct LaunchOptions {
     int width = 0, height = 0; // --size WxH, windowed; 0 x 0: HillRush's 80% of the monitor at 16:9, at least 960 x 540
-    bool fullscreen = false;   // --fullscreen (Task 10 makes it work)
+    bool fullscreen = false;   // --fullscreen; F11 or Alt + Enter switch at any time
     float renderScale = 1.0f;  // --render-scale S, in [0.25, 1.0] (D12)
+    bool vsync = true;         // --no-vsync clears it: no vsync hint and no frame-rate target, so nothing paces a frame
     int karts = 8;             // --karts N, 1-8: you plus N - 1 scripted karts (D4)
+    bool autodrive = false;    // --autodrive: seat 0 is driven by a scripted driver, as the other karts are
     bool fixedStep = false;    // --fixed-step: virtual time, one tick per frame, the server inline (tests and goldens)
     bool glDebug = false;      // --gl-debug: the driver's debug messages in the log (Task 6 implements)
     int maxFrames = 0;         // --frames N: quit after N frames; 0 never
+    float seconds = 0.0f; // --seconds N: quit after N seconds, 0 to a day; N x 60 frames under --fixed-step; 0 never
     std::string script, telemetry, screenshotDir; // --script FILE, --telemetry FILE, --screenshot-dir DIR
+    std::string frameReport;                      // --frame-report FILE: the frame statistics as JSON, at the end
 };
 
 enum class ParseStatus : uint8_t { Run, Help, Error };
@@ -28,6 +32,11 @@ enum class ParseStatus : uint8_t { Run, Help, Error };
 // `error` says what was wrong, naming the option or argument.
 [[nodiscard]] ParseStatus parseLaunchOptions(std::span<const std::string_view> args, LaunchOptions& out,
                                              std::string& error);
+
+// How many frames a run makes at most, 0 for no limit: --frames, and under --fixed-step --seconds as 60 frames to the
+// second, whichever is less. In real time --seconds is wall-clock time, which App watches, so it counts for nothing
+// here.
+[[nodiscard]] uint64_t frameLimit(const LaunchOptions& o);
 
 // The game options' part of --help.
 [[nodiscard]] std::string_view launchOptionsHelp();

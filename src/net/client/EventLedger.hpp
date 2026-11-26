@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <span>
@@ -50,11 +51,13 @@ class EventLedger {
     // The client is about to replay from fromTick to its present: restore, then step each tick again. A second
     // beginReplay without an endReplay starts the replay over.
     void beginReplay(sim::Tick fromTick);
-    // The replay is over. Every predicted key at or after fromTick that is still unconfirmed and was not re-emitted
-    // since beginReplay is a Cancel, in event order, and is forgotten, so a later re-emission plays again. Keys before
-    // fromTick are not judged, because the replay did not run those ticks, and a confirmed key is never cancelled.
+    // The replay is over, and it ran its ticks up to judgeBefore (exclusive). Every predicted key in
+    // [fromTick, judgeBefore) that is still unconfirmed and was not re-emitted since beginReplay is a Cancel, in event
+    // order, and is forgotten, so a later re-emission plays again. Keys before fromTick, and keys at or after
+    // judgeBefore, are not judged, because the replay did not run those ticks (N2: a resync that moves the clock back
+    // runs them again later), and a confirmed key is never cancelled. The default judges every tick from fromTick on.
     // Does nothing when no replay is open.
-    void endReplay();
+    void endReplay(sim::Tick judgeBefore = std::numeric_limits<sim::Tick>::max());
     // Predicted keys older than the replay window are never re-judged by a replay; only the server can confirm them.
     // The client (Task 21) cancels them once the outbox's gated delivery bound has passed (Task 9b's seeded capacity
     // gate holds every event to 1.5 s from its tick in the model: a bound it is tested against, not a guarantee), so

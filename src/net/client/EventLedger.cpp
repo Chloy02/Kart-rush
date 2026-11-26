@@ -37,13 +37,13 @@ void EventLedger::beginReplay(sim::Tick fromTick)
     ++replayId_;
 }
 
-void EventLedger::endReplay()
+void EventLedger::endReplay(sim::Tick judgeBefore)
 {
     if (!replaying_)
         return;
     replaying_ = false;
 
-    for (auto it = known_.lower_bound(firstEventOf(replayFrom_)); it != known_.end();) {
+    for (auto it = known_.lower_bound(firstEventOf(replayFrom_)); it != known_.end() && it->first.tick < judgeBefore;) {
         if (it->second.confirmed || it->second.lastReplay == replayId_) {
             ++it;
             continue;

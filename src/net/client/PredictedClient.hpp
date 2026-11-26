@@ -17,6 +17,7 @@
 // small thread stack.
 #pragma once
 
+#include "core/Pose.hpp"
 #include "core/Vec3.hpp"
 #include "net/Clock.hpp"
 #include "net/client/ErrorSmoother.hpp"
@@ -47,6 +48,11 @@ namespace kr::net {
 
 class SnapshotDecoder;
 struct SnapshotContent;
+
+// The pose alpha of the way from `from` to `to`, alpha clamped to [0, 1]: positions lerped, rotations normalised-lerped
+// on the shorter arc (q and -q are one rotation). Positions more than ADR-004's snap distance (2 m) apart give `to`
+// whatever alpha, so a teleport (the kill-height re-placement, a join, a snapped correction) is never drawn as a slide.
+[[nodiscard]] core::Pose interpolatePose(const core::Pose& from, const core::Pose& to, float alpha);
 
 // The local player's input for `tick`, asked once per predicted tick, given the predicted world and the client's seat.
 // A tick that was sent is never asked for again, not even after a resync that moves the clock back.
@@ -121,8 +127,19 @@ class PredictedClient {
     [[nodiscard]] bool synced() const;
     // The next tick to predict; 0 until synced().
     [[nodiscard]] sim::Tick predictedTick() const;
-    // The predicted position plus the smoothing offset: where to draw the kart.
+    // The predicted position plus the smoothing offset: where the newest prediction draws the kart.
     [[nodiscard]] core::Vec3 renderPosition(uint8_t seat) const;
+
+    // Presentation only (ADR-004: nothing here reaches WorldState or a hash). Read between pumps, on this thread; it
+    // needs no simulation floating-point state.
+    // tickProgress of the tick clock: how far nowUs is through the tick run last; 0 until synced(), and right after a
+    // resync.
+    [[nodiscard]] float renderAlpha(int64_t nowUs) const;
+    // The pose to draw `seat` with, one tick behind the prediction (D10): interpolatePose from the pose at the start of
+    // the tick run last to the newest, by alpha. Each pose is the smoothed position (renderPosition) and the
+    // simulation's normalised rotation; orientation is not smoothed (D9). A first sync and a resync snap, so both are
+    // the same pose then. An empty seat, or one out of range, gives the identity pose.
+    [[nodiscard]] core::Pose renderPose(uint8_t seat, float alpha) const;
     // The tick clock's speed, also in stats().rate.
     [[nodiscard]] float rate() const { return tickClock_.rate(); }
 
@@ -141,6 +158,7 @@ class PredictedClient {
 
   private:
     using Positions = std::array<core::Vec3, sim::kMaxKarts>;
+    using Poses = std::array<core::Pose, sim::kMaxKarts>;
     struct Gathered {
         std::array<sim::InputCmd, sim::kMaxKarts> inputs{};
         uint8_t guessedSeats = 0;
@@ -170,6 +188,8 @@ class PredictedClient {
     void sendInputUp(int64_t nowUs);
     void sendHello(int64_t nowUs);
     [[nodiscard]] Positions positions() const;
+    // Every seat's renderPosition and normalised rotation, now.
+    [[nodiscard]] Poses smoothedPoses() const;
     void logReconcile(ReplayTrigger trigger);
 
     Transport& transport_;
@@ -185,6 +205,8 @@ class PredictedClient {
     ErrorSmoother smoother_;
     TickClock tickClock_;
     ClientStats stats_;
+    Poses previousPoses_{}; // at the start of the tick run last
+    Poses currentPoses_{};  // at the start of the next tick: the newest prediction, smoothed
     std::function<void(const TickLogEntry&)> tickLog_;
     std::function<void(const ReconcileRecord&)> reconcileLog_;
 

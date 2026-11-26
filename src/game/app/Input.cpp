@@ -14,13 +14,27 @@ constexpr std::array<int, static_cast<size_t>(Key::Count)> kRaylibKeys{
     KEY_ENTER, KEY_ESCAPE, KEY_P, KEY_Q, KEY_LEFT_ALT, KEY_RIGHT_ALT, KEY_F11,  KEY_F12};
 static_assert(kRaylibKeys.back() == KEY_F12, "one raylib key per Key, in Key's order");
 
+// raylib's button for each PadButton, in PadButton's order.
+constexpr std::array<int, static_cast<size_t>(PadButton::Count)> kRaylibPadButtons{
+    GAMEPAD_BUTTON_RIGHT_FACE_DOWN, GAMEPAD_BUTTON_RIGHT_TRIGGER_1, GAMEPAD_BUTTON_MIDDLE_RIGHT};
+constexpr int kPad = 0; // the first gamepad
+
 } // namespace
 
 void Input::update()
 {
-    DeviceState next; // the gamepad stays disconnected until Task 2 reads it
+    DeviceState next;
     for (size_t k = 0; k < next.keys.size(); ++k) {
         next.keys[k] = virtualKeys_[k] || (!exclusive_ && IsKeyDown(kRaylibKeys[k]));
+    }
+    if (!exclusive_ && IsGamepadAvailable(kPad)) {
+        next.padConnected = true;
+        next.padLeftX = GetGamepadAxisMovement(kPad, GAMEPAD_AXIS_LEFT_X);
+        next.padLeftTrigger = GetGamepadAxisMovement(kPad, GAMEPAD_AXIS_LEFT_TRIGGER);
+        next.padRightTrigger = GetGamepadAxisMovement(kPad, GAMEPAD_AXIS_RIGHT_TRIGGER);
+        for (size_t b = 0; b < next.padButtons.size(); ++b) {
+            next.padButtons[b] = IsGamepadButtonDown(kPad, kRaylibPadButtons[b]);
+        }
     }
     state_ = next;
     heldBefore_ = held_;

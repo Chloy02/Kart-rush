@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "game/app/InputMap.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 namespace kr::game {
 
 namespace {
@@ -19,20 +22,43 @@ bool held(const DeviceState& d, Key k)
     return d.keys[static_cast<size_t>(k)];
 }
 
-// +127 for `plus` alone, -127 for `minus` alone, 0 for both or neither.
-int8_t level(bool plus, bool minus)
+// +1 for `plus` alone, -1 for `minus` alone, 0 for both or neither.
+float level(bool plus, bool minus)
 {
-    return static_cast<int8_t>((plus ? 127 : 0) - (minus ? 127 : 0));
+    return (plus ? 1.0f : 0.0f) - (minus ? 1.0f : 0.0f);
+}
+
+// HillRush's deadzones. A trigger axis runs -1 (released) to +1 (fully pressed), and a digital trigger reports -1 or
+// +1: it is read from the axis alone, because raylib's trigger button fires at 55% of the travel (review I3).
+float trigger(float axis)
+{
+    return std::max(0.0f, (axis + 1.0f) / 2.0f - 0.08f) / 0.92f;
+}
+
+float stick(float x)
+{
+    return std::copysign(std::max(0.0f, std::fabs(x) - 0.15f) / 0.85f, x);
+}
+
+// A level, clamped to [-1, 1], as the wire's byte: [-127, 127], so canonical.
+int8_t wire(float v)
+{
+    return static_cast<int8_t>(std::lround(127.0f * std::clamp(v, -1.0f, 1.0f)));
 }
 
 } // namespace
 
 sim::InputCmd mapDrive(const DeviceState& d)
 {
-    // Placeholder until Task 2: the keyboard's full levels, with no gamepad.
+    float throttle = level(held(d, Key::W) || held(d, Key::Up), held(d, Key::S) || held(d, Key::Down));
+    float steer = level(held(d, Key::A) || held(d, Key::Left), held(d, Key::D) || held(d, Key::Right));
+    if (d.padConnected) {
+        throttle += trigger(d.padRightTrigger) - trigger(d.padLeftTrigger);
+        steer -= stick(d.padLeftX); // the sim's steer is positive to the left; the stick's x is positive to the right
+    }
     sim::InputCmd cmd;
-    cmd.throttle = level(held(d, Key::W) || held(d, Key::Up), held(d, Key::S) || held(d, Key::Down));
-    cmd.steer = level(held(d, Key::A) || held(d, Key::Left), held(d, Key::D) || held(d, Key::Right));
+    cmd.throttle = wire(throttle);
+    cmd.steer = wire(steer);
     return cmd;
 }
 
@@ -40,7 +66,8 @@ bool actionHeld(const DeviceState& d, Action a)
 {
     switch (a) {
     case Action::Pause:
-        return held(d, Key::Escape) || held(d, Key::P);
+        return held(d, Key::Escape) || held(d, Key::P) ||
+               (d.padConnected && d.padButtons[static_cast<size_t>(PadButton::Start)]);
     case Action::Quit:
         return held(d, Key::Q);
     case Action::Fullscreen:

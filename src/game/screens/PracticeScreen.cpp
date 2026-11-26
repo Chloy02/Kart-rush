@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "game/screens/PracticeScreen.hpp"
 
-#include "core/Log.hpp"
 #include "core/Pose.hpp"
 #include "core/Vec3.hpp"
 #include "game/app/App.hpp"
@@ -62,8 +61,7 @@ PracticeScreen::PracticeScreen(App& app) : app_(app), match_(matchConfigFrom(app
     }
     std::string error;
     if (!app_.renderer().init(renderSettingsFrom(app_.options()), buildArenaVisual(arena), karts, error)) {
-        KR_LOG_ERROR("practice: the renderer could not start: %s", error.c_str());
-        app_.quit();
+        app_.fail("the renderer could not start: " + error); // logs it; run() shows it and exits 4
     }
 }
 

@@ -576,6 +576,31 @@ TEST_CASE("ledger: a wrapped cancel horizon, an unsigned 'S - 90' early in a mat
     CHECK(ledger.size() == 1);
 }
 
+TEST_CASE("ledger: endReplay(b) judges only the ticks before b, and leaves a key at b or later alone (N2)")
+{
+    EventLedger ledger;
+    const std::vector<SimEvent> predicted{t::bump(100), t::bump(104), t::spawned(105, 5)};
+    ledger.onPredicted(100, t::view(predicted));
+    ledger.clearActions();
+
+    // A replay that ran ticks 100 to 103 and re-emitted nothing, as a resync that moves the clock back to 104 does.
+    ledger.beginReplay(100);
+    for (Tick tick = 100; tick < 104; ++tick)
+        ledger.onPredicted(tick, {});
+    ledger.endReplay(104);
+
+    REQUIRE(ledger.actions().size() == 1);
+    CHECK(ledger.actions()[0].kind == LedgerActionKind::Cancel);
+    CHECK(ledger.actions()[0].event == t::bump(100));
+    CHECK(ledger.size() == 2);
+
+    // When the clock runs 104 and 105 again, their keys are already known: no second Play.
+    ledger.clearActions();
+    ledger.onPredicted(104, t::view(std::vector<SimEvent>{t::bump(104)}));
+    ledger.onPredicted(105, t::view(std::vector<SimEvent>{t::spawned(105, 5)}));
+    CHECK(ledger.actions().empty());
+}
+
 TEST_CASE("ledger: the cancel horizon is 1.5 s and falls inside the forget margin, so a key is cancelled before it is "
           "forgotten")
 {

@@ -4,7 +4,9 @@
 
 #include "game/render/Renderer.hpp"
 
+#include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdlib>
 #include <system_error>
 
@@ -61,10 +63,18 @@ bool parseValue(std::string_view option, std::string_view value, LaunchOptions& 
             return false;
         }
         out.maxFrames = frames;
+    } else if (option == "--seconds") {
+        float seconds = 0.0f;
+        if (!parseDecimal(value, seconds) || seconds > 86400.0f) {
+            return false;
+        }
+        out.seconds = seconds;
     } else if (option == "--script") {
         out.script = value;
     } else if (option == "--telemetry") {
         out.telemetry = value;
+    } else if (option == "--frame-report") {
+        out.frameReport = value;
     } else {
         out.screenshotDir = value;
     }
@@ -86,8 +96,13 @@ ParseStatus parseLaunchOptions(std::span<const std::string_view> args, LaunchOpt
             out.fixedStep = true;
         } else if (arg == "--gl-debug") {
             out.glDebug = true;
+        } else if (arg == "--no-vsync") {
+            out.vsync = false;
+        } else if (arg == "--autodrive") {
+            out.autodrive = true;
         } else if (arg == "--size" || arg == "--render-scale" || arg == "--karts" || arg == "--frames" ||
-                   arg == "--script" || arg == "--telemetry" || arg == "--screenshot-dir") {
+                   arg == "--seconds" || arg == "--script" || arg == "--telemetry" || arg == "--screenshot-dir" ||
+                   arg == "--frame-report") {
             if (i + 1 == args.size()) {
                 error = std::string(arg) + " needs a value";
                 return ParseStatus::Error;
@@ -112,21 +127,37 @@ RenderSettings renderSettingsFrom(const LaunchOptions& o)
     return s;
 }
 
+uint64_t frameLimit(const LaunchOptions& o)
+{
+    uint64_t limit = static_cast<uint64_t>(o.maxFrames);
+    if (o.fixedStep && o.seconds > 0.0f) {
+        const auto frames = static_cast<uint64_t>(std::max(1LL, std::llround(static_cast<double>(o.seconds) * 60.0)));
+        limit = limit == 0 ? frames : std::min(limit, frames);
+    }
+    return limit;
+}
+
 std::string_view launchOptionsHelp()
 {
     return "Game options (without a headless mode, the game opens its window):\n"
            "  --size WxH            play in a window of W x H pixels (default: 80% of the monitor at 16:9)\n"
-           "  --fullscreen          play fullscreen\n"
+           "  --fullscreen          play fullscreen; F11 or Alt + Enter switch at any time\n"
            "  --render-scale S      draw the 3D scene at S times the window's resolution, 0.25 to 1.0 (default 1.0)\n"
            "  --karts N             you and N - 1 scripted karts, 1 to 8 (default 8)\n"
+           "  --no-vsync            do not wait for the display's refresh, and set no frame-rate target\n"
            "  --gl-debug            log the OpenGL driver's debug messages\n"
            "\n"
            "Testing options:\n"
            "  --fixed-step          virtual time: one tick per frame, the server inline\n"
            "  --frames N            quit after N frames\n"
-           "  --script FILE         run an automation script (wait N, screenshot NAME, log TEXT, quit)\n"
+           "  --seconds N           quit after N seconds (N x 60 frames with --fixed-step); N may be a decimal\n"
+           "  --autodrive           a scripted driver steers your kart\n"
+           "  --script FILE         run an automation script, one command to a line: wait N, wait-synced N, press "
+           "KEY,\n"
+           "                        release KEY, tap KEY [N], screenshot NAME, log TEXT, quit\n"
            "  --telemetry FILE      write one JSON line per frame, then a summary line\n"
-           "  --screenshot-dir DIR  where screenshots go (default: screenshots/ in the data directory)\n";
+           "  --screenshot-dir DIR  where screenshots go (default: screenshots/ in the data directory)\n"
+           "  --frame-report FILE   write the frame times, the GPU times and the settings as JSON when the run ends\n";
 }
 
 } // namespace kr::game
