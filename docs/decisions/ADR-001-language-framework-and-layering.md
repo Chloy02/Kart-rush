@@ -3,10 +3,16 @@
 ## Status
 Proposed.
 - **Render spike R1's build and off-screen checks passed** on 2026-10-26 (results below).
-- Acceptance waits on R1's real-GPU timing run and the GNOME fullscreen check, which need the owner present.
+- Acceptance waits on R1's real-GPU timing run and the GNOME 46 fullscreen check, which need the owner present: ⟨R1⟩.
+- **Amended on 2026-11-26** (M2 close). D2, D8, D12, D21 and D22 are decisions of the [M2 plan](../superpowers/plans/2026-11-24-m2-first-playable.md):
+  - **The GNOME 50 fullscreen check leaves R1.** It moves to M7's manual pre-release checks (D22), because M2 ships X11 only and GNOME 50 keeps XWayland.
+  - **Native Wayland is not part of M2** (D2). If R1's native-Wayland run passes, ADR-005's dual-backend build becomes M7 work.
+  - **Instanced draws and particles move to M3** (D8). M2 builds the shadow map, the lit materials, the merged static meshes and the post pass (components 1, 2, 3 and 6 below). It draws 8 karts one by one.
+  - **A new convention:** raylib is included only from `.cpp` files (see Conventions).
+  - **M2's exit numbers** go in the table under "R1 results so far" below.
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26)
 
 ## Context
 
@@ -112,6 +118,7 @@ HillRush's conventions, corrected against its actual code, plus one change rollb
 | File size | Small files with one job each (largest under about 700 lines) |
 | Warnings | `-Wall -Wextra -Wshadow -Wno-missing-field-initializers`. `-Werror` in **both** release builds (HillRush uses it only in its Linux release). |
 | **Sim output (changed)** | The sim emits events, as in HillRush. Each event carries **(tick, kind, stable entity ids)**. The game layer presents events through a ledger that **plays each event once, ignores repeats when a rollback replays ticks, and fades out predicted events that a correction doesn't reproduce.** HillRush's "drain once per frame" assumed ticks never run twice; under ADR-004 they do. |
+| **raylib only in `.cpp` files (M2)** | `raylib.h`, `rlgl.h`, `raymath.h` and the bundled `GLFW/glfw3.h` are included only from `src/game/**/*.cpp`. Every header in `src/game` uses our types (`core::Vec3`, `core::Quat`, `core::Pose`, `Rgba8`, plain numbers), and raylib's `::Shader`, `::Mesh` and the like live behind a pimpl. Tests then include any game header without raylib, and R1's include-order ODR bug cannot recur. `scripts/check-boundaries.sh` enforces it, together with two more presentation rules: `src/game` reads the world only through the client's `const` accessors, and creates no threads. |
 | **raylib names (new)** | **Never give one of our types a raylib global type name** (`Material`, `Mesh`, `Shader`, `Matrix`, `Model`, `Texture`, `Camera`, …), even inside our namespace. In headers, refer to raylib's types as `::Mesh` and so on. R1 hit this: an `enum Material` in the game namespace made a class 72 bytes smaller in one source file than another, depending on include order. That one-definition-rule (ODR) violation corrupted memory, and `-Werror` didn't catch it. A grep check in `check-all.sh` enforces the rule. |
 
 ### Working title
@@ -132,7 +139,7 @@ A throwaway prototype on the dev laptop (fixed power profile, 1080p, fullscreen)
 | | Pass criterion |
 |---|---|
 | Frame time | **p95 frame time ≤ 13 ms, and p95 GPU time ≤ 13 ms,** measured with GPU timer queries plus CPU timing. This leaves headroom for the 80-EU floor part (a rough estimate from EU count × clock, UNVERIFIED) and room for ADR-004's worst-case 3 ms correction inside a 16.7 ms frame. |
-| Display paths | Run under XWayland and as a native-Wayland GLFW build. Fullscreen must work on GNOME 46 (the dev desktop) and on GNOME 50 (live image or VM; behaviour only). |
+| Display paths | Run under XWayland and as a native-Wayland GLFW build. Fullscreen must work on GNOME 46 (the dev desktop). The GNOME 50 check (live image or VM; behaviour only) moved to M7's manual pre-release checks. |
 | Shaders | Pass `glslangValidator` as strict `#version 330 core` |
 
 **R1 results so far (2026-10-26, off-screen under Xvfb with llvmpipe: correctness only, not timing)**
@@ -151,7 +158,18 @@ Every build and correctness item passed. Evidence: `spikes/r1/logs/`.
 
 **Per frame:** about 220k triangles in 40 draw calls; about 60 MiB of GPU memory at 1080p.
 
-**Still pending, with the owner:** real-GPU timing, and fullscreen on GNOME 46/50.
+**Still pending, with the owner:** real-GPU timing, and fullscreen on GNOME 46.
+
+**Real-GPU results and M2's exit numbers.** Both runs use D21's conditions: AC power, the `balanced` power profile, vsync off, fullscreen at the panel's native mode with the scene at 1080 rows, under XWayland.
+
+| Run | Result |
+|---|---|
+| R1's real-GPU run (the spike) | ⟨R1⟩ |
+| M2's exit check (the game: `kartrush --fullscreen --no-vsync --autodrive --seconds 25 --render-scale S --frame-report FILE`, three runs; pass: the medians of the frame p95 and the GPU p95 are both ≤ 13 ms) | ⟨M2 exit⟩ |
+
+- The game's defaults are a render scale of 1.0 and a 2048² shadow map with 4-tap PCF (D12).
+- If a run misses the budget, the fallbacks below apply in order: first a default scale of 0.75, then a 1024² shadow map.
+- M2's own checks ran off-screen (Xvfb and llvmpipe), which judges correctness and never timing. They include the goldens in `tests/fixtures/render/`.
 
 If R1 fails at a render scale of 1.0, the fallbacks in order are:
 1. a lower default render scale;

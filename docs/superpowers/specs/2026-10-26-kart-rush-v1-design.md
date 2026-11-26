@@ -86,6 +86,7 @@ Deferred to v1.1: a multi-level fort with a moat.
 - **Handling:** ADR-003's starting numbers; one handling preset for every cosmetic.
 - **Keyboard:** W/↑ throttle, S/↓ brake then reverse, A/D or ←/→ steer, **Space** fire (hold to charge), Esc pause.
 - **Gamepad:** left stick steers, RT throttle, LT brake/reverse, A or RB fire, Start pause.
+- **Also (M2):** F11 or Alt + Enter toggles fullscreen, F12 takes a screenshot, and Q quits from the pause overlay. Fire is not mapped until M3.
 - **Camera:** low chase camera that doesn't swing round in reverse; on death it follows your killer.
 
 ### HUD and screens
@@ -149,8 +150,8 @@ Deferred to v1.1: a multi-level fort with a moat.
 | Milestone | Delivers | Check at the end |
 |---|---|---|
 | **M0 Foundations** (done 2026-11-04) | Repo, CMake presets, vendored deps (from S0), `core`, doctest, `check-all.sh`; Linux, MinGW and Wine pipelines green from day one | `check-all.sh` passes in both containers |
-| **M1 Headless sim + netcode skeleton** (done 2026-11-24) | `sim-world`, `sim-kart` (from S1), `net-model`, the loopback transport, `net-server`, `net-client` | **8 scripted karts play through `MatchServer` and predicted clients over loopback with injected 150 ms latency and loss.** Determinism and rollback-with-quantisation tests pass; `--handling-test` output is pinned. **Step p95 ≤ 100 µs on S1's dense-deck scenario** (S1 measured 113 µs; M1 measured ⟨R22 bench⟩ µs). |
-| **M2 First playable** | Window, arena and kart rendering, camera, input, minimal HUD; practice through the local server thread + loopback | **You drive around Proving Grounds;** R1's frame budget holds on your laptop |
+| **M1 Headless sim + netcode skeleton** (done 2026-11-24) | `sim-world`, `sim-kart` (from S1), `net-model`, the loopback transport, `net-server`, `net-client` | **8 scripted karts play through `MatchServer` and predicted clients over loopback with injected 150 ms latency and loss.** Determinism and rollback-with-quantisation tests pass; `--handling-test` output is pinned. **Step p95 ≤ 100 µs on S1's dense-deck scenario** (S1 measured 113 µs; M1 measured 82.9 µs). |
+| **M2 First playable** (done 2026-11-26) | Window, arena and kart rendering, camera, input, minimal HUD; practice through the local server thread + loopback | **You drive around Proving Grounds;** R1's frame budget holds on your laptop (R1 measured ⟨R1⟩; the exit check measured ⟨M2 exit⟩) |
 | **M3 Combat** | `sim-match`: HP, loot boxes, Stinger, Tri-Rockets, Pocket Mines, Spike Ring; respawn, scoring, 3-min FFA; event ledger; full HUD; particles; first sound effects | A full match against idle karts; event and confirmation tests |
 | **M4 Bots** | Navmesh, driving, combat, difficulty levels | **A full 3-minute FFA against 7 bots;** soak metrics within budget |
 | **M5 Online** | ENet transport, lobby, LAN discovery, `kartrush-server`, netem gate | Linux host + Wine client + dedicated server play together; netem budgets pass |
@@ -171,7 +172,7 @@ From ADR-001 to ADR-006:
 
 Every dependency is vendored in `third_party/`, listed in its manifest, and built offline.
 
-## 6. Commands (they exist from M0)
+## 6. Commands (they exist from M0, and M2 added the game's options)
 
 ```sh
 ./run.sh                                   # build (RelWithDebInfo) and play; bootstraps pinned cmake/ninja
@@ -183,8 +184,17 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 ./build/dev/bin/kartrush --handling-test   # handling numbers as JSON
 ./build/dev/bin/kartrush --sim-match --bots 8 --seconds 180   # headless soak, JSON stats
 ./build/dev/bin/kartrush --script FILE --telemetry FILE       # automated play-tests (HillRush style)
+./scripts/test-offscreen.sh                # the game under a private Xvfb: smoke runs and goldens (never on your display)
+./build/dev/bin/kartrush --fullscreen --no-vsync --autodrive --seconds 25 --render-scale S --frame-report FILE   # the frame budget
 ./build/dev/bin/kartrush-server --port 47831 --arenas lava-isle,sky-docks --bots fill
 ```
+
+**The game's options** (M2; `--help` has the exact text):
+- `--size WxH`, `--fullscreen`, `--render-scale S` (0.25 to 1.0) and `--no-vsync`: the window and the renderer;
+- `--karts N` (1 to 8): you and N − 1 scripted karts;
+- `--gl-debug`: log the OpenGL driver's debug messages;
+- `--seconds N`, `--autodrive` and `--frame-report FILE`: the frame-budget run;
+- `--frames N`, `--fixed-step`, `--script FILE`, `--telemetry FILE` and `--screenshot-dir DIR`: play-tests.
 
 ## 7. Project structure
 
@@ -257,7 +267,7 @@ void stepKarts(World& world, std::span<KartState> karts, std::span<const InputCm
 | Net integration | Server + predicted clients over loopback with injected latency and loss (M1); real ENet sessions (M5) | `ctest` |
 | Soak | Headless bot matches on every arena: stuck time, deaths by environment, kills per minute | `check-all.sh` |
 | Network-condition | netem in Docker, 150 ± 20 ms with 2% loss, and 250 ms | `test-netem.sh` |
-| Visual / play-test | Scripted sessions under Xvfb, with screenshots reviewed | `test-online.sh`, automation |
+| Visual / play-test | Scripted sessions under Xvfb, with goldens (M2) and screenshots reviewed | `test-offscreen.sh` (a `check-all.sh` step), `test-online.sh`, automation |
 | Performance | Sim benchmark (quiet machine) and render benchmark (real Iris Xe, run with you) | Dev laptop |
 | Packages | 7-distro install/run; Wine; dedicated server in a minimal container | Containers |
 

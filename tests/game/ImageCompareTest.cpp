@@ -59,7 +59,7 @@ TEST_CASE("one pixel off by 30 counts once, with maxChannelDiff 30")
     CHECK(d->pixels == kW * kH);
     CHECK(d->overThreshold == 1);
     CHECK(d->maxChannelDiff == 30);
-    CHECK(d->meanAbsDiff == Approx(40.0 / (kW * kH * 4)));
+    CHECK(d->meanAbsDiff == Approx(40.0 / (kW * kH * 3))); // over R, G and B
     // A difference at the threshold is not over it.
     const std::optional<ImageDiff> loose = compareRgba(a, b, kW, kH, {}, 30);
     REQUIRE(loose);
@@ -73,12 +73,13 @@ TEST_CASE("the region limits the comparison")
     std::vector<uint8_t> b = a;
     channel(b, 0, 0, 0) = static_cast<uint8_t>(channel(b, 0, 0, 0) + 100); // outside the region
     channel(b, 3, 2, 3) = static_cast<uint8_t>(channel(b, 3, 2, 3) - 50);  // its last pixel's alpha
+    channel(b, 1, 1, 0) = static_cast<uint8_t>(channel(b, 1, 1, 0) + 6);   // and a small colour difference
     const std::optional<ImageDiff> d = compareRgba(a, b, kW, kH, {1, 1, 3, 2}, 24);
     REQUIRE(d);
     CHECK(d->pixels == 6);
     CHECK(d->overThreshold == 1);
-    CHECK(d->maxChannelDiff == 50);
-    CHECK(d->meanAbsDiff == Approx(50.0 / (6 * 4)));
+    CHECK(d->maxChannelDiff == 50);                 // alpha counts here, and in overThreshold,
+    CHECK(d->meanAbsDiff == Approx(6.0 / (6 * 3))); // but not in the mean
     // The pixel outside is the only difference in a region that leaves out the last one.
     const std::optional<ImageDiff> corner = compareRgba(a, b, kW, kH, {0, 0, 1, 1}, 24);
     REQUIRE(corner);
@@ -89,6 +90,28 @@ TEST_CASE("the region limits the comparison")
     REQUIRE(whole);
     CHECK(whole->pixels == kW * kH);
     CHECK(whole->overThreshold == 2);
+}
+
+TEST_CASE("D14's pass rule needs both caps: over-threshold at most 0.5% AND mean at most 2.0")
+{
+    constexpr int64_t kPixels = 640 * 360; // the goldens' size: 0.5% of it is 1,152 pixels
+    constexpr int64_t kMostOver = 1152;
+    const auto diff = [](int64_t over, double mean, int maxChannel = 40) {
+        ImageDiff d;
+        d.pixels = kPixels;
+        d.overThreshold = over;
+        d.maxChannelDiff = maxChannel;
+        d.meanAbsDiff = mean;
+        return d;
+    };
+    CHECK(goldenPass(diff(0, 0.0), false));
+    CHECK(goldenPass(diff(kMostOver, 2.0), false));            // both exactly at their caps
+    CHECK_FALSE(goldenPass(diff(kMostOver + 1, 0.0), false));  // the pixel cap alone
+    CHECK_FALSE(goldenPass(diff(0, 2.01), false));             // the mean cap alone
+    CHECK_FALSE(goldenPass(diff(kMostOver + 1, 2.01), false)); // both over
+    // --exact ignores the caps: only a difference of any size fails it.
+    CHECK(goldenPass(diff(kMostOver + 1, 9.0, 0), true));
+    CHECK_FALSE(goldenPass(diff(0, 0.0, 1), true));
 }
 
 TEST_CASE("a size mismatch, or a region outside the image, gives nullopt")

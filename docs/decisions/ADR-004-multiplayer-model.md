@@ -10,13 +10,14 @@
   - every snapshot is a complete world state;
   - the packet limit is enforced by mechanism;
   - the gate assumes one projectile per 15 ticks per seat.
+- **M2 presentation (2026-11-26):** the game draws one tick behind the newest prediction (D10), and orientation smoothing waits for M5 (D9). See "M2 presentation values".
 - **M1 budgets tested (2026-11-24).** M1's loopback gates pass (virtual time, seed 1):
   - 8 clients at 150 ± 20 ms with 2% loss: down peak 188.9 kbps (≤ 256), up peak 34.6 kbps (≤ 48), replay P95 14 ticks, no visible jump above 0.5 m;
   - 4 clients plus 4 server seats: down peak 196.5 kbps;
   - at 250 ms: replay P95 18 ticks against a gate of 19, and 0.336 visible jumps per 10 s (reported);
   - the fire-spam stress, one projectile every 2 ticks per seat: down peak 310.7 kbps (8 clients) and 339.0 kbps (4 plus 4), reported against the 256 ceiling as the amendment says; the caps, the event channel and the packet limit hold;
   - the 180 s `--sim-match` soak: `budgets_ok` is true, down peak 138.2 kbps at its default cadence (see M1 implementation values).
-  - The step and correction budgets are ADR-003's M1 row: the dense-deck step p95 is ⟨R22 bench⟩ µs against 100.
+  - The step and correction budgets are ADR-003's M1 row: the dense-deck step p95 is 82.9 µs against 100.
   - **Still open:** the netem gate on real ENet sessions (M5).
 
 ## Date
@@ -231,6 +232,17 @@ The sections above give no number for these, so M1's plan fixed them, and its co
 - **Fire phase and shape:** the scripted seats are staggered by seat number. A tap is `Held | Pressed` on one tick, then `Released` with charge 1 on the next.
 - **The cadence decision:** `net/integration` cases 1–4 and the real-time gate fire one projectile per 15 ticks per seat (`kGatedFireCadenceTicks`); case 5, the fire-spam stress, fires every 2 ticks; the `--sim-match` soak defaults to every 120 ticks. A bandwidth regression of up to about 25% passes every gate, so bandwidth alone will not catch a mistake in a change that affects it.
 - **One seed:** every gate runs at seed 1 only. The integration gates would catch a revert of ruling R19 (the shorter retry for a never-acked client) only because seed 1 happens to lose a join set. That gate is not R19's only guard: three `net/server` unit tests pin it (in `tests/net/MatchServerSnapshotTest.cpp`): full parts every `min(1 s, resend timeout)` with no ack, a lost join set resent after the resend timeout, and the one-per-second rule kept for a client that has acked.
+
+### M2 presentation values (2026-11-26)
+
+The practice screen draws from the client's `renderPose(seat, alpha)`. D9, D10, D15 and D16 are decisions of the [M2 plan](../superpowers/plans/2026-11-24-m2-first-playable.md).
+- **Draw one tick behind the newest prediction (D10).** `renderPose(seat, alpha)` blends the smoothed pose at the start of the tick run last with the newest one, by `alpha`: how far the tick clock has got through that tick (HillRush's accumulator alpha). Karts and the camera use the same alpha in a frame. A first sync and a resync snap.
+- **Orientation smoothing is deferred to M5 (D9).** M2 smooths positions with the values above (snap above 2 m, ignore under 0.1 m, × 0.9 per tick) and interpolates both position and rotation between ticks. A correction to a kart's rotation shows at once. Practice runs on instant loopback links, so corrections are rare; M5's real links need the smoothing.
+- **The ledger fix (M1's N2).** After a backward resync, the event ledger no longer cancels an event and then plays it again. `endReplay` takes a bound and judges only keys before it: a mismatch replay passes its present tick, and a resync passes its first tick.
+- **Carried forward:**
+  - an unreproduced event that a correction should cancel stays played until a mismatch replay covers its tick, or until R6's 90-tick horizon cancels it (about 1.5 s plus the RTT). M2 presents no events, so M3 decides whether that is fast enough;
+  - skipping a stale Play (D16) is M3's work too;
+  - the snapshot decoder does not enforce the per-owner entity caps (D15); the entity store's guard keeps the client memory-safe, and a test pins it. Revisit it in M5, when snapshots come from the internet.
 
 ### Host loss and cheating
 

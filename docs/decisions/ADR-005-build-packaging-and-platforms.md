@@ -2,9 +2,13 @@
 
 ## Status
 **Accepted** on 2026-10-26. Spike S0 passed (results below) and the owner approved the direction.
+- **Amended on 2026-11-26** (M2 close). D2 and D22 are decisions of the [M2 plan](../superpowers/plans/2026-11-24-m2-first-playable.md):
+  - the game is a **GUI-subsystem** program on Windows (ruling R13, done);
+  - the **`offscreen` gate** is a step of `check-all.sh`;
+  - the game ships **X11 only** for now (D2), with the Wayland backend and the GNOME 50 check in M7 (D22).
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26)
 
 ## Context
 
@@ -49,7 +53,7 @@ Copy HillRush's scripts, Dockerfiles and toolchain file, change the names, and f
 - **A CPU check at startup** prints a clear message, and on a console-less Windows game exe also shows a dialog, instead of crashing with an illegal-instruction signal (SIGILL). Exit code is 2.
   - It lives in **its own small target that doesn't link Jolt.** Jolt's `-msse4.2 -mpopcnt` are PUBLIC flags and would otherwise reach it.
   - **It runs before any other static initialiser** (rulings R8 and R14): a file-local `constructor(101)` function, kept linked by an explicit call in each `main()`. Jolt's own static initialisers use SSE4.1, so "first thing in `main`" would be too late. `scripts/check-initorder.sh` guards the ordering.
-  - The dialog only shows when there's no console (`GetConsoleWindow() == nullptr`), so a console server never blocks. The game exe becomes a GUI-subsystem build in M2 (ruling R13).
+  - The dialog only shows when there's no console (`GetConsoleWindow() == nullptr`), so a console server never blocks. The game exe is a GUI-subsystem build since M2 (ruling R13). Its `main()` calls `platform::attachParentConsole()` right after the CPU check, which borrows the parent's console for a standard stream that is not redirected, so `--version` and `--help` still print.
 
 ### The dedicated server (`kartrush-server`)
 
@@ -80,6 +84,7 @@ Every item has a numeric pass/fail threshold.
 | `test-online.sh`: several instances under Xvfb, inherited from HillRush | Host | Race completes |
 | **Sim benchmark** | Dev laptop | Step ≤ 100 µs typical and ≤ 150 µs at the entity cap; worst-case correction ≤ 3 ms (ADR-004) |
 | **Render benchmark:** scripted worst-case arena at 1080p, fixed power profile | Dev laptop (real Iris Xe) | p95 frame time ≤ 13 ms and p95 GPU time ≤ 13 ms (ADR-001) |
+| **Off-screen gate** (M2): `scripts/test-offscreen.sh`, `check-all.sh`'s `offscreen` step. The game runs under a private Xvfb with llvmpipe (`scripts/offscreen.sh`). | Host | A boot run, an 8-kart drive smoke, the goldens in `tests/fixtures/render/`, a fullscreen run with the frame report, and the window guard all pass with 0 GL errors and 0 owner-thread violations. The full gate adds a real-time smoke. The goldens must match exactly when this run's renderer is the one that recorded them, and within a tolerance on another (0.5% of pixels over 24, mean at most 2.0 per colour channel). |
 | Linux-vs-Wine replay hash | Container | **Tracked metric**, not a blocker (ADR-002) |
 | **Before each release, manual:** real Windows on Iris Xe. Run the game, compile its shaders on Intel's driver, and check the replay hash. | Windows PC | Recorded in the release notes |
 
@@ -91,14 +96,14 @@ Every item has a numeric pass/fail threshold.
 
 ### Windowing: GLFW with X11 for v1, as in HillRush
 
-**For v1:**
+**For v1 (M2 ships X11 only, D2):**
 - Native on X11, and through XWayland on Wayland desktops (GNOME 50 dropped the X11 *session* but keeps XWayland).
 - Fullscreen is driven through GLFW directly, using HillRush's GNOME workaround.
 - **Known v1 limitation:** at fractional scaling, GNOME 46 (the dev desktop) shows X11 windows blurry. Only mutter 47+ lets XWayland clients scale themselves.
 
-**Native Wayland through GLFW: deferred to spike R1, not rejected.**
+**Native Wayland through GLFW: deferred to spike R1, not rejected.** M2 ships X11 only (D2). If R1's native-Wayland run passes (⟨R1⟩), the dual-backend build is M7 work.
 - AlmaLinux 8 AppStream has `wayland-devel` 1.21.0, `libxkbcommon-devel` 0.9.1 and `wayland-protocols-devel` 1.25. GLFW 3.5.1 bundles its protocol files and loads libdecor at runtime.
-- **R1 tests fullscreen on GNOME 46** (the dev desktop) **and on GNOME 50** from a live image or VM. The VM only checks fullscreen behaviour; its GPU says nothing about performance. If both work, we ship GLFW with both backends (it tries Wayland first).
+- **R1 tests fullscreen on GNOME 46** (the dev desktop). **The GNOME 50 check moved to M7's manual pre-release checks (D22),** from a live image or VM: GNOME 50 keeps XWayland, so the X11 path stays usable. The VM only checks fullscreen behaviour; its GPU says nothing about performance. If native Wayland works on both, we ship GLFW with both backends (it tries Wayland first).
 - R1 takes over the desktop in fullscreen and needs a fixed power profile, so it's **run together with the user, not unattended.**
 - **What R1 found off-screen about a build with both backends:**
   - **It runs native Wayland by default on GNOME,** because GLFW tries Wayland first. Testing the XWayland path needs a platform hint set before `InitWindow`.
@@ -114,7 +119,14 @@ Every item has a numeric pass/fail threshold.
 - sets `XDG_SESSION_TYPE=x11`;
 - refuses displays below `:99`.
 
-This is R1's `run_offscreen.sh`, which becomes `scripts/offscreen.sh`.
+This is R1's `run_offscreen.sh`, which became `scripts/offscreen.sh` in M2.
+
+**The game refuses a window itself, as a second layer (rule P8).** `App::run()` exits with status 5, before it loads a script or calls `InitWindow`, when all three hold:
+- an agent started it (`CLAUDECODE` or `AI_AGENT` is non-empty);
+- `KR_ALLOW_WINDOW` is not `1`;
+- the display is not private: `DISPLAY` is not `:N` or `:N.S` with N ≥ 99, or `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` is set.
+
+`scripts/offscreen.sh` runs under `env -i`, so the agent markers never reach a harness run. When the Wayland backend arrives (M7), the display test must also look at `XDG_RUNTIME_DIR/wayland-0`.
 
 **SDL3 platform-backend spike before 1.0**, for gamepad rumble and Steam Deck input. Its real touch points:
 - the GLFW calls in `App.cpp`;

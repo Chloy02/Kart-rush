@@ -43,15 +43,24 @@ std::optional<ImageDiff> compareRgba(std::span<const uint8_t> a, std::span<const
             int worst = 0;
             for (size_t c = i; c < i + 4; ++c) {
                 const int diff = std::abs(static_cast<int>(a[c]) - static_cast<int>(b[c]));
-                sum += diff;
+                sum += c < i + 3 ? diff : 0; // the mean is over R, G and B: a screenshot's alpha is always 255
                 worst = std::max(worst, diff);
             }
             d.overThreshold += worst > threshold ? 1 : 0;
             d.maxChannelDiff = std::max(d.maxChannelDiff, worst);
         }
     }
-    d.meanAbsDiff = static_cast<double>(sum) / static_cast<double>(d.pixels * 4);
+    d.meanAbsDiff = static_cast<double>(sum) / static_cast<double>(d.pixels * 3);
     return d;
+}
+
+bool goldenPass(const ImageDiff& d, bool exact)
+{
+    if (exact) {
+        return d.maxChannelDiff == 0;
+    }
+    return static_cast<double>(d.overThreshold) <= kGoldenMaxOverFraction * static_cast<double>(d.pixels) &&
+           d.meanAbsDiff <= kGoldenMaxMeanAbsDiff;
 }
 
 namespace {
@@ -162,10 +171,7 @@ int runCompareImages(std::span<const std::string_view> args)
                      region.w, region.h, a.width, a.height);
         return 2;
     }
-    const bool pass =
-        exact ? d->maxChannelDiff == 0
-              : static_cast<double>(d->overThreshold) <= kGoldenMaxOverFraction * static_cast<double>(d->pixels) &&
-                    d->meanAbsDiff <= kGoldenMaxMeanAbsDiff;
+    const bool pass = goldenPass(*d, exact);
     const std::string json =
         "{\"width\":" + std::to_string(a.width) + ",\"height\":" + std::to_string(a.height) +
         ",\"pixels\":" + std::to_string(d->pixels) + ",\"over_threshold\":" + std::to_string(d->overThreshold) +

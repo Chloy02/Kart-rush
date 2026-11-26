@@ -95,7 +95,10 @@ Each rule is enforced by a check, not by memory.
    - Anything that affects an outcome iterates in id order: inputs, damage, pickups, events, seat assignment.
    - No pointer-keyed and no `unordered_*` containers there. HillRush's `std::map<ENetPeer*, …>` is fine for fanning out sends, but must never decide an outcome.
 6. **Hash and compare the serialised state, not raw memory.**
-7. **One match per process, one thread per match.** Queries need no job system. A dedicated server runs several matches as several processes on different ports.
+7. **One thread per `Simulation` and per `PhysicsWorld`, and one match per server process.**
+   - Each `Simulation` and its `PhysicsWorld` are built on the thread that steps them, and only that thread touches them.
+   - M2's practice runs a server simulation (on `MatchServerThread`) and a client simulation (on the main thread) in one process, on two threads. That is why the rule is per simulation, not per process.
+   - Queries need no job system. A dedicated server runs several matches as several processes on different ports.
 
 ### Determinism gates
 

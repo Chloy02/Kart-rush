@@ -10,6 +10,49 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-26
+
+Milestone M2, the first playable build.
+
+### Added
+
+- **Practice mode, playable in a window** (`./run.sh`, or `kartrush` with no mode flag):
+  - you and 7 scripted karts drive around Proving Grounds, through the local server thread and a loopback link, so practice runs the same prediction and rollback code as online play;
+  - the keyboard and a gamepad (W/S, A/D or the arrows; the left stick and the triggers);
+  - a low chase camera that follows the kart's facing and does not swing round when you reverse;
+  - a HUD with the FPS and the ping, and a pause overlay (Esc, with Q to quit from it);
+  - F11 or Alt + Enter switch fullscreen at any time.
+- **The render layer** (`src/game/render`):
+  - a directional shadow map with percentage-closer filtering, vertex-coloured Lambert lighting with a hemisphere term, fog and a sky, FXAA, and a render-scale setting;
+  - meshes for the arena and the karts, built from the same definitions as the collision shapes, and checked against them;
+  - `Gl.cpp`, the only file that calls OpenGL, with GPU timer queries and opt-in debug output.
+- **Interpolated drawing:** the client draws one tick behind its newest prediction and blends corrections away, so karts and the camera move smoothly between ticks.
+- **Display and test options:**
+  - `--fullscreen`, `--no-vsync`, `--render-scale S` and `--karts N`;
+  - `--gl-debug`, which logs the driver's debug messages;
+  - `--autodrive`, which lets a scripted driver steer your kart;
+  - `--seconds N`, which quits after N seconds;
+  - `--frame-report FILE`.
+- **The frame report:** a JSON file with the frame and GPU times (p50, p95, p99), the display and render settings, the power state and the pass rule (p95 frame time and p95 GPU time at most 13 ms). It is how the real-GPU benchmark and the M2 exit check are judged.
+- **The off-screen gate:**
+  - `scripts/offscreen.sh` runs the game under a private Xvfb with a scrubbed environment, so a test can never reach your display;
+  - `scripts/test-offscreen.sh` is a new `check-all.sh` step: a boot run, an 8-kart drive smoke, the fullscreen and frame-report path, the window guard, and, outside `--quick`, a real-time smoke;
+  - the goldens in `tests/fixtures/render/`, recorded at 640 x 360, are compared exactly on the recording renderer and within a tolerance on another;
+  - `kartrush --compare-images A.png B.png` compares two screenshots and prints the difference as JSON.
+- **Play-test automation** in the game: `--script FILE` (`wait`, `wait-synced`, `press`, `release`, `tap`, `screenshot`, `log`, `quit`), `--telemetry FILE`, `--screenshot-dir DIR`, `--fixed-step` (virtual time) and `--frames N`. F12 takes a screenshot.
+- **Presentation rules, enforced by `scripts/check-boundaries.sh`:** the game reads the world only through the client's `const` accessors, creates no threads, and includes raylib only from `.cpp` files.
+- **A window guard:** a run started by an agent on a display that is not private exits with status 5, before any window opens.
+
+### Changed
+
+- **`kartrush.exe` is a GUI-subsystem program.** It borrows its parent's console for a standard stream that is not redirected, so `--version` and `--help` still print.
+- **`check-all.sh` has 14 steps:** the new `offscreen` step runs after `soak`.
+- **Every ctest test has a 1200 s timeout,** so a hung server thread fails the gate instead of blocking it.
+
+### Fixed
+
+- **The client's event ledger and backward resyncs:** after the client's clock jumped back, the ledger could cancel an event and then play it again (M1's known issue N2). It no longer does.
+
 ## [0.2.0] - 2026-11-24
 
 Milestone M1, the headless simulation and the netcode skeleton.

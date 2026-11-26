@@ -2,15 +2,16 @@
 
 An original 3D online kart-battle arena game in the style of Smash Karts. It is native on Linux first, with Windows later, and is built the same way as HillRush (`~/Documents/Hill_clim_racing`).
 
-**Status (2026-11-24):**
+**Status (2026-11-26):**
 - ADR-002 to ADR-006 are **accepted:** S0 passed, and S1 passed with one cost item carried into M1.
 - ADR-004 and ADR-006 were **amended** on 2026-11-03/04 during M1 planning (bandwidth definitions, stable-link wording).
-- ADR-001 waits on R1's real-GPU run with the owner; R1's off-screen checks passed.
+- ADR-001 waits on R1's real-GPU run with the owner: ⟨R1⟩. R1's off-screen checks passed.
 - ADR-007 (licensing) is **accepted:** GPL-3.0-or-later.
 - The v1 spec is **approved.**
 - **M0 (foundations) is done** (2026-11-04): every task is integrated, and `./scripts/check-all.sh` passes all 12 steps.
-- **M1 (headless sim and netcode skeleton) is done** (2026-11-24, version 0.2.0): `./scripts/check-all.sh` passes all 13 steps. The step-cost gate (`scripts/bench-sim.sh`) measured the dense-deck step at p95 ⟨R22 bench⟩ µs against the 100 µs budget (S1: 113 µs).
-- **M2 is next.**
+- **M1 (headless sim and netcode skeleton) is done** (2026-11-24, version 0.2.0): `./scripts/check-all.sh` passes all 13 steps. The step-cost gate (`scripts/bench-sim.sh`) measured the dense-deck step at p95 82.9 µs against the 100 µs budget (S1: 113 µs), on a quiet machine on 2026-11-26. M2 changed no simulation code (`src/sim` and `src/core` are untouched), so this result also stands for v0.3.0.
+- **M2 (first playable) is done** (2026-11-26, version 0.3.0): a window, the render layer, input, a chase camera, a minimal HUD and a pause overlay, with practice through the local server thread and loopback, you plus 7 scripted karts in Proving Grounds. `./scripts/check-all.sh` has 14 steps (the new one runs the game under a private Xvfb and compares goldens), and all 14 pass on the M2 tree (2026-11-26). The exit check, the frame budget on the dev laptop's real GPU, is the owner's run: ⟨M2 exit⟩.
+- **M3 (combat) is next.**
 
 ## Research
 
@@ -33,14 +34,15 @@ An original 3D online kart-battle arena game in the style of Smash Karts. It is 
 |---|---|
 | [M0: foundations](superpowers/plans/2026-10-26-m0-foundations.md): skeleton, core library, build pipelines, gates | **Done** 2026-11-04 |
 | [M1: headless sim and netcode skeleton](superpowers/plans/2026-11-04-m1-sim-and-netcode.md): 29 tasks in 8 waves, loopback netcode with injected latency and loss | **Done** 2026-11-24 (adopted 2026-11-04, after three adversarial review cycles) |
+| [M2: first playable](superpowers/plans/2026-11-24-m2-first-playable.md): 12 entries in waves S, A and B, then the close: a window, the render layer, input, camera, HUD, and practice through the local server thread | **Done** 2026-11-26 (adopted 2026-11-24, after one adversarial review cycle); exit check ⟨M2 exit⟩ |
 
 ## Decisions
 
 | ADR | Decision | Status | Accepting it depends on |
 |---|---|---|---|
-| [001](decisions/ADR-001-language-framework-and-layering.md) | C++20 + raylib 6.2; HillRush layering plus a headless server; our own render layer and audio mixer | Proposed | R1 real-GPU run (off-screen passed) |
+| [001](decisions/ADR-001-language-framework-and-layering.md) | C++20 + raylib 6.2; HillRush layering plus a headless server; our own render layer and audio mixer | Proposed | R1 real-GPU run: ⟨R1⟩ (off-screen passed) |
 | [002](decisions/ADR-002-physics-engine.md) | Jolt 5.6.0 as a deterministic **collision library** (no dynamic bodies); determinism rules with build checks | **Accepted** | S0 ✓ |
-| [003](decisions/ADR-003-kart-vehicle-model.md) | Karts on our own phase-major arcade integrator; scripted bumps and cosmetic wrecks | **Accepted** | S1 ✓; M1 ✓ (dense-deck step p95 ⟨R22 bench⟩ µs against 100) |
+| [003](decisions/ADR-003-kart-vehicle-model.md) | Karts on our own phase-major arcade integrator; scripted bumps and cosmetic wrecks | **Accepted** | S1 ✓; M1 ✓ (dense-deck step p95 82.9 µs against 100) |
 | [004](decisions/ADR-004-multiplayer-model.md) | Server-authoritative; clients predict everything and roll back; tick-tagged inputs; quantisation on both sides | **Accepted** | S1 ✓; budgets tested in M1 and M5 |
 | [005](decisions/ADR-005-build-packaging-and-platforms.md) | HillRush's pipeline plus a dedicated server, real gates, a licence manifest, CI | **Accepted** | S0 ✓ |
 | [006](decisions/ADR-006-bots-and-navigation.md) | Server-only bots; Recast navmesh → capped next-hop graph; 200 ms planning horizon | **Accepted** | S0 ✓ |
@@ -60,8 +62,8 @@ These are throwaway prototypes; none of their code is kept. They test the claims
 | Spike | What it proves | Passes when |
 |---|---|---|
 | **S0: toolchain** (**PASSED 2026-10-26**) | Jolt, Recast/Detour, ENet master and raylib's 3D path build, and their tests pass, in the AlmaLinux 8 and MinGW cross containers | All four build and pass in both containers; the maths gate holds on Jolt; the host tools (ninja, glslangValidator, netem in Docker) are present |
-| **S1: kart physics** (correctness **PASSED**; cost passed except dense-deck step p95 113 µs vs 100, re-measured in M1 at ⟨R22 bench⟩ µs; 2026-10-26) | The integrator gives solid pushes and handling, rolls back exactly and fits the budget | ADR-003's scenarios pass (including ledge push, wall pin and 8-kart pile-up); rollback equivalence with quantisation; step ≤ 100 µs typical and ≤ 150 µs at the entity cap |
-| **R1: rendering** (off-screen build and checks **PASSED** 2026-10-26; real-GPU run pending, with the owner) | The hardware floor is reachable with raylib | ≤ 13 ms per frame at 1080p on the dev laptop; fullscreen works under XWayland and native Wayland on GNOME 46, and on GNOME 50 via a live image or VM. **Run together with the owner** (it takes over the desktop). |
+| **S1: kart physics** (correctness **PASSED**; cost passed except dense-deck step p95 113 µs vs 100, re-measured in M1 at 82.9 µs; 2026-10-26) | The integrator gives solid pushes and handling, rolls back exactly and fits the budget | ADR-003's scenarios pass (including ledge push, wall pin and 8-kart pile-up); rollback equivalence with quantisation; step ≤ 100 µs typical and ≤ 150 µs at the entity cap |
+| **R1: rendering** (off-screen build and checks **PASSED** 2026-10-26; real-GPU run: ⟨R1⟩, with the owner) | The hardware floor is reachable with raylib | ≤ 13 ms per frame at 1080p on the dev laptop; fullscreen works under XWayland and native Wayland on GNOME 46. **Run together with the owner** (it takes over the desktop). M2 ships X11 only (XWayland on GNOME), so native Wayland becomes M7 work if its run passes, and the GNOME 50 fullscreen check moved to M7's manual pre-release checks (ADR-001, ADR-005). |
 
 ## Shared numbers
 

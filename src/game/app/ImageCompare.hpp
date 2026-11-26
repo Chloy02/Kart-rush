@@ -21,7 +21,7 @@ struct ImageDiff {
     int64_t pixels = 0;        // compared: the region's
     int64_t overThreshold = 0; // pixels with a channel that differs by more than the threshold
     int maxChannelDiff = 0;    // over every channel of the region, alpha included
-    double meanAbsDiff = 0;    // of every channel of the region, alpha included
+    double meanAbsDiff = 0; // per colour channel (R, G, B) of the region; alpha is left out, as a screenshot's is 255
 };
 
 // nullopt when a buffer doesn't hold width x height RGBA8 pixels, the two sizes differ, or the region is not inside
@@ -30,9 +30,12 @@ struct ImageDiff {
                                                    int height, PixelRegion region, int threshold);
 
 // D14: a golden passes when at most 0.5% of its pixels differ by more than 24 in a channel, and the mean absolute
-// difference is at most 2.0.
+// difference per colour channel is at most 2.0. Both limits must hold.
 inline constexpr int kGoldenThreshold = 24;
 inline constexpr double kGoldenMaxOverFraction = 0.005, kGoldenMaxMeanAbsDiff = 2.0;
+
+// The pass rule: D14's two limits, or with `exact`, no difference in any channel.
+[[nodiscard]] bool goldenPass(const ImageDiff& d, bool exact);
 
 // kartrush --compare-images A.png B.png [--region x,y,w,h] [--exact]: loads both with raylib's LoadImage (no window),
 // prints the diff as JSON, and exits 0 for a pass under D14's tolerance (or identity with --exact), 1 for a fail (two
