@@ -86,7 +86,7 @@ Deferred to v1.1: a multi-level fort with a moat.
 - **Handling:** ADR-003's starting numbers; one handling preset for every cosmetic.
 - **Keyboard:** W/↑ throttle, S/↓ brake then reverse, A/D or ←/→ steer, **Space** fire (hold to charge), Esc pause.
 - **Gamepad:** left stick steers, RT throttle, LT brake/reverse, A or RB fire, Start pause.
-- **Also (M2):** F11 or Alt + Enter toggles fullscreen, F12 takes a screenshot, and Q quits from the pause overlay. Fire is not mapped until M3.
+- **Also (M2):** F11 or Alt + Enter toggles fullscreen, F12 takes a screenshot, and Q quits from the pause overlay. Fire is mapped since M3, and on the results screen Enter plays again and Q quits.
 - **Camera:** low chase camera that doesn't swing round in reverse; on death it follows your killer.
 
 ### HUD and screens
@@ -152,7 +152,7 @@ Deferred to v1.1: a multi-level fort with a moat.
 | **M0 Foundations** (done 2026-11-04) | Repo, CMake presets, vendored deps (from S0), `core`, doctest, `check-all.sh`; Linux, MinGW and Wine pipelines green from day one | `check-all.sh` passes in both containers |
 | **M1 Headless sim + netcode skeleton** (done 2026-11-24) | `sim-world`, `sim-kart` (from S1), `net-model`, the loopback transport, `net-server`, `net-client` | **8 scripted karts play through `MatchServer` and predicted clients over loopback with injected 150 ms latency and loss.** Determinism and rollback-with-quantisation tests pass; `--handling-test` output is pinned. **Step p95 ≤ 100 µs on S1's dense-deck scenario** (S1 measured 113 µs; M1 measured 82.9 µs). |
 | **M2 First playable** (done 2026-11-26) | Window, arena and kart rendering, camera, input, minimal HUD; practice through the local server thread + loopback | **You drive around Proving Grounds;** R1's frame budget holds on your laptop (R1 measured ⟨R1⟩; the exit check measured ⟨M2 exit⟩) |
-| **M3 Combat** | `sim-match`: HP, loot boxes, Stinger, Tri-Rockets, Pocket Mines, Spike Ring; respawn, scoring, 3-min FFA; event ledger; full HUD; particles; first sound effects | A full match against idle karts; event and confirmation tests |
+| **M3 Combat** (built 2026-12-08) | `sim-match`: HP, loot boxes, Stinger, Tri-Rockets, Pocket Mines, Spike Ring; respawn, scoring, 3-min FFA; event ledger; full HUD; particles; first sound effects | A full match against idle karts; event and confirmation tests (the exit check: ⟨M3 exit⟩) |
 | **M4 Bots** | Navmesh, driving, combat, difficulty levels | **A full 3-minute FFA against 7 bots;** soak metrics within budget |
 | **M5 Online** | ENet transport, lobby, LAN discovery, `kartrush-server`, netem gate | Linux host + Wine client + dedicated server play together; netem budgets pass |
 | **M6 Content and polish** | Boomer, Frost Blaster, Overdrive, Sentry; Lava Isle, Sky Docks; full audio and music; menus, garage, progression and save; settings | All v1 content playable; save tests |
@@ -189,9 +189,10 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 ./build/dev/bin/kartrush-server --port 47831 --arenas lava-isle,sky-docks --bots fill
 ```
 
-**The game's options** (M2; `--help` has the exact text):
+**The game's options** (M2 and M3; `--help` has the exact text):
 - `--size WxH`, `--fullscreen`, `--render-scale S` (0.25 to 1.0) and `--no-vsync`: the window and the renderer;
 - `--karts N` (1 to 8): you and N − 1 scripted karts;
+- `--match-seconds N` (10 to 600, default 180), `--no-audio` and `--armed-karts` (the scripted karts fire every 90 ticks): M3's match;
 - `--gl-debug`: log the OpenGL driver's debug messages;
 - `--seconds N`, `--autodrive` and `--frame-report FILE`: the frame-budget run;
 - `--frames N`, `--fixed-step`, `--script FILE`, `--telemetry FILE` and `--screenshot-dir DIR`: play-tests.

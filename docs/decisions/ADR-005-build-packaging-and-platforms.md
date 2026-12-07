@@ -6,9 +6,10 @@
   - the game is a **GUI-subsystem** program on Windows (ruling R13, done);
   - the **`offscreen` gate** is a step of `check-all.sh`;
   - the game ships **X11 only** for now (D2), with the Wayland backend and the GNOME 50 check in M7 (D22).
+- **Amended on 2026-12-08** (M3 close): **rule P9**, silence for agent and off-screen runs, joins P8 (see "Off-screen test safety"). It is a rule of the [M3 plan](../superpowers/plans/2026-11-26-m3-combat.md).
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26 and 2026-12-08)
 
 ## Context
 
@@ -127,6 +128,13 @@ This is R1's `run_offscreen.sh`, which became `scripts/offscreen.sh` in M2.
 - the display is not private: `DISPLAY` is not `:N` or `:N.S` with N ≥ 99, or `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` is set.
 
 `scripts/offscreen.sh` runs under `env -i`, so the agent markers never reach a harness run. When the Wayland backend arrives (M7), the display test must also look at `XDG_RUNTIME_DIR/wayland-0`.
+
+**The game makes no sound for an agent or off-screen (rule P9, M3).** `App` opens the audio device only when `platform::audioRefusal` gives no reason. It refuses:
+- with `--no-audio`;
+- on a private display (P8's definition, so every `scripts/offscreen.sh` run);
+- when an agent started the run (`CLAUDECODE` or `AI_AGENT` is non-empty), even with `KR_ALLOW_WINDOW=1`.
+
+A refused or missing audio device is not an error: the game runs silent and logs why once. Two checks hold the rule: `game/audio-guard` tests `audioRefusal` itself, and `scripts/test-offscreen.sh` requires the boot run's log to say `no sound: rule P9`, so `App` is known to ask.
 
 **SDL3 platform-backend spike before 1.0**, for gamepad rumble and Steam Deck input. Its real touch points:
 - the GLFW calls in `App.cpp`;

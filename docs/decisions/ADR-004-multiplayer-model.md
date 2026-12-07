@@ -10,6 +10,7 @@
   - every snapshot is a complete world state;
   - the packet limit is enforced by mechanism;
   - the gate assumes one projectile per 15 ticks per seat.
+- **M3 combat (2026-12-08):** protocol 2, two-phase damage, ties by PCG draw, and the spawn carried in state, not in the kill event (D9). The combat gate holds the budgets: down peak 120.6 kbps. See "M3 combat values".
 - **M2 presentation (2026-11-26):** the game draws one tick behind the newest prediction (D10), and orientation smoothing waits for M5 (D9). See "M2 presentation values".
 - **M1 budgets tested (2026-11-24).** M1's loopback gates pass (virtual time, seed 1):
   - 8 clients at 150 ± 20 ms with 2% loss: down peak 188.9 kbps (≤ 256), up peak 34.6 kbps (≤ 48), replay P95 14 ticks, no visible jump above 0.5 m;
@@ -102,7 +103,7 @@ In a kart-battle game, karts collide and weapons hit, so **every outcome must ag
 - A mispredicted wreck is undone by the next correction. How often that happens is measured as the "false wreck rate" in the netem gate.
 
 **Respawn**
-- The server chooses the spawn point at the death tick, and it travels in the confirmed kill event.
+- The server chooses the spawn point at the death tick. It travels in the match state, in the next snapshot, not in the kill event (M3, D9; see "M3 combat values").
 - The respawn delay (about 3 s) is far longer than any supported RTT, so the client always knows the real spawn point in time.
 
 ### Weapons: six mechanisms
@@ -243,6 +244,59 @@ The practice screen draws from the client's `renderPose(seat, alpha)`. D9, D10, 
   - an unreproduced event that a correction should cancel stays played until a mismatch replay covers its tick, or until R6's 90-tick horizon cancels it (about 1.5 s plus the RTT). M2 presents no events, so M3 decides whether that is fast enough;
   - skipping a stale Play (D16) is M3's work too;
   - the snapshot decoder does not enforce the per-owner entity caps (D15); the entity store's guard keeps the client memory-safe, and a test pins it. Revisit it in M5, when snapshots come from the internet.
+
+### M3 combat values (2026-12-08)
+
+D-numbers and rulings (R) are the [M3 plan](../superpowers/plans/2026-11-26-m3-combat.md)'s, approved by its controller under the owner's delegation. Changing one is a protocol or rules change, so the owner is asked first. Measured values are Task 13's, in virtual time at seed 1.
+
+**Protocol 2** (`kProtocolVersion` = 2)
+- **The match section** gains the match block, `MatchState` (96 B in `WorldState`, serialised after `pairCooldown`, so M1's 3,448-byte prefix and its goldens are unchanged). In a delta it is one changed bit, then per seat a u8 score, a u8 deaths and a u3 next spawn, and per loot box (16) a u1 zero, else a u16 ready tick − S.
+- **Timers go on the wire as they are,** not predicted (D15). The measured bandwidth below leaves no reason to predict them.
+- **Two new event kinds (D10):**
+  - `KartWrecked`: the victim, the credited seat or none, and the cause (Stinger, Rocket, Mine, Ram or Void): the cause of the credited attacker's strongest hit;
+  - `LootPicked`: the seat, the box and the weapon.
+  - Stinger rounds, activations and respawns emit no event: presentation reads them from state. The u3 kind code is now full, so M6 widens it.
+  - The server passes every event to the outbox through one wire-form check (`wireFormEvent`).
+- **The synthetic every-tick case** with a changed match block sends 1,357 B per snapshot (24 of its 32 events; 8 wait for the next), 371 kbps against the 384 kbps tripwire. With combat off, bandwidth is unchanged within 0.1 kbps.
+
+**The combat switch (D1).** `MatchRules::combat`, false by default.
+- False is M1's step, byte for byte: a fire press launches a TestRocket, a fallen kart is re-placed, and there is no damage, clock or loot. Every M1 gate and golden keeps its meaning.
+- True replaces M1's kill-height rule: a live kart below y = −100 m is wrecked (`Void`) instead of re-placed (D12).
+- Practice, the combat soak and every combat test set it true.
+- The match clock is the tick (D3): the match is over once the tick reaches `matchTicks` (by default 10,800, 180 s). After that, inputs are neutral and nothing fires, takes damage, picks up or respawns.
+
+**Two-phase damage, as built.**
+- Phase 4b (rams) and phase 5 (weapons fire, entities step) push every hit into one damage list; phase 5c applies them all at once. Nothing reads health in between, so a kart wrecked in a tick still fires in it.
+- A trade wrecks both karts and credits both; Spike Ring against Spike Ring wrecks both.
+- A shield beats any damage and any ram, and gives no credit. Nothing damages its owner (D7).
+- Health is an integer; the Stinger's fractional damage is an integer dither over the round index (D4).
+- The credit goes to the attacker with the most damage in the tick (a lethal hit counts as the most). A void death goes to the last attacker within 3 s; a bump counts as an attack.
+
+**Ties are never decided by seat.**
+- A contested loot box and a tied credit are draws from the world's PCG stream, which is seeded from `matchSeed` and rolled back with the state. That is the "seeded rotation" of the same-tick rules above.
+- Kill outcomes never tie-break: a trade kills both.
+- **One exception (R27):** a Stinger target at exactly equal float distance goes to the lower seat. It is not a contest: it can only happen in a measure-zero case, and it is deterministic on every peer.
+
+**The spawn is chosen at the wreck tick and carried in state (D9, R30).**
+- At the wreck tick, after every wreck of that tick is applied: of the arena's 8 spawns, the one whose nearest live enemy is farthest away; ties go to the lower index.
+- It is stored in `MatchState`, so it reaches clients in the next snapshot, far inside the 3 s delay. `KartWrecked` does not carry it.
+- Karts wrecked in the same tick share that tick's spawn (R30). M1's contact rule separates them, and both are shielded.
+- A wreck in tick T shows as wrecked in states T + 1 to T + 179; the kart drives at T + 180 with full health and a 120-tick shield.
+- A kart that falls after the match's end goes back to its seat's spawn, with no wreck, score or event (R29).
+
+**Presenting events (D16).** Play: effects and sounds at once. Confirm: the kill feed, the banners and the death camera. Cancel: the effect fades. A Play more than 30 ticks stale gets no effect or sound, and its Confirm still feeds the kill feed. The 90-tick cancel horizon stays.
+
+**The combat gate's numbers**
+- **The gate** (`net/CombatGateTest`): 8 clients at 150 ± 20 ms with 2% loss, every seat firing every 15 ticks, a 45 s match in a 60 s run.
+  - Down peak 120.6 kbps (≤ 256); up peak 33.6 kbps (≤ 48).
+  - Every client confirms at least one wreck and one pickup; every client's confirmed `KartWrecked` and `LootPicked` events equal the server's; the final standings agree; no event overflow.
+- **The combat soak** (`kartrush --sim-match --combat --clients 8 --seconds 180 --fire-every 30`, in `check-all.sh`'s `soak` step): down peak 122.5 kbps; 30 kills, 64 pickups, all four weapons used.
+- Both are well inside 256 kbps, so no remedy applies and D15's predicted timers stay cut.
+- **The combat step** (`kartrush --bench-sim --combat`, reported only): p95 16.4 µs, on a dev build on a loaded machine, so indicative. `scripts/bench-sim.sh`'s table does not print this row yet; it is in the JSON.
+
+**False wrecks: reported, for M5.** Predicted wrecks that the server overturned were 14.7% in the gate and 32.4% in the soak, both at 150 ± 20 ms with 2% loss, against the provisional ≤ 1% budget. M3 does not gate them (D16): loopback practice rarely corrects. M5's netem gate judges them, with orientation smoothing and the cancel horizon.
+
+**Still open:** the damage list's dropped count is not surfaced in the step's diagnostics, so no gate checks it (waiting on the owner).
 
 ### Host loss and cheating
 

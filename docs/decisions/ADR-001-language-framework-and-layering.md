@@ -10,9 +10,14 @@ Proposed.
   - **Instanced draws and particles move to M3** (D8). M2 builds the shadow map, the lit materials, the merged static meshes and the post pass (components 1, 2, 3 and 6 below). It draws 8 karts one by one.
   - **A new convention:** raylib is included only from `.cpp` files (see Conventions).
   - **M2's exit numbers** go in the table under "R1 results so far" below.
+- **Amended on 2026-12-08** (M3 close). D17, D18 and D19 are decisions of the [M3 plan](../superpowers/plans/2026-11-26-m3-combat.md):
+  - **Particles are one CPU-built billboard batch per frame** (D17): one draw, no shadow, at most 2,048 particles, in a streamed vertex buffer in `Gl.cpp`. Entities (at most 64, plus 16 loot boxes) are drawn one by one. **Our own instanced draw path (component 4) waits for M6's props.**
+  - **The interim sound path** (D18): the effects are synthesised at start-up and played through raylib's `Sound`, with a pool of 4 aliases per effect, panned and attenuated by distance from the camera. **Our own mixer** ("Audio" below) arrives with M6's 8 engine voices and music. ADR-005's rule P9 keeps agent and off-screen runs silent.
+  - **The HUD font** (D19): Lilita One (OFL-1.1, from HillRush), embedded in the binary and loaded through raylib's font support, with raylib's default font as the fallback if it fails to load (ADR-007).
+  - **M3's exit numbers** (the frame budget with combat) go in the same table.
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26 and 2026-12-08)
 
 ## Context
 
@@ -49,7 +54,7 @@ raylib (the same pin as HillRush) provides the window, input, OpenGL 3.3 renderi
 2. **Vertex-coloured low-poly materials:** Lambert lighting plus a hemisphere ambient term plus fog.
 3. **Static arena geometry merged per material.** Each merged mesh is **split below 65,536 vertices**, because raylib's `Mesh.indices` are 16-bit for every mesh, not only glTF imports.
 4. **Our own instanced draw path.** Instance buffers persist across frames; raylib's `DrawMeshInstanced` creates and deletes a vertex buffer on every call.
-5. **Billboard and mesh particles.**
+5. **Billboard and mesh particles.** M3 draws its particles as one CPU-built billboard batch (see Status, D17).
 6. **Post-processing:**
    - Through a render texture.
    - **Anti-aliasing is FXAA** in that pass (raylib render textures are single-sample).
@@ -71,6 +76,7 @@ Two related rules:
 - One raylib audio stream; we mix inside its callback.
 - It handles eight positional engine voices (distance attenuation and stereo pan) plus one-shot effects.
 - Why our own: raylib's `AudioCallback` has no user-data pointer, and miniaudio is built without its engine, so there is no ready-made mixer to use.
+- **Until M6,** M3's one-shot effects play through raylib's `Sound` with a small alias pool instead (see Status, D18).
 
 ### Layers
 
@@ -166,6 +172,7 @@ Every build and correctness item passed. Evidence: `spikes/r1/logs/`.
 |---|---|
 | R1's real-GPU run (the spike) | ⟨R1⟩ |
 | M2's exit check (the game: `kartrush --fullscreen --no-vsync --autodrive --seconds 25 --render-scale S --frame-report FILE`, three runs; pass: the medians of the frame p95 and the GPU p95 are both ≤ 13 ms) | ⟨M2 exit⟩ |
+| M3's exit check (the same command with `--armed-karts`, so the frames include combat; three runs, the same pass rule) | ⟨M3 exit⟩ |
 
 - The game's defaults are a render scale of 1.0 and a 2048² shadow map with 4-tap PCF (D12).
 - If a run misses the budget, the fallbacks below apply in order: first a default scale of 0.75, then a 1024² shadow map.

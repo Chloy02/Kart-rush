@@ -2,7 +2,7 @@
 
 An original 3D online kart-battle arena game in the style of Smash Karts. It is native on Linux first, with Windows later, and is built the same way as HillRush (`~/Documents/Hill_clim_racing`).
 
-**Status (2026-11-26):**
+**Status (2026-12-08):**
 - ADR-002 to ADR-006 are **accepted:** S0 passed, and S1 passed with one cost item carried into M1.
 - ADR-004 and ADR-006 were **amended** on 2026-11-03/04 during M1 planning (bandwidth definitions, stable-link wording).
 - ADR-001 waits on R1's real-GPU run with the owner: ⟨R1⟩. R1's off-screen checks passed.
@@ -11,7 +11,7 @@ An original 3D online kart-battle arena game in the style of Smash Karts. It is 
 - **M0 (foundations) is done** (2026-11-04): every task is integrated, and `./scripts/check-all.sh` passes all 12 steps.
 - **M1 (headless sim and netcode skeleton) is done** (2026-11-24, version 0.2.0): `./scripts/check-all.sh` passes all 13 steps. The step-cost gate (`scripts/bench-sim.sh`) measured the dense-deck step at p95 82.9 µs against the 100 µs budget (S1: 113 µs), on a quiet machine on 2026-11-26. M2 changed no simulation code (`src/sim` and `src/core` are untouched), so this result also stands for v0.3.0.
 - **M2 (first playable) is done** (2026-11-26, version 0.3.0): a window, the render layer, input, a chase camera, a minimal HUD and a pause overlay, with practice through the local server thread and loopback, you plus 7 scripted karts in Proving Grounds. `./scripts/check-all.sh` has 14 steps (the new one runs the game under a private Xvfb and compares goldens), and all 14 pass on the M2 tree (2026-11-26). The exit check, the frame budget on the dev laptop's real GPU, is the owner's run: ⟨M2 exit⟩.
-- **M3 (combat) is next.**
+- **M3 (combat) is built** (2026-12-08, version 0.4.0): four weapons from loot boxes, HP, wrecks, respawn with a shield, scoring and 3-minute matches with a results screen; the full HUD in the Lilita One font, particles and the first sound effects; protocol 2. Practice is now a combat match. The combat gate (8 clients at 150 ± 20 ms with 2% loss) measured a down peak of 120.6 kbps against 256, with every client's confirmed wrecks, pickups and standings equal to the server's. The exit check, a full match against the idle karts and the frame budget with combat, is the owner's: ⟨M3 exit⟩.
 
 ## Research
 
@@ -35,6 +35,7 @@ An original 3D online kart-battle arena game in the style of Smash Karts. It is 
 | [M0: foundations](superpowers/plans/2026-10-26-m0-foundations.md): skeleton, core library, build pipelines, gates | **Done** 2026-11-04 |
 | [M1: headless sim and netcode skeleton](superpowers/plans/2026-11-04-m1-sim-and-netcode.md): 29 tasks in 8 waves, loopback netcode with injected latency and loss | **Done** 2026-11-24 (adopted 2026-11-04, after three adversarial review cycles) |
 | [M2: first playable](superpowers/plans/2026-11-24-m2-first-playable.md): 12 entries in waves S, A and B, then the close: a window, the render layer, input, camera, HUD, and practice through the local server thread | **Done** 2026-11-26 (adopted 2026-11-24, after one adversarial review cycle); exit check ⟨M2 exit⟩ |
+| [M3: combat](superpowers/plans/2026-11-26-m3-combat.md): 15 tasks in waves S, A and B, then the close (Task 14 deferred): weapons, loot, HP and respawn, scoring, the full HUD, particles, the first sound effects and protocol 2 | **Built** 2026-12-08 (adopted 2026-11-26, after one adversarial review cycle); exit check ⟨M3 exit⟩ |
 
 ## Decisions
 
@@ -43,7 +44,7 @@ An original 3D online kart-battle arena game in the style of Smash Karts. It is 
 | [001](decisions/ADR-001-language-framework-and-layering.md) | C++20 + raylib 6.2; HillRush layering plus a headless server; our own render layer and audio mixer | Proposed | R1 real-GPU run: ⟨R1⟩ (off-screen passed) |
 | [002](decisions/ADR-002-physics-engine.md) | Jolt 5.6.0 as a deterministic **collision library** (no dynamic bodies); determinism rules with build checks | **Accepted** | S0 ✓ |
 | [003](decisions/ADR-003-kart-vehicle-model.md) | Karts on our own phase-major arcade integrator; scripted bumps and cosmetic wrecks | **Accepted** | S1 ✓; M1 ✓ (dense-deck step p95 82.9 µs against 100) |
-| [004](decisions/ADR-004-multiplayer-model.md) | Server-authoritative; clients predict everything and roll back; tick-tagged inputs; quantisation on both sides | **Accepted** | S1 ✓; budgets tested in M1 and M5 |
+| [004](decisions/ADR-004-multiplayer-model.md) | Server-authoritative; clients predict everything and roll back; tick-tagged inputs; quantisation on both sides | **Accepted** | S1 ✓; budgets tested in M1 and M3, then M5 |
 | [005](decisions/ADR-005-build-packaging-and-platforms.md) | HillRush's pipeline plus a dedicated server, real gates, a licence manifest, CI | **Accepted** | S0 ✓ |
 | [006](decisions/ADR-006-bots-and-navigation.md) | Server-only bots; Recast navmesh → capped next-hop graph; 200 ms planning horizon | **Accepted** | S0 ✓ |
 | [007](decisions/ADR-007-licensing-and-foss-standards.md) | GPL-3.0-or-later; REUSE/SPDX; DCO; Corresponding Source with every release | **Accepted** | Owner decision |

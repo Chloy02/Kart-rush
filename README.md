@@ -12,7 +12,7 @@ Kart Rush (a working title) is an original 3D kart-battle arena game for native 
 
 It is written in C++20 on [raylib](https://www.raylib.com), [Jolt Physics](https://github.com/jrouwe/JoltPhysics), [ENet](https://github.com/lsalzman/enet) and [Recast/Detour](https://github.com/recastnavigation/recastnavigation). Every dependency is vendored in `third_party/` and builds offline.
 
-**Status: milestones M0 (foundations) and M1 (the headless simulation and netcode skeleton, version 0.2.0) are complete. M2 (the first playable build, version 0.3.0) is built, and is complete when the owner's exit check passes: the frame budget on the dev laptop's real GPU, ⟨M2 exit⟩.** The game (`kartrush`) opens a window and plays a practice match in Proving Grounds, with you and 7 scripted karts. It has no weapons, menus or sound yet; M3 adds combat. It also runs four headless tools (`--handling-test`, `--sim-match`, `--bench-sim` and `--compare-images`). The dedicated server (`kartrush-server`) is still a stub that answers `--version` and `--help`.
+**Status: milestones M0 (foundations) and M1 (the headless simulation and netcode skeleton, version 0.2.0) are complete. M2 (the first playable build, version 0.3.0) is built, and is complete when the owner's exit check passes: the frame budget on the dev laptop's real GPU, ⟨M2 exit⟩. M3 (combat, version 0.4.0) is built, and is complete when the owner's exit check passes: a full match against the idle karts, and the frame budget with combat, ⟨M3 exit⟩.** The game (`kartrush`) opens a window and plays a 3-minute combat match in Proving Grounds, with you and 7 scripted karts: four weapons from loot boxes, wrecks, respawns, scores and a results screen, with a full HUD, particles and the first sound effects. It has no bots that fight back, menus or music yet; M4 adds the bots. It also runs four headless tools (`--handling-test`, `--sim-match`, `--bench-sim` and `--compare-images`). The dedicated server (`kartrush-server`) is still a stub that answers `--version` and `--help`.
 
 ## Build, test and run
 
@@ -39,12 +39,13 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 ./scripts/check-all.sh                     # the quality gate: format, REUSE, dev/asan/ci builds and tests,
                                            # layering, determinism, init order, shaders, and both pipelines below
 ./scripts/check-all.sh --quick             # the same without the two container pipelines and the real-time tests
-./scripts/test-offscreen.sh                # the game under a private Xvfb: boot, drive smoke, goldens, fullscreen, window guard
+./scripts/test-offscreen.sh                # the game under a private Xvfb: boot, drive and combat smokes, goldens, fullscreen, window guard
 ./scripts/test-gates.sh                    # self-test of the gates; run it after editing any check script
 ./scripts/build-linux.sh                   # AlmaLinux 8 container: portable release build (glibc ≤ 2.28) + tests
 ./scripts/build-windows.sh && ./scripts/test-windows.sh   # MinGW cross-build, then the tests under Wine
 ./build/dev/bin/kartrush --handling-test   # the handling numbers as JSON (pinned by tests/fixtures/handling-test.json)
 ./build/dev/bin/kartrush --sim-match --seconds 180   # headless match over the loopback transport: JSON stats
+./build/dev/bin/kartrush --sim-match --combat --clients 8 --seconds 180 --fire-every 30   # the same with combat: the soak
 ./build/dev/bin/kartrush --script FILE --telemetry FILE   # an automated play-test (run it through scripts/offscreen.sh)
 ./build/dev/bin/kartrush --compare-images A.png B.png [--region x,y,w,h] [--exact]   # compare two screenshots: JSON
 ./scripts/bench-sim.sh                     # the step-cost gate: release build, pinned to a core; needs a quiet machine
@@ -70,8 +71,9 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 ## How to play
 
 ```sh
-./run.sh                    # build if needed, then play: you and 7 scripted karts in Proving Grounds
-./run.sh --fullscreen       # the same, fullscreen
+./run.sh                    # build if needed, then play a 3-minute match: you and 7 scripted karts in Proving Grounds
+./run.sh --armed-karts      # the same, with karts that fire back
+./run.sh --fullscreen       # fullscreen
 ./run.sh --help             # every option
 ```
 
@@ -82,16 +84,30 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 | Accelerate | W or Up | right trigger |
 | Brake, then reverse | S or Down | left trigger |
 | Steer | A and D, or Left and Right | left stick |
+| Fire | Space | A or RB |
 | Pause or resume | Esc or P | Start |
-| Quit | Q, from the pause overlay | none |
+| Play again | Enter, on the results screen | none |
+| Quit | Q, from the pause overlay or the results screen | none |
 | Fullscreen on or off | F11, or Alt + Enter | none |
 | Screenshot | F12 | none |
 
+**The match:** a free-for-all of 3 minutes. Every wreck you cause scores a point.
+- **Loot:** drive through one of the amber crystals to take a weapon. A crystal comes back 6 s after it is taken. You can't take one while you hold a weapon, even a spent one.
+- **The weapons** (the HUD's bottom right shows yours and what it has left):
+  - **Stinger:** one press starts a 6 s stream of 120 rounds at the nearest kart in sight within 30 m and 35° of straight ahead; it can't be stopped once started, and it hurts more close up.
+  - **Tri-Rockets:** three rockets, one per press, that fly straight; a direct hit does 45 damage, and the blast 20 to karts nearby.
+  - **Pocket Mines:** three mines, one per press, dropped behind you; a mine deals 100 damage to the first other kart that touches it, and lasts 30 s.
+  - **Spike Ring:** one press gives 6 s of more speed and wider turns, and any kart you touch is wrecked.
+- **Health and respawn:** every kart has 100 HP. A wrecked kart comes back after 3 s with a 2 s shield (the ring under it) that stops damage and rams. While you are wrecked, the camera follows the kart that wrecked you.
+- **Scoring:** a fall out of the arena scores for whoever last hit or bumped you within 3 s; with nobody, it costs you a point (never below 0). Two karts that wreck each other in the same tick both score.
+- **The end:** a winner banner, then the results, by score and then by fewer deaths. Press **Enter** to play again, or **Q** to quit.
+- The scripted karts pick up weapons but never fire, unless you start with `--armed-karts`.
+
+**Also:**
 - The pause overlay stops your input, not the match: the other karts keep driving, as they would online.
 - The camera follows the way the kart faces. It does not swing round when you reverse.
 - The HUD shows the FPS and the ping at the top right. "-- ms" means the ping has no sample yet.
 - The camera does not collide with the arena (that is M6 work), so it can sit inside the bridge deck when you drive under the bridge.
-- Fire is not mapped: weapons arrive in M3.
 
 **Game options** (the text is `--help`'s):
 
@@ -101,6 +117,8 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 | `--fullscreen` | play fullscreen; F11 or Alt + Enter switch at any time |
 | `--render-scale S` | draw the 3D scene at S times the window's resolution, 0.25 to 1.0 (default 1.0) |
 | `--karts N` | you and N - 1 scripted karts, 1 to 8 (default 8) |
+| `--match-seconds N` | the match's length in seconds, 10 to 600 (default 180) |
+| `--no-audio` | play without sound |
 | `--no-vsync` | do not wait for the display's refresh, and set no frame-rate target |
 | `--gl-debug` | log the OpenGL driver's debug messages |
 
@@ -112,12 +130,13 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 | `--frames N` | quit after N frames |
 | `--seconds N` | quit after N seconds (N x 60 frames with `--fixed-step`); N may be a decimal |
 | `--autodrive` | a scripted driver steers your kart |
+| `--armed-karts` | the scripted karts tap fire every 90 ticks |
 | `--script FILE` | run an automation script, one command to a line: `wait N`, `wait-synced N`, `press KEY`, `release KEY`, `tap KEY [N]`, `screenshot NAME`, `log TEXT`, `quit` |
 | `--telemetry FILE` | write one JSON line per frame, then a summary line |
 | `--screenshot-dir DIR` | where screenshots go (default: `screenshots/` in the data directory) |
 | `--frame-report FILE` | write the frame times, the GPU times and the settings as JSON when the run ends |
 
-The game opens a window, so agents and scripts run it only through `scripts/offscreen.sh`. A run started by an agent on a display that is not private exits with status 5.
+The game opens a window, so agents and scripts run it only through `scripts/offscreen.sh`. A run started by an agent on a display that is not private exits with status 5. A run started by an agent, or on that private display, never makes a sound.
 
 **Measuring the frame budget** (the M2 exit check: fullscreen, vsync off, AC power; the budget is p95 frame time and p95 GPU time of at most 13 ms at 1080p, ADR-001):
 
@@ -125,7 +144,7 @@ The game opens a window, so agents and scripts run it only through `scripts/offs
 ./build/dev/bin/kartrush --fullscreen --no-vsync --autodrive --seconds 25 --frame-report frames.json
 ```
 
-The report's `criterion` block says whether both p95 values pass. The first 3 s of a run are warm-up and are not counted. On a panel with more than 1080 rows, add `--render-scale S` with S = 1080 divided by the rows, so that the scene is 1080 rows high.
+M3's exit check runs the same command with `--armed-karts`, so the frames include combat. The report's `criterion` block says whether both p95 values pass. The first 3 s of a run are warm-up and are not counted. On a panel with more than 1080 rows, add `--render-scale S` with S = 1080 divided by the rows, so that the scene is 1080 rows high.
 
 ## Licence
 

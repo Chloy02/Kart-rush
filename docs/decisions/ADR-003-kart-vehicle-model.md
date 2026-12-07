@@ -69,7 +69,8 @@ Each phase runs for **all** karts before the next phase starts, in id order, and
 6. **Life cycle.**
    - At 0 HP a kart becomes `Wrecked`: no collision, no input.
    - Its tumbling wreck is a **cosmetic** animation. It is never simulated, so it can't desync.
-   - After about 3 s it respawns at a spawn point the server chooses **at the death tick**. That point travels in the confirmed kill event, so it's known long before the respawn.
+   - After about 3 s it respawns at a spawn point the server chooses **at the death tick**. That point travels in the match state, not in the kill event, and reaches clients in the next snapshot, so it's known long before the respawn.
+   - **M3 (2026-12-08, D9 of the [M3 plan](../superpowers/plans/2026-11-26-m3-combat.md)):** the choice is made after every wreck of that tick is applied: of the arena's spawns, the one whose nearest live enemy is farthest away. It is stored in `MatchState`, which the snapshot's match section carries; `KartWrecked` does not carry it (ADR-004, "M3 combat values").
 
 ### Handling is data, separate from visuals
 

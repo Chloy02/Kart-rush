@@ -10,6 +10,63 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
+Milestone M3, combat.
+
+### Added
+
+- **Combat:** practice is now a real match. Its rules run in the simulation, on the server, and every client predicts them.
+  - **Four weapons, each from a loot box:**
+    - the **Stinger:** a lock-on stream of 120 rounds over 6 s at the nearest enemy in front of you; once started, it can't be stopped;
+    - **Tri-Rockets:** three straight rockets, one per press, each leaving the muzzle after a 0.1 s wind-up, with a direct hit and splash damage;
+    - **Pocket Mines:** three mines dropped behind you, each dealing 100 damage to the first other kart that touches it, and gone after 30 s;
+    - the **Spike Ring:** 6 s of higher top speed and wider turns, in which touching a kart wrecks it.
+  - **Loot boxes:** 12 amber supply crystals in Proving Grounds, each back 6 s after it is taken, with a weapon from a weighted table. You can't take one while you hold a weapon, even a spent one.
+  - **Health, wrecks and respawn:** 100 HP. A wrecked kart respawns after 3 s, with a 2 s shield, at the spawn farthest from its nearest enemy.
+  - **Scoring:**
+    - a wreck scores +1 for the kart that did the most damage in that tick;
+    - a fall out of the arena scores for the last attacker within 3 s (a bump counts), and otherwise costs the faller 1 point, never below 0;
+    - hits in the same tick land together, so a trade wrecks both karts and credits both.
+  - **3-minute matches** (`--match-seconds N`, 10 to 600), ending with a winner banner, then the results: the standings by score, then by fewer deaths. **Enter** plays again; **Q** quits.
+  - **Opponents:** the 7 scripted karts pick up boxes but never fire. `--armed-karts` makes them fire every 1.5 s.
+- **The full HUD,** in the Lilita One font (SIL Open Font License 1.1, bundled with its licence):
+  - a leaderboard with your rank, your HP and the match timer, and your weapon with its ammunition;
+  - name tags and health bars over the karts;
+  - a kill feed, and streak and multi-kill banners;
+  - while you are wrecked, who wrecked you and the respawn countdown, with the camera following your killer;
+  - the results table.
+- **Effects:**
+  - rockets, mines, the loot crystals, Stinger tracers in the shooter's colour, the shield ring and the Spike Ring;
+  - particles for explosions, hit sparks, pickups, wreck smoke and respawns, drawn in one batch per frame.
+- **The first sound effects:** rocket launch, explosion, mine drop, mine blast, Stinger rounds, pickup, Spike Ring, hit, wreck, respawn and the match's end.
+  - They are synthesised when the game starts, and panned and faded by distance.
+  - `--no-audio` plays without sound. With no audio device, the game runs silent and logs it once.
+- **Protocol 2:**
+  - snapshots carry a match section: every seat's score, deaths and next spawn, and the loot boxes' timers;
+  - two new events, `KartWrecked` and `LootPicked`;
+  - the kill feed and the score wait for the server's confirmation, and a wreck that the server overturns fades out.
+- **The combat gates:**
+  - rule scenarios (trades, Spike against Spike, shields, mines and their owners, the Stinger's damage, a fall after a bump), a recorded 600-tick combat determinism run, and rollback across a wreck and a respawn;
+  - `kartrush --sim-match --combat [--fire-every N]`: a headless combat match. Its report adds kills, deaths, pickups, the weapons used, whether every client's confirmed wrecks, pickups and standings agree with the server's, and the false-wreck rate;
+  - the combat gate: 8 clients at 150 ± 20 ms with 2% loss, firing every 15 ticks, held to that agreement and to the bandwidth budgets;
+  - a 180 s combat soak in `check-all.sh`'s `soak` step, and an off-screen combat smoke in `scripts/test-offscreen.sh` (pickups, wrecks, respawns, the end and the results);
+  - `kartrush --bench-sim --combat`: the step cost in a combat match, reported.
+- **Rule P9:** a run started by an agent, or on a private off-screen display, never makes a sound.
+
+### Changed
+
+- **Practice is a combat match** (combat is on by default). Falling out of the arena wrecks your kart instead of putting it back.
+- **Space fires,** as do the gamepad's A and RB. The pause overlay lists them.
+- `--autodrive` also fires, once a second.
+- The off-screen goldens in `tests/fixtures/render/` are re-recorded for the loot crystals and the new HUD.
+
+### Fixed
+
+Found by M3's reviews, before this release:
+- a Stinger, a rocket or a mine no longer goes through a wall that the kart is touching;
+- a wreck that the server overturns no longer shows a respawn effect.
+
 ## [0.3.0] - 2026-11-26
 
 Milestone M2, the first playable build.

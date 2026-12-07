@@ -2,9 +2,10 @@
 
 ## Status
 **Accepted** on 2026-10-26. This is the owner's decision ("it's all going to be open source"). It replaces spec decision D10 ("all rights reserved").
+- **Amended on 2026-12-08** (M3 close): the first bundled third-party asset, the OFL-1.1 HUD font (see "Bundled assets").
 
 ## Date
-2026-10-26
+2026-10-26 (amended 2026-12-08)
 
 ## Context
 
@@ -37,6 +38,15 @@ All of these are compatible with GPL-3.0. Embedding an OFL font is allowed; the 
 | Trivial config files (`.gitignore`, `.editorconfig`, presets) | CC0-1.0 |
 | AppStream metainfo | `project_license` GPL-3.0-or-later; `metadata_license` CC0-1.0 |
 | Third-party code in `third_party/` | Its own licence, recorded in the manifest |
+| Third-party assets in `assets/` (M3: the HUD font) | Their own licence, recorded in the manifest's "Bundled assets" table |
+
+### Bundled assets
+
+**The HUD font (M3, D19 of the [M3 plan](../superpowers/plans/2026-11-26-m3-combat.md)).** `assets/fonts/LilitaOne-Regular.ttf` is Lilita One by Juan Montoreano, copied unmodified from HillRush and embedded into the game at build time.
+- **Licence:** SIL Open Font License 1.1, with the Reserved Font Name "Lilita". The text is `LICENSES/OFL-1.1.txt`.
+- **REUSE:** the font cannot carry SPDX tags, so `REUSE.toml` annotates it with its copyright line and `OFL-1.1`.
+- **Manifest:** its source, SHA-256 and licence are a row of `third_party/README.md`'s "Bundled assets" table, so a release's `THIRD-PARTY-LICENSES` (standard 4 below) includes it.
+- **Why the OFL is compatible:** it allows embedding the font in a program under any licence, so the game stays GPL-3.0-or-later while the font stays under the OFL. It may not be sold by itself, and a modified version may not use the reserved name. We ship it unmodified, so the name stays.
 
 ### FOSS standards we follow
 
