@@ -1,0 +1,17 @@
+# The play-again run of scripts/test-offscreen.sh (--fixed-step --karts 2 --match-seconds 10): the 10 s match, the
+# winner for 3 s, then the results overlay (from about frame 780). There Alt + Enter, with Alt let go before Enter,
+# must only switch fullscreen and never play again (review M1); Enter 60 frames later must start a new match, which
+# syncs again.
+wait-synced 300
+wait 800
+press leftalt
+press enter
+wait 2
+release leftalt
+wait 2
+release enter
+wait 60
+tap enter 2
+wait-synced 300
+wait 30
+quit

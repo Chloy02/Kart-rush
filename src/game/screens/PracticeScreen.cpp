@@ -125,6 +125,11 @@ uint8_t cameraSeat(MatchPhase phase, uint8_t ownSeat, std::optional<uint8_t> kil
     return killer.value_or(ownSeat);
 }
 
+bool playAgainPressed(bool results, bool enterDown, bool enterWasDown, bool altDown)
+{
+    return results && enterDown && !enterWasDown && !altDown;
+}
+
 HudModel matchHud(const sim::WorldState& predicted, const sim::MatchState& confirmed, const sim::MatchRules& rules,
                   uint8_t ownSeat, const MatchFeed& feed, std::span<const SeatPose, sim::kMaxKarts> drawn)
 {
@@ -223,10 +228,10 @@ void PracticeScreen::update(float dtSeconds)
         app_.quit();
     }
     const auto down = [&input](Key k) { return input.state().keys[static_cast<size_t>(k)]; };
-    const bool enter = down(Key::Enter) && !down(Key::LeftAlt) && !down(Key::RightAlt); // Alt + Enter: fullscreen
-    if (results && enter && !enterHeld_) {
+    const bool enter = down(Key::Enter);
+    if (playAgainPressed(results, enter, enterHeld_, down(Key::LeftAlt) || down(Key::RightAlt))) {
         round_.reset(); // the old match's server thread is joined before the new one starts
-        round_ = std::make_unique<Round>(matchConfigFrom(app_.options()));
+        round_ = std::make_unique<Round>(matchConfigFrom(app_.options(), ++matchNumber_));
         paused_ = false;
     }
     enterHeld_ = enter;
@@ -364,7 +369,7 @@ std::string PracticeScreen::telemetry() const
            field("plays", r.plays) + field("confirms", r.confirms) + field("cancels", r.cancels) +
            field("cancel_then_play", r.cancelThenPlay) +
            ",\"match_over\":" + boolean(sim::matchOver(world, client.rules())) +
-           ",\"results\":" + boolean(hud_.results) + "}";
+           ",\"results\":" + boolean(hud_.results) + ",\"match\":" + std::to_string(matchNumber_) + "}";
 }
 
 std::string PracticeScreen::finish()

@@ -31,6 +31,15 @@
 #          errors and 0 owner-thread violations; combat.png (mid-match, for the review)
 #          exists. Reported: the counts, and the frames seat 0 spent wrecked (the death
 #          camera).
+#   again  D13's play again (review M1, M3): --fixed-step --karts 2 --match-seconds 10
+#          --size 640x360 with tests/fixtures/game/play-again.txt: at the results, Alt + Enter
+#          with Alt let go first, then Enter 60 frames later. Exit status 0; the log says
+#          "fullscreen on" (Alt + Enter was seen) and has the P9 line; the results overlay
+#          shows, and the tick goes back exactly once, at least 60 frames after the results
+#          first show (so not on Alt + Enter); the telemetry's match goes from 1 to 2 there (a
+#          new seed, review M4); on the last frame the new match is synced, not over, with
+#          no results and a tick under 100; the summary says 0 GL errors and 0
+#          owner-thread violations.
 #   golden the goldens (D14): --fixed-step --karts 8 --size 640x360 --render-scale 1.0 with
 #          tests/fixtures/game/golden.txt, whose spawn.png and drive.png must match
 #          tests/fixtures/render/ (kartrush --compare-images) exactly when this run's renderer
@@ -298,6 +307,65 @@ EOF
     notes+=("combat: $why")
 else
     problems+=("combat: ${why:-the telemetry check failed}")
+fi
+
+# --- again ------------------------------------------------------------------------------------
+
+offscreen "$out/again.log" --size 640x360 "$kartrush" --fixed-step --karts 2 --match-seconds 10 --size 640x360 \
+    --frames 1200 --script tests/fixtures/game/play-again.txt --telemetry "$out/again.jsonl"
+((status == 0)) || problems+=("again: exit status $status, wanted 0 (see $out/again.log)")
+grep -q 'fullscreen on' "$out/again.log" ||
+    problems+=("again: no 'fullscreen on' line: the script's Alt + Enter was not seen (see $out/again.log)")
+grep -q 'no sound: rule P9' "$out/again.log" || problems+=("again: no 'no sound: rule P9' line (see $out/again.log)")
+if [[ ! -f "$out/again.jsonl" ]]; then
+    problems+=("again: no telemetry in $out/again.jsonl (see $out/again.log)")
+elif why=$("$python" -I - "$out/again.jsonl" <<'EOF'
+import json, sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as file:
+        lines = [json.loads(line) for line in file]
+except (OSError, ValueError) as error:
+    print(f"the telemetry is not JSON lines: {error}")
+    sys.exit(1)
+frames = lines[:-1]
+summary = lines[-1].get("summary") if lines else None
+if not frames or not isinstance(summary, dict):
+    print("no frame lines, or no summary after them")
+    sys.exit(1)
+problems = []
+shown = next((i for i, line in enumerate(frames) if line.get("results") is True), None)
+resets = [i for i in range(1, len(frames)) if frames[i].get("tick", 0) < frames[i - 1].get("tick", 0)]
+if shown is None:
+    problems.append("the results never showed")
+elif len(resets) != 1:
+    problems.append(f"the tick went back {len(resets)} times, wanted once (Enter's new match)")
+else:
+    reset = resets[0]
+    if reset - shown < 60:
+        problems.append(f"the new match began {reset - shown} frames after the results showed, before the script's "
+                        "Enter: Alt + Enter played again")
+    if (frames[reset - 1].get("match"), frames[reset].get("match")) != (1, 2):
+        problems.append(f"the match went from {frames[reset - 1].get('match')} to {frames[reset].get('match')}, "
+                        "wanted 1 to 2")
+last = frames[-1]
+if not (last.get("synced") is True and last.get("results") is False and last.get("match_over") is False
+        and isinstance(last.get("tick"), int) and last["tick"] < 100):
+    problems.append(f"the last frame is not a new match under way: synced {last.get('synced')}, results "
+                    f"{last.get('results')}, match_over {last.get('match_over')}, tick {last.get('tick')}")
+for key in ("gl_errors", "exit", "client_owner_thread_violations", "server_owner_thread_violations"):
+    if summary.get(key) != 0:
+        problems.append(f"the summary's {key} is {summary.get(key)}, wanted 0")
+if problems:
+    print("; ".join(problems))
+    sys.exit(1)
+print(f"results from frame {frames[shown].get('frame')}, Alt + Enter ignored, Enter's new match (match 2) from "
+      f"frame {frames[resets[0]].get('frame')}, synced again by frame {last.get('frame')}")
+EOF
+); then
+    notes+=("again: $why")
+else
+    problems+=("again: ${why:-the telemetry check failed}")
 fi
 
 # --- golden -----------------------------------------------------------------------------------

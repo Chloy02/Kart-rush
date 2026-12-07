@@ -65,7 +65,10 @@ Milestone M3, combat.
 
 Found by M3's reviews, before this release:
 - a Stinger, a rocket or a mine no longer goes through a wall that the kart is touching;
-- a wreck that the server overturns no longer shows a respawn effect.
+- a wreck that the server overturns no longer shows a respawn effect;
+- on the results screen, Alt + Enter only switches fullscreen: it no longer starts a new match when Alt is let go before Enter;
+- each **Enter: play again** starts a match with a new seed, so the loot boxes no longer hand out the same weapons in the same order every match (the first match of a run is unchanged);
+- the combat soak (`kartrush --sim-match --combat`) now fails when no kart was wrecked or no box was taken, so a match with no fighting in it can't pass.
 
 ## [0.3.0] - 2026-11-26
 

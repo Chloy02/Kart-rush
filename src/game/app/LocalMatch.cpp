@@ -58,9 +58,10 @@ template <typename Server> void addScriptedKarts(Server& server, int karts, bool
 
 } // namespace
 
-LocalMatchConfig matchConfigFrom(const LaunchOptions& o)
+LocalMatchConfig matchConfigFrom(const LaunchOptions& o, uint64_t matchNumber)
 {
     LocalMatchConfig cfg;
+    cfg.matchSeed = matchNumber;
     cfg.karts = o.karts;
     cfg.virtualTime = o.fixedStep;
     cfg.autodrive = o.autodrive;

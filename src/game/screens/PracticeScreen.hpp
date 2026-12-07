@@ -59,6 +59,11 @@ struct CueEffect {
 [[nodiscard]] uint8_t cameraSeat(MatchPhase phase, uint8_t ownSeat, std::optional<uint8_t> killer,
                                  std::span<const sim::StandingRow> standings);
 
+// D13's play again: Enter going down (enterDown, and not enterWasDown in the previous frame) at the results, with no
+// Alt held, since Alt + Enter is fullscreen. The edge is the raw key's, so letting go of Alt while Enter is still down
+// is never a press (review M1).
+[[nodiscard]] bool playAgainPressed(bool results, bool enterDown, bool enterWasDown, bool altDown);
+
 // The match HUD's model (wave-A contract notes): your health, weapon and wreck from the predicted state; the standings
 // from the confirmed match block (ADR-004: the score waits for the server); the kill feed, the banner and your killer
 // from the feed; a tag over every other drawn kart. Once the match is over the banner is the winner's ("YOU WIN",
@@ -83,7 +88,8 @@ class PracticeScreen final : public Screen {
     // "wrecked") and score (the confirmed block's) of your kart; entities, pickups and wrecks (confirmed
     // EntitySpawned, LootPicked and KartWrecked, every seat's); respawns (Respawn cues); the ledger's plays, confirms
     // and cancels; cancel_then_play (Plays of an event already cancelled: there should be none); match_over and
-    // results. The counts are this match's: Enter's new match starts them again.
+    // results; match, this match's number and seed (1, then 2, 3, ... with each play again). The counts are this
+    // match's: Enter's new match starts them again.
     [[nodiscard]] std::string telemetry() const override;
     // Stops the match. client_owner_thread_violations, server_owner_thread_violations, and spawn: the own seat's spawn
     // point as [x, z, yaw], which the drive smoke measures from; and hud_status_panel: the Status panel's inside as
@@ -107,7 +113,8 @@ class PracticeScreen final : public Screen {
     HudModel hud_;
     SeatPose own_; // your seat's, as drawn this frame
     bool paused_ = false;
-    bool enterHeld_ = false; // Enter without Alt in the previous frame: the results' play-again edge
+    bool enterHeld_ = false;   // Enter in the previous frame, Alt or not: the results' play-again edge
+    uint64_t matchNumber_ = 1; // the current match's number and seed (matchConfigFrom)
 };
 
 } // namespace kr::game

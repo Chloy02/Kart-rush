@@ -42,7 +42,9 @@ struct LocalMatchConfig {
     bool armedKarts = false; // --armed-karts: the scripted karts tap fire every 90 ticks (D14); else they never fire
 };
 
-[[nodiscard]] LocalMatchConfig matchConfigFrom(const LaunchOptions& o);
+// matchNumber: 1 for the game's first match, then 2, 3, ... for each play again (D13). It is the match's seed, so each
+// new match draws its loot rolls and ties afresh while the first keeps seed 1, which the goldens and smokes record.
+[[nodiscard]] LocalMatchConfig matchConfigFrom(const LaunchOptions& o, uint64_t matchNumber = 1);
 
 class LocalMatch {
   public:

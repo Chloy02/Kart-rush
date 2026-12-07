@@ -199,7 +199,8 @@ TEST_CASE("--combat: M3's rules, the match ending 3 s before the run; not with -
     CHECK_FALSE(parseSimMatchArgs(tooShort, error).has_value());
 }
 
-TEST_CASE("a combat report needs its standings to agree, and its JSON adds the combat keys before budgets_ok")
+TEST_CASE("a combat report needs its standings to agree and some combat (a wreck and a pickup), and its JSON adds the "
+          "combat keys before budgets_ok")
 {
     MatchRunReport r;
     r.clients = r.clientsSynced = 1;
@@ -207,9 +208,15 @@ TEST_CASE("a combat report needs its standings to agree, and its JSON adds the c
     REQUIRE(r.budgetsOk());
     CHECK(r.toJson().find("standings_agree") == std::string::npos); // M1's report is unchanged
     r.combat = true;
+    r.combatTally = {1, 1, 0, 1};
     CHECK_FALSE(r.budgetsOk());
     r.standingsAgree = true;
     CHECK(r.budgetsOk());
+    // Standings agree trivially when nobody scores: a combat run with no wreck, or no pickup, fails (review M2).
+    r.combatTally = {0, 0, 0, 1};
+    CHECK_FALSE(r.budgetsOk());
+    r.combatTally = {1, 1, 0, 0};
+    CHECK_FALSE(r.budgetsOk());
     r.combatTally = {3, 4, 1, 6};
     r.weaponsUsed = 4;
     r.predictedWrecks = 8;
@@ -221,6 +228,19 @@ TEST_CASE("a combat report needs its standings to agree, and its JSON adds the c
         CHECK_MESSAGE(json.find(key) != std::string::npos, key);
     }
     CHECK(json.find("false_wreck_rate") < json.find("budgets_ok"));
+}
+
+TEST_CASE("kartrush --sim-match --combat --fire-every 0 exits 1: a combat soak in which nobody fires fails")
+{
+    // Everything else holds (the events and the standings agree, trivially), so only the combat condition fails it.
+    std::string text;
+    const std::vector<std::string_view> args{"--combat", "--clients", "2", "--seconds", "10", "--fire-every", "0"};
+    CHECK(runSimMatchTo(args, [&text](std::string_view piece) { text += piece; }) == 1);
+    INFO(text);
+    CHECK(text.find("\"deaths\": 0") != std::string::npos);
+    CHECK(text.find("\"events_agree\": true") != std::string::npos);
+    CHECK(text.find("\"standings_agree\": true") != std::string::npos);
+    CHECK(text.find("\"budgets_ok\": false") != std::string::npos);
 }
 
 TEST_CASE("the combat gate: armed karts at 150 +- 20 ms with 2% loss; the events, the standings and the budgets agree")

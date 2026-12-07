@@ -424,6 +424,25 @@ TEST_CASE("combat is on by default (D1), with --match-seconds and --armed-karts 
     CHECK(match.client().rules().matchTicks == 180 * kr::sim::kTickHz);
 }
 
+TEST_CASE("each match has a seed of its own (review M4): 1 for the first, then 2, 3, ... after each play again, and "
+          "the seed reaches the server's and the client's simulations")
+{
+    const kr::game::LaunchOptions options;
+    CHECK(kr::game::matchConfigFrom(options).matchSeed == 1); // the first match's: the goldens and smokes keep it
+    CHECK(kr::game::matchConfigFrom(options, 2).matchSeed == 2);
+    CHECK(kr::game::matchConfigFrom(options, 3).matchSeed == 3);
+
+    REQUIRE(kr::sim::emptyWorld(2).rngState != kr::sim::emptyWorld(1).rngState);
+    LocalMatchConfig cfg = virtualMatch(1);
+    cfg.matchSeed = 2;
+    LocalMatch match(cfg);
+    pump(match, 10); // synced, and nothing has drawn from the stream yet (no box taken)
+    REQUIRE(match.client().synced());
+    REQUIRE(match.serverState() != nullptr);
+    CHECK(match.serverState()->rngState == kr::sim::emptyWorld(2).rngState);
+    CHECK(match.client().predicted().rngState == kr::sim::emptyWorld(2).rngState);
+}
+
 TEST_CASE("combat, virtual time: a 20 s match with armed karts ends with matchOver on the client, its confirmed "
           "standings equal the server's, and wrecks and respawns are confirmed")
 {
@@ -584,6 +603,31 @@ TEST_CASE("a burst's seed comes from its event, so the Cancel's Fade finds the P
     for (const kr::game::Particle& p : particles.particles()) {
         CHECK(p.seed == kr::game::eventSeed(other));
     }
+}
+
+TEST_CASE("play again (D13): Enter going down at the results, but never Alt + Enter, also when Alt is let go before "
+          "Enter (review M1)")
+{
+    struct Keys {
+        bool enter, alt;
+    };
+    // The plays-again over a run of frames at the results, with the previous frame's Enter threaded as the screen
+    // threads it.
+    const auto plays = [](std::initializer_list<Keys> frames) {
+        int n = 0;
+        bool enterWas = false;
+        for (const Keys& k : frames) {
+            n += kr::game::playAgainPressed(true, k.enter, enterWas, k.alt) ? 1 : 0;
+            enterWas = k.enter;
+        }
+        return n;
+    };
+    CHECK(plays({{false, false}, {true, false}, {true, false}, {false, false}}) == 1); // a press, held, let go
+    CHECK(plays({{false, true}, {true, true}, {true, false}, {false, false}}) == 0);   // Alt + Enter, Alt up first
+    CHECK(plays({{true, true}, {false, true}, {false, false}}) == 0);                  // Alt + Enter, Enter up first
+    CHECK(plays({{true, true}, {true, false}, {false, false}, {true, false}}) == 1);   // then a real Enter
+    CHECK(plays({{true, false}, {false, false}, {true, false}}) == 2);
+    CHECK_FALSE(kr::game::playAgainPressed(false, true, false, false)); // only at the results
 }
 
 TEST_CASE("the camera follows you, your confirmed killer while you are wrecked, and the winner once the match is over")

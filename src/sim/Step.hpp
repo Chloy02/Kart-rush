@@ -72,7 +72,8 @@ void placeAtSpawn(KartState& k, const HandlingDef& h, const SpawnPoint& s);
 // into `events` first, then the local buffer is appended, its dropped count included, so an overflow drops bumps and
 // entity events, never a wreck or a pickup (review minor 3). Once matchOver, every input is neutral, rams, fire and
 // damage are skipped and stepEntities gets no DamageList; stepMatchFlow and stepLoot still run every tick, for the
-// clean-up of review minor 1.
+// clean-up of review minor 1. A kart that falls below the kill height after matchOver goes back to its seat's spawn,
+// with no wreck, score or event (ruling R29), so that it never leaves the wire's range.
 void stepWorld(const StepContext& ctx, WorldState& w, std::span<const InputCmd, kMaxKarts> inputs, EventBuffer& events,
                StepDiagnostics* diag = nullptr);
 

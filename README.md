@@ -39,7 +39,7 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 ./scripts/check-all.sh                     # the quality gate: format, REUSE, dev/asan/ci builds and tests,
                                            # layering, determinism, init order, shaders, and both pipelines below
 ./scripts/check-all.sh --quick             # the same without the two container pipelines and the real-time tests
-./scripts/test-offscreen.sh                # the game under a private Xvfb: boot, drive and combat smokes, goldens, fullscreen, window guard
+./scripts/test-offscreen.sh                # the game under a private Xvfb: boot, drive, combat and play-again smokes, goldens, fullscreen, window guard
 ./scripts/test-gates.sh                    # self-test of the gates; run it after editing any check script
 ./scripts/build-linux.sh                   # AlmaLinux 8 container: portable release build (glibc ≤ 2.28) + tests
 ./scripts/build-windows.sh && ./scripts/test-windows.sh   # MinGW cross-build, then the tests under Wine

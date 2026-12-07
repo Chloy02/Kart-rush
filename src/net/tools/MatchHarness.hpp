@@ -95,8 +95,9 @@ struct MatchRunReport {
     // The hard gates: every client synced; no resync, no spurious correction; the events agree; the worst second's
     // bandwidth within kDownKbpsGate and kUpKbpsGate; the replay P95 within kReplayTicksP95Gate; no packet over the
     // limit; no off-thread physics query; no event lost (outbox overflow, the step's buffer, a client's buffer); and
-    // the outbox's pending high water within kOutboxHighWaterGate; with combat, the standings agree. Drives
-    // --sim-match's exit code.
+    // the outbox's pending high water within kOutboxHighWaterGate; with combat, the standings agree and the server saw
+    // at least one wreck and one pickup (standings agree trivially when nobody scores: review M2). Drives --sim-match's
+    // exit code.
     [[nodiscard]] bool budgetsOk() const;
     // correctionP95Meters < 0.5 and visibleJumpsPer10s <= 1: reported, never gated (finding 23).
     [[nodiscard]] bool provisionalTargetsMet() const;

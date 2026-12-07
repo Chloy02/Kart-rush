@@ -564,7 +564,8 @@ bool MatchRunReport::budgetsOk() const
            eventsAgree && downKbpsPeak <= kDownKbpsGate && upKbpsPeak <= kUpKbpsGate &&
            replayTicksP95 <= kReplayTicksP95Gate && oversizePackets == 0 && ownerThreadViolations == 0 &&
            eventOverflow == 0 && eventsDropped == 0 &&
-           pendingEventsHighWater <= static_cast<size_t>(kOutboxHighWaterGate) && (!combat || standingsAgree);
+           pendingEventsHighWater <= static_cast<size_t>(kOutboxHighWaterGate) &&
+           (!combat || (standingsAgree && combatTally.deaths > 0 && combatTally.pickups > 0));
 }
 
 bool MatchRunReport::provisionalTargetsMet() const
