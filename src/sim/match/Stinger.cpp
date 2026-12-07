@@ -67,7 +67,9 @@ void fireStingerRound(const StepContext& ctx, const WorldState& w, uint8_t seat,
         }
     }
 
-    const core::Vec3 from = muzzle(shooter);
+    // From the chassis centre, which the cone measures from too, not the muzzle: that is 0.5 m past the capsule's nose,
+    // so behind a wall the nose touches (review I1). The chassis is no arena body, so the cast cannot meet it.
+    const core::Vec3 from = shooter.position;
     HitList hits;
     for (std::size_t i = 0; i < count; ++i) {
         const Candidate& c = candidates[i];

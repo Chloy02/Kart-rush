@@ -21,6 +21,7 @@ namespace kr::game {
 
 class Automation;
 class Screen;
+class SfxBank;
 
 class App {
   public:
@@ -56,6 +57,9 @@ class App {
     [[nodiscard]] Renderer& renderer() { return renderer_; }
     // The current screen; nullptr before the window opens and after the run.
     [[nodiscard]] Screen* screen() { return screen_.get(); }
+    // The sound effects, from before the screen is made until after it goes; nullptr when the run is silent: refused
+    // by rule P9 (platform::audioRefusal), or no audio device.
+    [[nodiscard]] SfxBank* sfx() { return sfx_.get(); }
 
   private:
     bool openWindow(); // false: no OpenGL 3.3 window
@@ -72,6 +76,7 @@ class App {
     Renderer renderer_;
     std::unique_ptr<Automation> automation_;
     std::unique_ptr<Screen> screen_;
+    std::unique_ptr<SfxBank> sfx_;
     std::string pendingScreenshot_;
     std::string failure_;
     uint64_t frame_ = 0;

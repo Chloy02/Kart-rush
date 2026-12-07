@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // M3 Task 4: the Stinger's rounds. fireStingerRound locks the nearest live enemy within 30 m of the kart and 35° of
-// its forward, with a line of sight from the muzzle, and pushes one entry per locked round with D4's dithered amount,
-// the 0s included (I4). Most cases call it directly, with an explicit round index, as fireWeapons would.
+// its forward, with a line of sight from the kart's centre, and pushes one entry per locked round with D4's dithered
+// amount, the 0s included (I4). Most cases call it directly, with an explicit round index, as fireWeapons would.
 #include "core/FpEnv.hpp"
 #include "core/MathUtil.hpp"
 #include "core/Vec3.hpp"
@@ -182,6 +182,18 @@ TEST_CASE("Proving Grounds' long wall blocks the line of sight")
     CHECK(rig.fire().count == 0);
 }
 
+TEST_CASE("the line of sight starts at the kart's centre: no lock through a wall its nose touches (review I1)")
+{
+    for (const float face : {proving::kWallFaceZ, proving::kMeshWallFaceZ}) { // the 1 m box, the one-sided mesh
+        CAPTURE(face);
+        // Facing -z, the capsule's front (1.0 m ahead of the centre) 1 mm from the face: the muzzle is past it.
+        Rig rig({60.0f, 0.0f, face + 1.001f}, kr::core::kPi);
+        REQUIRE(muzzle(rig.w.karts[kShooter]).z < face);
+        rig.place(6, {60.0f, 0.0f, face - 12.0f}); // 12 m behind the wall, dead ahead
+        CHECK(rig.fire().count == 0);
+    }
+}
+
 TEST_CASE("the nearest enemy in sight is locked, past a nearer one hidden behind a pillar")
 {
     Rig rig({0.0f, 0.0f, 0.0f}, 0.0f, pillarWorld());
@@ -264,5 +276,34 @@ TEST_CASE("a firing Stinger adds no SimEvent through the combat step")
         CHECK(events.view().empty());
     }
     CHECK(sim.state().karts[0].ammo == kStingerRounds - 10); // 10 rounds fired, on ticks 0, 3, ..., 27
+}
+
+TEST_CASE("through the combat step, rounds 0 to 7 at 20 m leave 100, 99, 98, 97, 97, 96, 95, 94 HP (review M2)")
+{
+    // fireWeapons passes n = 120 - ammo, read before the decrement: at 20 m (f = 192) D4 deals 0, 1, 1, 1, 0, 1, 1, 1.
+    // Any other index shifts the 0s, which the direct calls above cannot see.
+    MatchRules rules;
+    rules.combat = true;
+    Simulation sim(provingGroundsWorld(), HandlingDef{}, kSeed, rules);
+    const HandlingDef& h = sim.handling();
+    KartState& shooter = sim.state().karts[0];
+    placeKart(shooter, h, {proving::kOpenX, rideHeight(h), 0.0f}, 0.0f, 0.0f);
+    placeKart(sim.state().karts[1], h, {proving::kOpenX, rideHeight(h), 20.0f}, 0.0f, 0.0f);
+    shooter.weapon = static_cast<uint8_t>(WeaponKind::Stinger);
+    shooter.ammo = kStingerRounds;
+    constexpr InputCmd kPress{0, 0, kFireHeld | kFirePressed, 0};
+    constexpr std::array<int, 8> kHealthAfter{100, 99, 98, 97, 97, 96, 95, 94};
+    EventBuffer events;
+    for (int t = 0; t < 22; ++t) { // round n fires on tick 3n
+        KartInputs inputs{};
+        inputs[0] = t == 0 ? kPress : InputCmd{};
+        events.clear();
+        sim.step(inputs, events);
+        if (t % 3 == 0) {
+            CAPTURE(t);
+            CHECK(int{sim.state().karts[1].health} == kHealthAfter[static_cast<std::size_t>(t / 3)]);
+            CHECK(int{sim.state().karts[1].lastAttacker} == 0); // every round locked, the 0s included (I4)
+        }
+    }
 }
 } // TEST_SUITE("sim/stinger")

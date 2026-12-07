@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// What the game asks of the operating system beyond raylib: a fatal-error message, the Windows console, and rule P8's
-// window guard.
+// What the game asks of the operating system beyond raylib: a fatal-error message, the Windows console, rule P8's
+// window guard and rule P9's silence.
 #pragma once
+
+#include "game/app/LaunchOptions.hpp"
 
 #include <string>
 
@@ -32,5 +34,9 @@ struct WindowEnv {
 // with WAYLAND_DISPLAY and WAYLAND_SOCKET both empty: what scripts/offscreen.sh's Xvfb gives. The reason names the two
 // ways out: scripts/offscreen.sh, and KR_ALLOW_WINDOW=1 when the owner asked for a window on their screen.
 [[nodiscard]] std::string windowRefusal(const WindowEnv& e);
+
+// Rule P9: why this run may make no sound, or "" if it may. It is refused with --no-audio, on a private display (P8's
+// definition, so every scripts/offscreen.sh run), and whenever an agent started it, KR_ALLOW_WINDOW or not.
+[[nodiscard]] std::string audioRefusal(const WindowEnv& e, const LaunchOptions& o);
 
 } // namespace kr::game::platform

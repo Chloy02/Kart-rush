@@ -107,6 +107,9 @@ offscreen() {
 offscreen "$out/boot.log" --size 1280x720 "$kartrush" --fixed-step --size 1280x720 --frames 120 \
     --script tests/fixtures/game/boot.txt --telemetry "$out/boot.jsonl" --screenshot-dir "$out/shots"
 ((status == 0)) || problems+=("boot: exit status $status, wanted 0 (see $out/boot.log)")
+# P9: App itself must refuse audio here (AudioGuardTest covers only the pure audioRefusal).
+grep -q 'no sound: rule P9' "$out/boot.log" ||
+    problems+=("boot: no 'no sound: rule P9' line: audio was not refused (see $out/boot.log)")
 if [[ -f "$out/boot.jsonl" ]]; then
     why=$("$python" -I - "$out/boot.jsonl" 120 <<'EOF'
 import json, sys

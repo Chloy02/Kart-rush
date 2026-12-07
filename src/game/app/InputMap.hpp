@@ -51,10 +51,11 @@ struct DeviceState {
 enum class Action : uint8_t { Pause, Quit, Fullscreen, Screenshot, Count };
 
 // The levels this frame asks for, already canonical (net::canonicalInput): steer and throttle in [-127, 127];
-// positive steer turns left (the sim's convention, KartDrive.cpp); no fire bit and no charge in M2 (D3).
+// positive steer turns left (the sim's convention, KartDrive.cpp); kFireHeld while fire is held, and never an edge or
+// a charge: FireEdges makes those per tick (M3 D24).
 // Throttle: W or Up minus S or Down, plus RT minus LT of a connected pad. Steer: A or Left minus D or Right, minus the
-// pad's left stick x. Each sum is clamped to [-1, 1], then round(127 x). The pad's fields count only while
-// padConnected.
+// pad's left stick x. Each sum is clamped to [-1, 1], then round(127 x). Fire: Space, or the pad's A or RB. The pad's
+// fields count only while padConnected.
 [[nodiscard]] sim::InputCmd mapDrive(const DeviceState& d);
 // Pause: Esc, P, or the pad's Start. Quit: Q. Fullscreen: F11, or either Alt with Enter. Screenshot: F12.
 [[nodiscard]] bool actionHeld(const DeviceState& d, Action a);

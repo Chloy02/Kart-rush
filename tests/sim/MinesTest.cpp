@@ -9,16 +9,20 @@
 #include "core/Vec3.hpp"
 #include "sim/Events.hpp"
 #include "sim/Phases.hpp"
+#include "sim/SimHarness.hpp"
 #include "sim/SimTypes.hpp"
+#include "sim/Simulation.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
 #include "sim/kart/KartState.hpp"
 #include "sim/match/MatchPhases.hpp"
+#include "sim/match/MatchRules.hpp"
 #include "sim/match/Weapons.hpp"
 #include "sim/world/ArenaDef.hpp"
 #include "sim/world/EntityState.hpp"
 #include "sim/world/EntityStore.hpp"
 #include "sim/world/PhysicsWorld.hpp"
+#include "sim/world/ProvingGrounds.hpp"
 #include "support/MathTestSupport.hpp"
 
 #include <algorithm>
@@ -31,7 +35,9 @@
 using namespace kr::sim;
 using kr::core::ScopedSimFpState;
 using kr::core::Vec3;
+using kr::test::KartInputs;
 using kr::test::nearlyEqual;
+using kr::test::provingGroundsWorld;
 
 namespace {
 
@@ -283,5 +289,34 @@ TEST_CASE("a fourth mine evicts the owner's oldest")
     const auto evicted =
         std::ranges::find_if(rig.events.view(), [](const SimEvent& e) { return e.kind == EventKind::EntityEvicted; });
     CHECK(evicted->entity == ids[0].value);
+}
+
+TEST_CASE("a mine dropped with the tail against a wall rests on the kart's side of it (review I1)")
+{
+    for (const float face : {proving::kWallFaceZ, proving::kMeshWallFaceZ}) { // the 1 m box, the one-sided mesh
+        CAPTURE(face);
+        MatchRules rules;
+        rules.combat = true;
+        Simulation sim(provingGroundsWorld(), HandlingDef{}, 1, rules);
+        WorldState& w = sim.state();
+        const HandlingDef& h = sim.handling();
+        // Facing +z, the capsule's back (1.0 m behind the centre) 1 mm from the face: the drop point, 1.6 m behind the
+        // centre, is past it.
+        placeKart(w.karts[0], h, {60.0f, rideHeight(h), face + 1.001f}, 0.0f, 0.0f);
+        w.karts[0].weapon = static_cast<uint8_t>(WeaponKind::PocketMines);
+        w.karts[0].ammo = 3;
+        EventBuffer events;
+        for (int t = 0; t < 120; ++t) {
+            KartInputs inputs{};
+            inputs[0].buttons = t == 0 ? static_cast<uint8_t>(kFireHeld | kFirePressed) : uint8_t{0};
+            events.clear();
+            sim.step(inputs, events);
+        }
+        REQUIRE(w.entityCount == 1);
+        const EntityState& mine = w.entities[0];
+        CHECK(mine.flags == kEntityResting);
+        CHECK(mine.position.z >= face + 0.4f);            // its 0.4 m radius clear of the face, on the kart's side
+        CHECK(nearlyEqual(mine.position.y, 0.4f, 0.01f)); // on the floor
+    }
 }
 } // TEST_SUITE("sim/mines")

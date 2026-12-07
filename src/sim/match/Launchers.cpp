@@ -32,7 +32,9 @@ void fireRocket(WorldState& w, uint8_t seat, EventBuffer& events)
     }
 }
 
-// Still, and not resting yet: the entity phase lets it fall until it first touches the arena.
+// Still, and not resting yet: the entity phase lets it fall until it first touches the arena. The drop point is not
+// checked here, with no arena to ask: the entity phase, in this same tick, moves a mine dropped through a wall the
+// tail touches back to the kart's side (stepMine; review I1).
 void dropMine(WorldState& w, uint8_t seat, EventBuffer& events)
 {
     assert(core::simFpStateActive());

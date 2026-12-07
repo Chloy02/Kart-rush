@@ -212,7 +212,9 @@ bool stepTrap(PhaseContext& c, std::size_t index)
 
 // D6: an arming Tri-Rocket rides its owner's muzzle, unswept, while its wind-up (aux) lasts: 6 ticks, the press tick's
 // included. In the tick after, it launches from the muzzle along the owner's forward at the weapon's speed plus the
-// owner's velocity, and flies that same tick. The owner's life does not matter: the press happened.
+// owner's velocity, and flies that same tick. The owner's life does not matter: the press happened. But first the
+// way it rode unswept, from the owner's centre to the muzzle, is swept: the muzzle is 0.5 m past the capsule's nose,
+// so behind a wall the nose touches, and a rocket blocked on that way blasts there, as an arena hit (review I1).
 bool stepArmingRocket(PhaseContext& c, std::size_t index)
 {
     EntityState& e = c.state.entities[index];
@@ -222,6 +224,13 @@ bool stepArmingRocket(PhaseContext& c, std::size_t index)
     if (e.aux > 0) {
         --e.aux;
         return endOfTick(c, index);
+    }
+    const core::Vec3 toMuzzle = e.position - owner.position;
+    core::Vec3 normal;
+    const float blocked = firstArenaBlock(c, kindDef(e.kind).radius, owner.position, toMuzzle, normal);
+    if (blocked <= 1.0f) {
+        rocketBlast(c, e, owner.position + toMuzzle * blocked, kNoSeat);
+        return removeEntity(c, EntityId{e.id});
     }
     e.velocity =
         core::rotate(owner.orientation, core::Vec3{0.0f, 0.0f, 1.0f}) * weaponDef(WeaponKind::TriRockets).speed +
@@ -233,7 +242,9 @@ bool stepArmingRocket(PhaseContext& c, std::size_t index)
 // A Pocket Mine. Until it rests it falls, swept against the arena and the karts; it rests, with velocity 0 and
 // kEntityResting, where it first touches the arena, and from then on its state stays as it is (only ticksLeft runs,
 // which the wire predicts). The first kart it touches other than its owner's sets it off: EntityHitKart, the mine's
-// damage when the step collects it, and the mine is gone.
+// damage when the step collects it, and the mine is gone. In its drop tick, the way from the owner's centre to the drop
+// point is swept first: the point is 0.6 m past the capsule's tail, so behind a wall the tail touches, and a mine
+// blocked on that way drops there instead, just clear of the wall (review I1). dropMine has no arena to ask.
 bool stepMine(PhaseContext& c, std::size_t index)
 {
     EntityState& e = c.state.entities[index];
@@ -242,6 +253,16 @@ bool stepMine(PhaseContext& c, std::size_t index)
     core::Vec3 move{};
     float arenaFraction = kNoArenaHit;
     if (!resting) {
+        if (e.spawnTick == c.state.tick) { // dropped this tick: only dropMine makes a mine
+            assert(e.ownerSeat < kMaxKarts);
+            const core::Vec3 centre = c.state.karts[e.ownerSeat].position;
+            const core::Vec3 toDrop = e.position - centre;
+            core::Vec3 normal;
+            const float blocked = firstArenaBlock(c, def.radius, centre, toDrop, normal);
+            if (blocked <= 1.0f) {
+                e.position = centre + toDrop * blocked + normal * kBounceSkin;
+            }
+        }
         e.velocity.y -= gravityOf(def, c.handling) * kDt;
         move = e.velocity * kDt;
         core::Vec3 normal;

@@ -114,4 +114,19 @@ std::string windowRefusal(const WindowEnv& e)
            "set KR_ALLOW_WINDOW=1 if the owner asked for a window on their screen";
 }
 
+std::string audioRefusal(const WindowEnv& e, const LaunchOptions& o)
+{
+    if (o.noAudio) {
+        return "--no-audio was given";
+    }
+    if (isPrivateDisplay(e)) {
+        return "rule P9: DISPLAY='" + e.display +
+               "' is a private Xvfb display (scripts/offscreen.sh), which no one hears";
+    }
+    if (!e.agent.empty()) {
+        return "rule P9: an agent started this run, and an agent never makes a sound on the owner's speakers";
+    }
+    return {};
+}
+
 } // namespace kr::game::platform

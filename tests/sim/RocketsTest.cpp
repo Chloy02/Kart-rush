@@ -5,20 +5,25 @@
 // it there for the wind-up, launches it, flies it and turns its hits into DamageEntry values. The phases are called
 // directly, on a flat floor with its top at y = 0, as M1's EntityPhaseTest does.
 #include "core/FpEnv.hpp"
+#include "core/MathUtil.hpp"
 #include "core/Quat.hpp"
 #include "core/Vec3.hpp"
 #include "sim/Events.hpp"
 #include "sim/Phases.hpp"
+#include "sim/SimHarness.hpp"
 #include "sim/SimTypes.hpp"
+#include "sim/Simulation.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
 #include "sim/kart/KartState.hpp"
 #include "sim/match/MatchPhases.hpp"
+#include "sim/match/MatchRules.hpp"
 #include "sim/match/Weapons.hpp"
 #include "sim/world/ArenaDef.hpp"
 #include "sim/world/EntityState.hpp"
 #include "sim/world/EntityStore.hpp"
 #include "sim/world/PhysicsWorld.hpp"
+#include "sim/world/ProvingGrounds.hpp"
 #include "support/MathTestSupport.hpp"
 
 #include <algorithm>
@@ -30,7 +35,9 @@
 using namespace kr::sim;
 using kr::core::ScopedSimFpState;
 using kr::core::Vec3;
+using kr::test::KartInputs;
 using kr::test::nearlyEqual;
+using kr::test::provingGroundsWorld;
 
 namespace {
 
@@ -354,5 +361,43 @@ TEST_CASE("an arming rocket whose owner is wrecked still launches, along the wre
     REQUIRE(e != nullptr);
     CHECK(e->flags == 0);
     CHECK(nearlyEqual(e->velocity, rig.forward(0) * 35.0f, 1e-4f));
+}
+
+TEST_CASE("a rocket fired with the nose against a wall blasts on the owner's side of it, splash only (review I1)")
+{
+    for (const float face : {proving::kWallFaceZ, proving::kMeshWallFaceZ}) { // the 1 m box, the one-sided mesh
+        CAPTURE(face);
+        MatchRules rules;
+        rules.combat = true;
+        Simulation sim(provingGroundsWorld(), HandlingDef{}, 1, rules);
+        WorldState& w = sim.state();
+        const HandlingDef& h = sim.handling();
+        // Seat 0 faces -z, the capsule's front (1.0 m ahead of the centre) 1 mm from the face: the muzzle is past it.
+        placeKart(w.karts[0], h, {60.0f, rideHeight(h), face + 1.001f}, kr::core::kPi, 0.0f);
+        placeKart(w.karts[1], h, {60.0f, rideHeight(h), face - 12.0f}, 0.0f, 0.0f); // 12 m behind, dead ahead
+        // Beside the shooter, its chassis surface about 2.1 m from a blast at the face: within the splash.
+        placeKart(w.karts[2], h, {62.5f, rideHeight(h), face + 1.001f}, kr::core::kPi, 0.0f);
+        REQUIRE(muzzle(w.karts[0]).z < face);
+        w.karts[0].weapon = static_cast<uint8_t>(WeaponKind::TriRockets);
+        w.karts[0].ammo = 3;
+        EventBuffer events;
+        int hits = 0;
+        for (int t = 0; t < 30; ++t) {
+            KartInputs inputs{};
+            inputs[0].buttons = t == 0 ? static_cast<uint8_t>(kFireHeld | kFirePressed) : uint8_t{0};
+            events.clear();
+            sim.step(inputs, events);
+            hits += static_cast<int>(std::ranges::count_if(
+                events.view(), [](const SimEvent& e) { return e.kind == EventKind::EntityHitKart; }));
+            if (t == 6) { // the launch tick: it blasts there and then
+                CHECK(w.entityCount == 0);
+            }
+        }
+        CHECK(hits == 0);
+        CHECK(int{w.karts[1].health} == 100);
+        CHECK(int{w.karts[1].lastAttacker} == -1);
+        CHECK(int{w.karts[2].health} == 80);
+        CHECK(int{w.karts[2].lastAttacker} == 0);
+    }
 }
 } // TEST_SUITE("sim/rockets")

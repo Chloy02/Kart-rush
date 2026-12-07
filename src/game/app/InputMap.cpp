@@ -56,9 +56,13 @@ sim::InputCmd mapDrive(const DeviceState& d)
         throttle += trigger(d.padRightTrigger) - trigger(d.padLeftTrigger);
         steer -= stick(d.padLeftX); // the sim's steer is positive to the left; the stick's x is positive to the right
     }
+    const bool fire =
+        held(d, Key::Space) || (d.padConnected && (d.padButtons[static_cast<size_t>(PadButton::FaceDown)] ||
+                                                   d.padButtons[static_cast<size_t>(PadButton::RightBumper)]));
     sim::InputCmd cmd;
     cmd.throttle = wire(throttle);
     cmd.steer = wire(steer);
+    cmd.buttons = fire ? sim::kFireHeld : 0;
     return cmd;
 }
 

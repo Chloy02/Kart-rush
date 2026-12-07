@@ -102,7 +102,7 @@ TEST_CASE("keyboard: nothing held is neutral; W, S, A, D and the arrows are full
         {{Key::A, Key::D}, {0, 0, 0, 0}},
         {{Key::Left, Key::D}, {0, 0, 0, 0}},
         {{Key::W, Key::D}, {-127, 127, 0, 0}},
-        {{Key::Space, Key::Enter, Key::Escape}, {0, 0, 0, 0}},
+        {{Key::Enter, Key::Escape}, {0, 0, 0, 0}}, // Space is fire since M3: its own case below
     };
     for (const Row& r : rows) {
         CAPTURE(static_cast<int>(*r.keys.begin()));
@@ -181,6 +181,20 @@ TEST_CASE("every mapped command is canonical, with no fire bit and no charge")
             }
         }
     }
+}
+
+TEST_CASE("fire: Space, pad A and pad RB each give kFireHeld, and nothing else changes (M3 D24)")
+{
+    using kr::sim::kFireHeld;
+    const InputCmd fire{0, 0, kFireHeld, 0};
+    CHECK(kr::game::mapDrive(holding({Key::Space})) == fire);
+    CHECK(kr::game::mapDrive(padButton(PadButton::FaceDown)) == fire);
+    CHECK(kr::game::mapDrive(padButton(PadButton::RightBumper)) == fire);
+    CHECK(kr::game::mapDrive(holding({Key::W, Key::D, Key::Space})) == InputCmd{-127, 127, kFireHeld, 0});
+    CHECK(kr::game::mapDrive(padButton(PadButton::Start)) == InputCmd{});
+    CHECK(kr::game::mapDrive(padButton(PadButton::FaceDown, false)) == InputCmd{});
+    CHECK(kr::game::mapDrive(padButton(PadButton::RightBumper, false)) == InputCmd{});
+    CHECK(kr::net::canonicalInput(kr::game::mapDrive(holding({Key::Space}))) == fire);
 }
 
 TEST_CASE("actions: Esc, P and the pad's Start pause; Q quits; F11 and Alt + Enter go fullscreen; F12 screenshots")

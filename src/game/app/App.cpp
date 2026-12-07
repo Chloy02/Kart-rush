@@ -8,6 +8,7 @@
 #include "game/app/Automation.hpp"
 #include "game/app/Platform.hpp"
 #include "game/app/Screen.hpp"
+#include "game/audio/Sfx.hpp"
 #include "game/render/Gl.hpp"
 #include "game/screens/Screens.hpp"
 #include "game/ui/Hud.hpp"
@@ -123,6 +124,11 @@ int App::run()
     if (!initHud()) {
         KR_LOG_WARN("the HUD font did not load: raylib's own font stands in");
     }
+    if (const std::string refusal = platform::audioRefusal(platform::currentWindowEnv(), options_); !refusal.empty()) {
+        KR_LOG_INFO("no sound: %s", refusal.c_str());
+    } else if (auto bank = std::make_unique<SfxBank>(); bank->init()) {
+        sfx_ = std::move(bank);
+    }
     if (options_.fullscreen) {
         toggleFullscreen();
         fullscreenFailed_ = !fullscreen_;
@@ -161,6 +167,7 @@ int App::run()
     screen_.reset();
     renderer_.shutdown(); // before CloseWindow, which takes its GL objects with the context
     shutdownHud();        // the same
+    sfx_.reset();         // closes the audio device, also before CloseWindow
     const int failures = automation_->failures();
     int exitCode = failures > 0 ? 3 : 0;
     if (failures > 0) {
