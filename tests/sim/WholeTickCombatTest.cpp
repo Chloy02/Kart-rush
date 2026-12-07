@@ -128,4 +128,26 @@ TEST_CASE("a kart rammed in the tick its Stinger fires still lands the round, wh
     CHECK(int{rig.state().match.seats[1].score} == 1); // the ram's
     CHECK(rig.count(EventKind::KartWrecked) == 2);
 }
+
+TEST_CASE("a Stinger trade: two 1-HP karts face to face fire round 0 in one tick, and both are wrecked and credited")
+{
+    // Seat 1 fires after seat 0 in fireWeapons' seat order: only a hit applied before the tick's end would stop it.
+    Rig rig;
+    rig.put(0, 0.0f, 0.0f);
+    rig.put(1, 0.0f, 5.0f);
+    KartState& facing = rig.sim.state().karts[1];
+    placeKart(facing, rig.sim.handling(), facing.position, 3.14159265f, 0.0f); // turned to face seat 0
+    for (const uint8_t seat : {0, 1}) {
+        rig.give(seat, WeaponKind::Stinger, kStingerRounds, 0);
+        rig.sim.state().karts[seat].health = 1;
+    }
+    KartInputs inputs{};
+    inputs[0] = inputs[1] = kPress;
+    rig.step(inputs);
+    CHECK(rig.state().karts[0].life == LifeState::Wrecked);
+    CHECK(rig.state().karts[1].life == LifeState::Wrecked);
+    CHECK(int{rig.state().match.seats[0].score} == 1);
+    CHECK(int{rig.state().match.seats[1].score} == 1);
+    CHECK(rig.count(EventKind::KartWrecked) == 2);
+}
 } // TEST_SUITE("sim/whole-tick")

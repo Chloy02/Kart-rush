@@ -21,6 +21,8 @@
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
 #include "sim/kart/KartState.hpp"
+#include "sim/match/MatchRules.hpp"
+#include "sim/match/Weapons.hpp"
 #include "sim/tools/MixedScenario.hpp"
 #include "sim/tools/ScriptedDriver.hpp"
 #include "sim/world/PhysicsWorld.hpp"
@@ -139,23 +141,45 @@ inline void setUpMixedScenario(sim::Simulation& simulation, sim::Site site)
     sim::setupMixedScenario(simulation.state(), simulation.handling(), options);
 }
 
+// M3's combat run (Task 13): the mixed scenario's eight karts on `site`, with none of M1's test entities, each holding
+// a full weapon so that all four are used: seats 0-1 a Stinger, 2-3 Tri-Rockets, 4-5 Pocket Mines, 6-7 a Spike Ring.
+inline void setUpCombatScenario(sim::Simulation& simulation, sim::Site site)
+{
+    sim::MixedScenarioOptions options;
+    options.site = site;
+    options.entities = 0;
+    sim::setupMixedScenario(simulation.state(), simulation.handling(), options);
+    constexpr std::array<sim::WeaponKind, 4> kWeapons{sim::WeaponKind::Stinger, sim::WeaponKind::TriRockets,
+                                                      sim::WeaponKind::PocketMines, sim::WeaponKind::SpikeRing};
+    for (std::size_t seat = 0; seat < sim::kMaxKarts; ++seat) {
+        sim::KartState& kart = simulation.state().karts[seat];
+        kart.weapon = static_cast<uint8_t>(kWeapons[seat / 2]);
+        kart.ammo = sim::weaponDef(kWeapons[seat / 2]).ammo;
+    }
+}
+
+using ScenarioSetUp = void (*)(sim::Simulation&, sim::Site);
+
 // What a run of the mixed scenario left behind.
 struct MixedScenarioRun {
     InputTape tape;               // the inputs the drivers gave, tick by tick
     std::vector<uint64_t> hashes; // hashWorld after each tick
-    std::array<int, 6> eventsOfKind{};
+    // Indexed by EventKind's value, the last kind included (M3: KartWrecked 6, LootPicked 7).
+    std::array<int, static_cast<std::size_t>(sim::EventKind::LootPicked) + 1> eventsOfKind{};
     bool everySortedAndStamped = true; // every tick's events ascending, and stamped with the tick that made them
     uint32_t dropped = 0;
     float farthestFromCentre = 0.0f; // planar, over every tick and seat
 };
 
 // `ticks` ticks of the mixed scenario through advance, on the proving grounds with the default handling, every seat
-// driven by S1's scripted driver (a fire tap every `firePressEveryTicks`, or none) from the live state.
+// driven by S1's scripted driver (a fire tap every `firePressEveryTicks`, or none) from the live state, under `rules`
+// (M1's test range by default).
 [[nodiscard]] inline MixedScenarioRun driveMixedScenario(sim::Site site, int ticks, uint16_t firePressEveryTicks,
-                                                         uint64_t matchSeed)
+                                                         uint64_t matchSeed, const sim::MatchRules& rules = {},
+                                                         ScenarioSetUp setUp = setUpMixedScenario)
 {
-    sim::Simulation simulation(provingGroundsWorld(), sim::HandlingDef{}, matchSeed);
-    setUpMixedScenario(simulation, site);
+    sim::Simulation simulation(provingGroundsWorld(), sim::HandlingDef{}, matchSeed, rules);
+    setUp(simulation, site);
     std::vector<sim::ScriptedDriver> drivers;
     drivers.reserve(sim::kMaxKarts);
     for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
@@ -200,14 +224,15 @@ struct MixedScenarioReplay {
 // A recorded tape through advance (or, with viaStep, through step and applyQuantization on the even ticks), then
 // quantizeNow and a restore into a second Simulation, on the calling thread, whatever its MXCSR is.
 [[nodiscard]] inline MixedScenarioReplay replayMixedScenario(const InputTape& tape, sim::Site site, uint64_t matchSeed,
-                                                             bool viaStep = false)
+                                                             bool viaStep = false, const sim::MatchRules& rules = {},
+                                                             ScenarioSetUp setUp = setUpMixedScenario)
 {
     const uint32_t entry = mxcsrSettings();
     MixedScenarioReplay result;
-    sim::Simulation simulation(provingGroundsWorld(), sim::HandlingDef{}, matchSeed);
+    sim::Simulation simulation(provingGroundsWorld(), sim::HandlingDef{}, matchSeed, rules);
     result.startedCanonical = sim::hashWorld(simulation.state()) == sim::hashWorld(sim::emptyWorld(matchSeed));
     result.mxcsrKept = mxcsrSettings() == entry;
-    setUpMixedScenario(simulation, site);
+    setUp(simulation, site);
     sim::EventBuffer events;
     for (const KartInputs& inputs : tape) {
         events.clear();
@@ -223,7 +248,7 @@ struct MixedScenarioReplay {
         result.mxcsrKept = result.mxcsrKept && mxcsrSettings() == entry;
     }
     result.q = simulation.quantizeNow();
-    sim::Simulation client(provingGroundsWorld(), sim::HandlingDef{}, matchSeed);
+    sim::Simulation client(provingGroundsWorld(), sim::HandlingDef{}, matchSeed, rules);
     client.restore(result.q);
     result.restoredHash = sim::hashWorld(client.state());
     result.mxcsrKept = result.mxcsrKept && mxcsrSettings() == entry;

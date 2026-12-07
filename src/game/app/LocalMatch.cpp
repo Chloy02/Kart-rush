@@ -19,6 +19,8 @@ namespace kr::game {
 namespace {
 
 constexpr int64_t kUsPerSecond = 1'000'000;
+constexpr uint16_t kArmedFireTicks = 90;     // D14: --armed-karts
+constexpr uint16_t kAutodriveFireTicks = 60; // --autodrive's own taps
 
 // The rules both ends run (D1, D3): the server's and the client's simulations must agree on them.
 [[nodiscard]] sim::MatchRules rulesFor(const LocalMatchConfig& cfg)
@@ -41,12 +43,13 @@ constexpr int64_t kUsPerSecond = 1'000'000;
 }
 
 // Seats 1 .. karts - 1: a server-side scripted kart each (D4), with a fresh driver per seat and per run, herding the
-// open site where the spawn grid is (net/tools/MatchHarness.cpp's scriptedBrain). Before the server's first pump.
-template <typename Server> void addScriptedKarts(Server& server, int karts)
+// open site where the spawn grid is (net/tools/MatchHarness.cpp's scriptedBrain). They never fire, the spec's idle
+// karts, unless armed (D14). Before the server's first pump.
+template <typename Server> void addScriptedKarts(Server& server, int karts, bool armed)
 {
     for (int seat = 1; seat < karts; ++seat) {
         const auto s = static_cast<uint8_t>(seat);
-        server.setSeatBrain(s, [driver = sim::mixedDriverFor(s, sim::Site::Open)](
+        server.setSeatBrain(s, [driver = sim::mixedDriverFor(s, sim::Site::Open, armed ? kArmedFireTicks : 0)](
                                    const sim::WorldState& w, uint8_t brainSeat, sim::Tick planTick) mutable {
             return driver.think(w, brainSeat, planTick);
         });
@@ -75,10 +78,10 @@ LocalMatch::LocalMatch(LocalMatchConfig cfg)
     const core::ScopedSimFpState fpState;
     if (cfg_.virtualTime) {
         server_ = std::make_unique<net::MatchServer>(serverConfig(cfg_), *serverEnd_, clock_);
-        addScriptedKarts(*server_, cfg_.karts);
+        addScriptedKarts(*server_, cfg_.karts, cfg_.armedKarts);
     } else {
         serverThread_ = std::make_unique<net::MatchServerThread>(serverConfig(cfg_), *serverEnd_, clock_);
-        addScriptedKarts(*serverThread_, cfg_.karts);
+        addScriptedKarts(*serverThread_, cfg_.karts, cfg_.armedKarts);
         serverThread_->start();
     }
     // Built here, on the thread that pumps it (M1's contract notes). It takes seat 0, the lowest free one. With
@@ -92,10 +95,10 @@ LocalMatch::LocalMatch(LocalMatchConfig cfg)
                                                               sim::Tick tick) mutable {
             assert(core::simFpStateActive()); // pump() holds the simulation's floating-point state
             if (!cfg_.autodrive) {
-                return localInput_;
+                return fire_.next(localInput_, std::exchange(firePressLatched_, false)); // once per predicted tick
             }
             if (!driver) {
-                driver.emplace(sim::mixedDriverFor(seat, sim::Site::Open));
+                driver.emplace(sim::mixedDriverFor(seat, sim::Site::Open, kAutodriveFireTicks));
             }
             return driver->think(w, seat, tick);
         });
@@ -108,6 +111,8 @@ LocalMatch::~LocalMatch()
 
 void LocalMatch::setLocalInput(sim::InputCmd levels)
 {
+    const bool rose = (levels.buttons & sim::kFireHeld) != 0 && (localInput_.buttons & sim::kFireHeld) == 0;
+    firePressLatched_ = firePressLatched_ || rose;
     localInput_ = levels;
 }
 
@@ -149,6 +154,11 @@ uint64_t LocalMatch::serverOwnerThreadViolations() const
 uint64_t LocalMatch::clientOwnerThreadViolations() const
 {
     return client_->ownerThreadViolations();
+}
+
+const sim::WorldState* LocalMatch::serverState() const
+{
+    return server_ != nullptr ? &server_->state() : nullptr;
 }
 
 } // namespace kr::game

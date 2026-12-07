@@ -19,6 +19,7 @@
 #include "net/transport/LoopbackTransport.hpp"
 #include "sim/SimTypes.hpp"
 #include "sim/WorldState.hpp"
+#include "sim/match/MatchRules.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -48,6 +49,10 @@ struct MatchRunOptions {
     LinkConditions up{75'000, 10'000, 20, 0}, down{75'000, 10'000, 20, 0};
     uint16_t firePressEveryTicks = 120;
     uint64_t seed = 1;
+    // M3: the match's rules, on the server and on every client (D1, D3). With combat on, the standings are judged
+    // kEventAuditHorizonTicks after the match's end, so matchTicks should end at least that long before the run does,
+    // and the run is in virtual time only, where the server's world can be read.
+    sim::MatchRules rules{};
 };
 // Client i's links, in connect order, use the seeds seed x 1000 + 2i (up) and seed x 1000 + 2i + 1 (down): two links
 // with one seed lose the same packets (finding 24).
@@ -74,6 +79,14 @@ struct MatchRunReport {
     size_t pendingEventsHighWater = 0;
     uint64_t ownerThreadViolations = 0; // the server's and every client's
 
+    // M3, with rules.combat on (toJson then writes their keys before budgets_ok): the server's events tallied; the
+    // kinds of weapon its world showed in use; whether every client's confirmed and predicted match blocks give the
+    // server's standings once the match is kEventAuditHorizonTicks over (matchBlocksAgree), which budgetsOk() then
+    // needs; and the clients' wrecks, predicted and cancelled (false wrecks: reported, never gated), summed.
+    bool combat = false, standingsAgree = false;
+    CombatTally combatTally;
+    uint32_t weaponsUsed = 0, predictedWrecks = 0, cancelledWrecks = 0;
+
     // The run's own bookkeeping, beyond the JSON: the number of clients, so that "every client synced" has a count to
     // meet, and the client-direction pairs whose link carried no packet, which a mis-mapped peer id gives and which
     // would otherwise pass the bandwidth gate with a peak of zero. Both are 0 in a report built by hand, which passes.
@@ -82,7 +95,8 @@ struct MatchRunReport {
     // The hard gates: every client synced; no resync, no spurious correction; the events agree; the worst second's
     // bandwidth within kDownKbpsGate and kUpKbpsGate; the replay P95 within kReplayTicksP95Gate; no packet over the
     // limit; no off-thread physics query; no event lost (outbox overflow, the step's buffer, a client's buffer); and
-    // the outbox's pending high water within kOutboxHighWaterGate. Drives --sim-match's exit code.
+    // the outbox's pending high water within kOutboxHighWaterGate; with combat, the standings agree. Drives
+    // --sim-match's exit code.
     [[nodiscard]] bool budgetsOk() const;
     // correctionP95Meters < 0.5 and visibleJumpsPer10s <= 1: reported, never gated (finding 23).
     [[nodiscard]] bool provisionalTargetsMet() const;
@@ -104,6 +118,9 @@ struct MatchClientDetail {
     // The ticks of every replay, corrections and resyncs: their sum is stats.replayedTicks.
     std::vector<uint32_t> replayLengths;
     ClientLinkStats serverSide; // what the server counted for this client's link, found by seat
+    // M3: the distinct KartWrecked and LootPicked events the client's ledger confirmed, and its wrecks (tallyWrecks).
+    uint32_t confirmedWrecks = 0, confirmedPickups = 0;
+    WreckTally wrecks;
 };
 
 struct MatchRunDetail {
@@ -150,6 +167,7 @@ class PeakMeter {
 // The command line of `kartrush --sim-match` (SimMatch.cpp):
 //   --seconds N (180)  --bots N (0)  --clients N (8 - bots)  --rtt-ms N (150)  --jitter-ms N (20, so +-10 each way)
 //   --loss-pct N (2)  --fire-every N (120; 0 never fires)  --realtime  --seed N (1)
+//   --combat (M3's match, ending 3 s before the run; not with --realtime)
 // A bad flag or value gives nullopt and a message in `error`.
 [[nodiscard]] std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_view> args,
                                                                std::string& error);

@@ -3,7 +3,9 @@
 #include "net/tools/SimMatch.hpp"
 
 #include "core/Log.hpp"
+#include "net/tools/MatchAudit.hpp"
 #include "net/tools/MatchHarness.hpp"
+#include "sim/SimTypes.hpp"
 
 #include <charconv>
 #include <cstdint>
@@ -30,6 +32,9 @@ constexpr std::string_view kUsage =
     "  --loss-pct N     packet loss each way, in percent (2)\n"
     "  --fire-every N   each seat taps fire every N ticks (120; 0 never; 15 is the sustained gate's cadence)\n"
     "  --realtime       the server on its own thread and the wall clock, not virtual time\n"
+    "  --combat         M3's match: weapons, loot boxes, wrecks and scores; virtual time only. The match ends 3 s\n"
+    "                   before the run: the clock starts once all are seated, and the standings are judged 2 s\n"
+    "                   after the end\n"
     "  --seed N         the match and link seed (1)\n";
 
 // A whole number, all of the text: no sign other than the integer type allows, no trailing characters.
@@ -71,6 +76,10 @@ template <typename T> [[nodiscard]] bool parseDecimal(std::string_view text, T& 
     return true;
 }
 
+// With --combat the match ends this long before the run: the tick clock starts once every client is seated, a few
+// hundred ms in, and the standings are judged kEventAuditHorizonTicks (2 s) after the end. 1 s covers the first.
+constexpr double kCombatMarginSeconds = 1.0 + static_cast<double>(kEventAuditHorizonTicks) / sim::kTickHz;
+
 } // namespace
 
 std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_view> args, std::string& error)
@@ -79,7 +88,7 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
     int bots = 0, fireEvery = 120;
     std::optional<int> clients;
     uint64_t seed = 1;
-    bool realtime = false;
+    bool realtime = false, combat = false;
 
     const auto fail = [&error](const std::string& message) -> std::optional<MatchRunOptions> {
         error = message;
@@ -94,11 +103,11 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
             value = name.substr(equals + 1);
             name = name.substr(0, equals);
         }
-        if (name == "--realtime") {
+        if (name == "--realtime" || name == "--combat") {
             if (inlineValue) {
-                return fail("--realtime takes no value");
+                return fail(std::string(name) + " takes no value");
             }
-            realtime = true;
+            (name == "--realtime" ? realtime : combat) = true;
             continue;
         }
         const bool known = name == "--seconds" || name == "--bots" || name == "--clients" || name == "--rtt-ms" ||
@@ -159,6 +168,13 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
         return fail("--fire-every must be 0 (never) or 2 to 65535");
     }
 
+    if (combat && realtime) {
+        return fail("--combat runs in virtual time only: not with --realtime");
+    }
+    if (combat && !(seconds > kCombatMarginSeconds)) {
+        return fail("--combat needs --seconds above 3: the match ends 3 s before the run");
+    }
+
     // Half the round trip each way, and half the jitter either side of it; the loss in thousandths.
     const LinkConditions link{static_cast<uint32_t>(rttMs * 500.0 + 0.5), static_cast<uint32_t>(jitterMs * 500.0 + 0.5),
                               static_cast<uint16_t>(lossPct * 10.0 + 0.5), 0};
@@ -171,6 +187,10 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
     o.down = link;
     o.firePressEveryTicks = static_cast<uint16_t>(fireEvery);
     o.seed = seed;
+    if (combat) {
+        o.rules.combat = true;
+        o.rules.matchTicks = static_cast<uint32_t>((seconds - kCombatMarginSeconds) * sim::kTickHz + 0.5);
+    }
     return o;
 }
 

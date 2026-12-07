@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "net/tools/MatchAudit.hpp"
 
+#include "sim/kart/KartState.hpp"
+#include "sim/match/Weapons.hpp"
+#include "sim/world/EntityState.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -122,6 +126,67 @@ AuditResult auditMatch(const AuditInput& in)
         }
     }
     return result;
+}
+
+CombatTally tallyCombat(std::span<const sim::SimEvent> events)
+{
+    CombatTally t;
+    for (const sim::SimEvent& e : events) {
+        if (e.kind == sim::EventKind::KartWrecked) {
+            ++t.deaths;
+            t.kills += e.seatB != sim::kNoSeat ? 1 : 0;
+            t.voidDeaths += e.reserved == static_cast<uint8_t>(sim::DamageCause::Void) ? 1 : 0;
+        } else if (e.kind == sim::EventKind::LootPicked) {
+            ++t.pickups;
+        }
+    }
+    return t;
+}
+
+uint8_t weaponsInUse(const sim::WorldState& w)
+{
+    unsigned used = 0;
+    const auto use = [&used](sim::WeaponKind k) { used |= 1u << static_cast<unsigned>(k); };
+    for (const sim::KartState& k : w.karts) {
+        if (sim::stingerFiring(k)) {
+            use(sim::WeaponKind::Stinger);
+        }
+        if (sim::spikeActive(k)) {
+            use(sim::WeaponKind::SpikeRing);
+        }
+    }
+    for (uint32_t i = 0; i < w.entityCount && i < w.entities.size(); ++i) {
+        if (w.entities[i].kind == sim::EntityKind::Rocket) {
+            use(sim::WeaponKind::TriRockets);
+        } else if (w.entities[i].kind == sim::EntityKind::Mine) {
+            use(sim::WeaponKind::PocketMines);
+        }
+    }
+    return static_cast<uint8_t>(used);
+}
+
+void tallyWrecks(std::span<const LedgerAction> actions, WreckTally& into)
+{
+    for (size_t i = 0; i < actions.size(); ++i) {
+        const LedgerAction& a = actions[i];
+        if (a.event.kind != sim::EventKind::KartWrecked) {
+            continue;
+        }
+        const bool serverFirst = i + 1 < actions.size() && actions[i + 1].kind == LedgerActionKind::Confirm &&
+                                 actions[i + 1].event == a.event;
+        into.predicted += a.kind == LedgerActionKind::Play && !serverFirst ? 1 : 0;
+        into.cancelled += a.kind == LedgerActionKind::Cancel ? 1 : 0;
+    }
+}
+
+bool matchBlocksAgree(const sim::MatchState& a, const sim::MatchState& b, sim::Tick tick)
+{
+    for (int box = 0; box < sim::kMaxLootBoxes; ++box) {
+        if (sim::lootReady(a, box, tick) != sim::lootReady(b, box, tick)) {
+            return false;
+        }
+    }
+    return a.seats == b.seats;
 }
 
 } // namespace kr::net

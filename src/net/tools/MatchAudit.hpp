@@ -8,12 +8,16 @@
 // ones.
 #pragma once
 
+#include "net/client/EventLedger.hpp"
 #include "net/client/PredictedClient.hpp"
 #include "net/server/MatchServer.hpp"
 #include "sim/Events.hpp"
 #include "sim/SimTypes.hpp"
+#include "sim/WorldState.hpp"
+#include "sim/match/MatchState.hpp"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace kr::net {
@@ -75,5 +79,30 @@ struct AuditResult {
 //   Events agree. For every client, the confirmed events with a tick at or before endTick - 120 are exactly the
 //   server's events with a tick at or before it.
 [[nodiscard]] AuditResult auditMatch(const AuditInput& in);
+
+// ---- M3: the combat figures (Task 13) ----
+
+// What a match's events show: every KartWrecked is a death, a credited one (seatB a seat) a kill, a DamageCause::Void
+// one a void death; every LootPicked is a pickup.
+struct CombatTally {
+    uint32_t kills = 0, deaths = 0, voidDeaths = 0, pickups = 0;
+};
+[[nodiscard]] CombatTally tallyCombat(std::span<const sim::SimEvent> events);
+
+// The weapons in use in a world, bit k for WeaponKind k: a Stinger firing, a Spike Ring on, a rocket or a mine in it.
+[[nodiscard]] uint8_t weaponsInUse(const sim::WorldState& w);
+
+// A client's wrecks, from its ledger's actions, added to `into`. Predicted: a KartWrecked played before the server
+// confirmed it, which is every Play but one followed at once by its own Confirm (how the ledger plays an event the
+// server told it of first). Cancelled: one faded out, a false wreck.
+struct WreckTally {
+    uint32_t predicted = 0, cancelled = 0;
+};
+void tallyWrecks(std::span<const LedgerAction> actions, WreckTally& into);
+
+// Two match blocks give the same standings at `tick`, a tick at or after both of theirs: every seat's score, deaths
+// and respawn point, and every box's readiness at `tick`. Readiness, not the ready tick: a box that became ready
+// between the two states' ticks is written 0 in the later one only (review minor 1).
+[[nodiscard]] bool matchBlocksAgree(const sim::MatchState& a, const sim::MatchState& b, sim::Tick tick);
 
 } // namespace kr::net

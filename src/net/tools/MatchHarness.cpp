@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -103,9 +104,12 @@ struct ClientRun {
         replayPass = 0;
         replayCount = 0;
     }
+    WreckTally wrecks;
+
     // The next pump clears the previous one's ledger actions, so they are read after every pump.
     void harvestConfirmed()
     {
+        tallyWrecks(client->ledger().actions(), wrecks);
         for (const LedgerAction& action : client->ledger().actions()) {
             if (action.kind == LedgerActionKind::Confirm) {
                 audit.confirmed.push_back(action.event);
@@ -129,13 +133,16 @@ struct ServerFigures {
     // 1 is no cadence: a press with no release before the next (ScriptedDriver).
     const bool fireOk = o.firePressEveryTicks != 1;
     const bool secondsOk = o.seconds > 0 && o.seconds <= 86'400;
-    return seatsOk && fireOk && secondsOk;
+    // A combat run reads the server's world for its standings, which a real-time server keeps on its own thread.
+    const bool modeOk = !(o.rules.combat && o.realtime);
+    return seatsOk && fireOk && secondsOk && modeOk;
 }
 
-[[nodiscard]] size_t distinctCount(std::vector<sim::SimEvent> events)
+[[nodiscard]] std::vector<sim::SimEvent> distinctEvents(std::vector<sim::SimEvent> events)
 {
     std::sort(events.begin(), events.end());
-    return static_cast<size_t>(std::unique(events.begin(), events.end()) - events.begin());
+    events.erase(std::unique(events.begin(), events.end()), events.end());
+    return events;
 }
 
 // One run's moving parts: the hub with the server's end and the clients', the logs of every side, and the figures taken
@@ -155,7 +162,9 @@ class MatchRig {
             c->down.seed = o.seed * 1000 + 2 * static_cast<uint64_t>(i) + 1;
             c->end = hub_.connect(c->up, c->down);
             c->serverPeer = static_cast<PeerId>(i + 1);
-            c->client = std::make_unique<PredictedClient>(ClientConfig{}, *c->end, clock,
+            ClientConfig clientConfig;
+            clientConfig.rules = o.rules;
+            c->client = std::make_unique<PredictedClient>(clientConfig, *c->end, clock,
                                                           scriptedLocalInput(o.firePressEveryTicks));
             ClientRun* run = c.get();
             run->client->setTickLog([run](const TickLogEntry& entry) { run->noteTick(entry); });
@@ -175,6 +184,7 @@ class MatchRig {
         cfg.matchSeed = o_.seed;
         cfg.maxSeats = static_cast<uint8_t>(kMaxSeats);
         cfg.expectedSeats = static_cast<uint8_t>(o_.clients + o_.serverSeats);
+        cfg.rules = o_.rules;
         return cfg;
     }
 
@@ -192,6 +202,7 @@ class MatchRig {
             // Only the virtual-mode server is read from here: the real-time one is the thread's, and not for this one.
             if constexpr (std::is_same_v<Server, MatchServer>) {
                 noteDistancesFromCentre(server.state());
+                weaponsUsed_ |= weaponsInUse(server.state());
             }
         });
     }
@@ -248,6 +259,13 @@ class MatchRig {
         }
         const size_t serverEventCount = audit.serverEvents.size();
 
+        // M3: the standings are judged once the match has been over for the events' delivery horizon (2 s), on the
+        // server's world, which only a virtual-mode run has (runnable() refuses a real-time combat run).
+        r.combat = o_.rules.combat;
+        const sim::Tick serverTick = server.finalState ? server.finalState->tick : 0;
+        r.standingsAgree = r.combat && server.finalState &&
+                           int64_t{serverTick} >= int64_t{o_.rules.matchTicks} + int64_t{kEventAuditHorizonTicks};
+
         std::vector<float> correctionMeters;
         std::vector<float> replayLengths;
         std::vector<MatchClientDetail> details;
@@ -292,7 +310,20 @@ class MatchRig {
             d.stats = stats;
             d.visibleJumps = jumps;
             d.replayLengths = c->replayLengths;
-            d.confirmedEvents = distinctCount(c->audit.confirmed);
+            const std::vector<sim::SimEvent> confirmed = distinctEvents(c->audit.confirmed);
+            d.confirmedEvents = confirmed.size();
+            const CombatTally seen = tallyCombat(confirmed);
+            d.confirmedWrecks = seen.deaths;
+            d.confirmedPickups = seen.pickups;
+            d.wrecks = c->wrecks;
+            r.predictedWrecks += c->wrecks.predicted;
+            r.cancelledWrecks += c->wrecks.cancelled;
+            if (r.standingsAgree) {
+                // A tick at or after both states of each comparison: the server's last, or the client's prediction.
+                const sim::Tick at = std::max(serverTick, client.predicted().tick);
+                r.standingsAgree = matchBlocksAgree(server.finalState->match, client.confirmedMatch(), at) &&
+                                   matchBlocksAgree(server.finalState->match, client.predicted().match, at);
+            }
             // The server counts a client's link by its seat, in seat order, and has none for a brain.
             const auto serverSide = std::find_if(server.links.begin(), server.links.end(),
                                                  [seat](const ClientLinkStats& s) { return s.seat == seat; });
@@ -313,6 +344,10 @@ class MatchRig {
         r.correctionP95Meters = percentile95(correctionMeters);
         r.replayTicksP95 = percentile95(replayLengths);
         r.visibleJumpsPer10s = jumpsPer10s(mostJumps, server.ticks);
+        if (r.combat) {
+            r.combatTally = tallyCombat(audit.serverEvents);
+            r.weaponsUsed = static_cast<uint32_t>(std::popcount(weaponsUsed_));
+        }
 
         if (detail != nullptr) {
             detail->serverPumps = serverPumps;
@@ -351,6 +386,7 @@ class MatchRig {
     // Written by the observer: on the server's thread in real-time mode, so read only after its stop().
     Capture capture_;
     float farthestFromCentreM_ = 0;
+    uint8_t weaponsUsed_ = 0; // weaponsInUse of every tick of a virtual-mode server
 };
 
 // Virtual time: this thread advances the clock and pumps the server and every client every kVirtualPumpStepUs.
@@ -528,7 +564,7 @@ bool MatchRunReport::budgetsOk() const
            eventsAgree && downKbpsPeak <= kDownKbpsGate && upKbpsPeak <= kUpKbpsGate &&
            replayTicksP95 <= kReplayTicksP95Gate && oversizePackets == 0 && ownerThreadViolations == 0 &&
            eventOverflow == 0 && eventsDropped == 0 &&
-           pendingEventsHighWater <= static_cast<size_t>(kOutboxHighWaterGate);
+           pendingEventsHighWater <= static_cast<size_t>(kOutboxHighWaterGate) && (!combat || standingsAgree);
 }
 
 bool MatchRunReport::provisionalTargetsMet() const
@@ -561,6 +597,20 @@ std::string MatchRunReport::toJson() const
     j.integer("skipped_snapshots", skippedSnapshots);
     j.integer("pending_events_high_water", pendingEventsHighWater);
     j.integer("owner_thread_violations", ownerThreadViolations);
+    if (combat) {
+        j.integer("kills", combatTally.kills);
+        j.integer("deaths", combatTally.deaths);
+        j.integer("void_deaths", combatTally.voidDeaths);
+        j.integer("pickups", combatTally.pickups);
+        j.integer("weapons_used", weaponsUsed);
+        j.boolean("standings_agree", standingsAgree);
+        j.integer("predicted_wrecks", predictedWrecks);
+        j.integer("false_wrecks", cancelledWrecks);
+        j.fixed("false_wreck_rate",
+                predictedWrecks == 0 ? 0.0
+                                     : static_cast<double>(cancelledWrecks) / static_cast<double>(predictedWrecks),
+                4);
+    }
     j.boolean("budgets_ok", budgetsOk());
     j.boolean("provisional_targets_met", provisionalTargetsMet());
     return j.finish();
@@ -569,8 +619,9 @@ std::string MatchRunReport::toJson() const
 MatchRunReport runLoopbackMatch(const MatchRunOptions& o, MatchRunDetail* detail)
 {
     if (!runnable(o)) {
-        KR_LOG_ERROR("match harness: cannot run %d clients and %d server seats for %g s with a fire cadence of %u",
-                     o.clients, o.serverSeats, o.seconds, static_cast<unsigned>(o.firePressEveryTicks));
+        KR_LOG_ERROR("match harness: cannot run %d clients and %d server seats for %g s with a fire cadence of %u%s",
+                     o.clients, o.serverSeats, o.seconds, static_cast<unsigned>(o.firePressEveryTicks),
+                     o.rules.combat && o.realtime ? ", combat in real time" : "");
         return {};
     }
     // This thread runs simulation code (the clients in both modes, the server in virtual mode): its own sim state.

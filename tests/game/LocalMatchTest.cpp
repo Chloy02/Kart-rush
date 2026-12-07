@@ -4,27 +4,45 @@
 // Practice's local match in virtual time (--fixed-step): the server pumped inline on this thread, one tick per frame.
 // The real-time half, with the server on its own thread, is LocalMatchRealtimeTest.cpp. Also the skeleton's keyboard
 // path into the match: the keys to levels and actions (the placeholder that Task 2 completes), Input's virtual keys,
-// and the script commands that press them.
+// and the script commands that press them. And M3's combat match (Task 12): fire through FireEdges, the armed karts,
+// the end, and the practice screen's pure parts (game/practice): the phases, each cue's effect, the camera's seat and
+// the match HUD's model.
 #include "game/app/LocalMatch.hpp"
 
 #include "core/FpEnv.hpp"
+#include "core/Pose.hpp"
 #include "core/Vec3.hpp"
 #include "game/app/Automation.hpp"
 #include "game/app/Input.hpp"
 #include "game/app/InputMap.hpp"
 #include "game/app/LaunchOptions.hpp"
+#include "game/app/MatchFeed.hpp"
+#include "game/audio/Synth.hpp"
+#include "game/render/Particles.hpp"
+#include "game/render/RenderList.hpp"
+#include "game/screens/PracticeScreen.hpp"
+#include "game/ui/Hud.hpp"
+#include "net/client/EventLedger.hpp"
 #include "net/client/PredictedClient.hpp"
+#include "sim/Events.hpp"
 #include "sim/SimTypes.hpp"
+#include "sim/WorldState.hpp"
 #include "sim/kart/KartState.hpp"
+#include "sim/match/MatchRules.hpp"
+#include "sim/match/MatchState.hpp"
+#include "sim/match/Standings.hpp"
+#include "sim/match/Weapons.hpp"
 #include "sim/world/ArenaDef.hpp"
 #include "sim/world/ProvingGrounds.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <doctest/doctest.h>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -349,3 +367,309 @@ TEST_CASE("the keyboard path: press, release, tap and wait-synced in a script")
     }
 }
 } // TEST_SUITE("game/local-match")
+
+TEST_SUITE("game/local-match") {
+// Seat 0's rockets that the ledger played over `frames` pumps.
+int ownLaunches(LocalMatch& match, int frames)
+{
+    int launches = 0;
+    for (int i = 0; i < frames; ++i) {
+        match.pump();
+        for (const kr::net::LedgerAction& a : match.client().ledger().actions()) {
+            launches += a.kind == kr::net::LedgerActionKind::Play &&
+                                a.event.kind == kr::sim::EventKind::EntitySpawned && a.event.seatA == 0
+                            ? 1
+                            : 0;
+        }
+    }
+    return launches;
+}
+
+TEST_CASE("fire from the keyboard goes through FireEdges (D24): a hold fires once, and a tap that is down and up "
+          "again between two pumps still fires")
+{
+    LocalMatchConfig cfg = virtualMatch(1);
+    cfg.combat = false; // M1's test range: every fire press launches a test rocket (D1), which the ledger plays
+    LocalMatch match(cfg);
+    pump(match, 60);
+    REQUIRE(match.client().synced());
+    const InputCmd fire = kr::game::mapDrive(holding({Key::Space}));
+    REQUIRE(fire.buttons == kr::sim::kFireHeld); // a level: the press is FireEdges' to make
+
+    match.setLocalInput(fire);
+    CHECK(ownLaunches(match, 30) == 1);
+    match.setLocalInput({});
+    CHECK(ownLaunches(match, 30) == 0);
+    match.setLocalInput(fire);
+    match.setLocalInput({}); // up again before the next tick: the latch keeps the press
+    CHECK(ownLaunches(match, 30) == 1);
+}
+
+TEST_CASE("combat is on by default (D1), with --match-seconds and --armed-karts from the launch options")
+{
+    CHECK(LocalMatchConfig{}.combat);
+    kr::game::LaunchOptions options;
+    LocalMatchConfig cfg = kr::game::matchConfigFrom(options);
+    CHECK(cfg.combat);
+    CHECK(cfg.matchSeconds == 180);
+    CHECK_FALSE(cfg.armedKarts);
+    options.matchSeconds = 30;
+    options.armedKarts = true;
+    cfg = kr::game::matchConfigFrom(options);
+    CHECK(cfg.matchSeconds == 30);
+    CHECK(cfg.armedKarts);
+
+    LocalMatch match(virtualMatch(1));
+    CHECK(match.client().rules().combat);
+    CHECK(match.client().rules().matchTicks == 180 * kr::sim::kTickHz);
+}
+
+TEST_CASE("combat, virtual time: a 20 s match with armed karts ends with matchOver on the client, its confirmed "
+          "standings equal the server's, and wrecks and respawns are confirmed")
+{
+    LocalMatchConfig cfg = virtualMatch(8);
+    cfg.matchSeconds = 20;
+    cfg.armedKarts = true;
+    cfg.autodrive = true; // seat 0 taps fire every 60 ticks
+    LocalMatch match(cfg);
+    const kr::net::PredictedClient& client = match.client();
+    kr::game::MatchFeed feed;
+    int frames = 0, wrecks = 0, pickups = 0, respawns = 0;
+    const auto frame = [&] {
+        match.pump();
+        ++frames;
+        for (const kr::net::LedgerAction& a : client.ledger().actions()) {
+            if (a.kind == kr::net::LedgerActionKind::Confirm) {
+                wrecks += a.event.kind == kr::sim::EventKind::KartWrecked ? 1 : 0;
+                pickups += a.event.kind == kr::sim::EventKind::LootPicked ? 1 : 0;
+            }
+        }
+        feed.update(client.predictedTick(), client.ledger().actions(), client.predicted(), 0, 1.0f / 60.0f);
+        for (const kr::game::FeedCue& cue : feed.cues()) {
+            respawns += cue.kind == kr::game::CueKind::Respawn ? 1 : 0;
+        }
+    };
+    while (frames < 1500 && !kr::sim::matchOver(client.predicted(), client.rules())) {
+        frame();
+    }
+    REQUIRE(kr::sim::matchOver(client.predicted(), client.rules()));
+    for (int i = 0; i < 120; ++i) { // 2 s more: the last snapshots arrive, and nothing scores after the end
+        frame();
+    }
+    const kr::sim::WorldState* server = match.serverState();
+    REQUIRE(server != nullptr);
+    CHECK(client.confirmedMatch().seats == server->match.seats);
+    const std::vector<kr::sim::StandingRow> ours =
+        kr::sim::standings(client.confirmedMatch(), client.predicted().karts);
+    const std::vector<kr::sim::StandingRow> theirs = kr::sim::standings(server->match, server->karts);
+    REQUIRE(ours.size() == 8);
+    REQUIRE(ours.size() == theirs.size());
+    for (size_t i = 0; i < ours.size(); ++i) {
+        CAPTURE(i);
+        CHECK(ours[i].seat == theirs[i].seat);
+        CHECK(ours[i].rank == theirs[i].rank);
+        CHECK(ours[i].score == theirs[i].score);
+        CHECK(ours[i].deaths == theirs[i].deaths);
+    }
+    // Deterministic: 2 wrecks, 8 pickups and 2 respawns in 1,317 frames (dev, 2026-12-07). Gated at 1 each.
+    MESSAGE("confirmed wrecks ", wrecks, ", pickups ", pickups, ", respawns ", respawns, " in ", frames, " frames");
+    CHECK(pickups >= 1);
+    CHECK(wrecks >= 1);
+    CHECK(respawns >= 1);
+}
+} // TEST_SUITE("game/local-match")
+
+namespace {
+
+using kr::game::CueKind;
+using kr::game::MatchPhase;
+using kr::sim::WorldState;
+
+// Karts 0 to 2 in the match at full health, on a line along x; the rest empty.
+WorldState threeKarts(kr::sim::Tick tick)
+{
+    WorldState w = kr::sim::emptyWorld(1);
+    w.tick = tick;
+    for (uint8_t s = 0; s < 3; ++s) {
+        kr::sim::placeKart(w.karts[s], kr::sim::HandlingDef{},
+                           kr::core::Vec3{10.0f * static_cast<float>(s), 0.6f, 0.0f}, 0.0f, 0.0f);
+    }
+    return w;
+}
+
+kr::sim::MatchRules combatRules(uint32_t matchTicks)
+{
+    kr::sim::MatchRules rules;
+    rules.combat = true;
+    rules.matchTicks = matchTicks;
+    return rules;
+}
+
+std::array<kr::game::SeatPose, kr::sim::kMaxKarts> drawnOf(const WorldState& w)
+{
+    std::array<kr::game::SeatPose, kr::sim::kMaxKarts> drawn{};
+    for (size_t s = 0; s < drawn.size(); ++s) {
+        // Half a metre behind the predicted place, as a kart drawn a tick behind is.
+        drawn[s] = {w.karts[s].active != 0, {w.karts[s].position - kr::core::Vec3{0.0f, 0.0f, 0.5f}, {}}};
+    }
+    return drawn;
+}
+
+} // namespace
+
+TEST_SUITE("game/practice") {
+TEST_CASE("the match's phases (D13): play until matchTicks, then the winner for 3 s, then the results; with combat "
+          "off, always play")
+{
+    const kr::sim::MatchRules rules = combatRules(1200);
+    WorldState w = kr::sim::emptyWorld(1);
+    const std::vector<std::pair<kr::sim::Tick, MatchPhase>> cases{
+        {0, MatchPhase::Playing},  {1199, MatchPhase::Playing}, {1200, MatchPhase::Ended},
+        {1379, MatchPhase::Ended}, {1380, MatchPhase::Results}, {9000, MatchPhase::Results},
+    };
+    for (const auto& [tick, phase] : cases) {
+        CAPTURE(tick);
+        w.tick = tick;
+        CHECK(kr::game::matchPhase(w, rules) == phase);
+    }
+    kr::sim::MatchRules off = rules;
+    off.combat = false;
+    CHECK(kr::game::matchPhase(w, off) == MatchPhase::Playing);
+}
+
+TEST_CASE("each cue's particles and sound")
+{
+    using kr::game::Burst;
+    using kr::game::SfxId;
+    struct Want {
+        CueKind kind;
+        std::optional<Burst> burst;
+        std::optional<SfxId> sound;
+    };
+    const std::vector<Want> table{
+        {CueKind::Explosion, Burst::Explosion, SfxId::Explosion},
+        {CueKind::MineBlast, Burst::MineBlast, SfxId::MineBlast},
+        {CueKind::Wreck, Burst::Wreck, SfxId::Wreck},
+        {CueKind::Pickup, Burst::Pickup, SfxId::Pickup},
+        {CueKind::HitSpark, Burst::HitSpark, SfxId::Hit},
+        {CueKind::Tracer, std::nullopt, SfxId::StingerRound}, // drawn as a tracer
+        {CueKind::Respawn, Burst::Respawn, SfxId::Respawn},
+        {CueKind::SpikeOn, Burst::SpikeOn, SfxId::SpikeOn},
+        {CueKind::Fade, std::nullopt, std::nullopt}, // fades its event's bursts instead
+        {CueKind::Launch, std::nullopt, SfxId::RocketLaunch},
+        {CueKind::Drop, std::nullopt, SfxId::MineDrop},
+    };
+    for (const Want& want : table) {
+        CAPTURE(static_cast<int>(want.kind));
+        const kr::game::CueEffect effect = kr::game::cueEffect(want.kind);
+        CHECK(effect.burst == want.burst);
+        CHECK(effect.sound == want.sound);
+    }
+}
+
+TEST_CASE("a burst's seed comes from its event, so the Cancel's Fade finds the Play's burst and no other")
+{
+    const kr::sim::SimEvent wreck{100, kr::sim::EventKind::KartWrecked, 3, 0, 2, 0};
+    kr::sim::SimEvent other = wreck;
+    other.seatA = 4;
+    CHECK(kr::game::eventSeed(wreck) == kr::game::eventSeed(kr::sim::SimEvent{wreck}));
+    CHECK(kr::game::eventSeed(wreck) != kr::game::eventSeed(other));
+
+    kr::game::ParticleSystem particles;
+    particles.emit(kr::game::Burst::Wreck, {}, kr::game::eventSeed(wreck));
+    particles.emit(kr::game::Burst::Wreck, {}, kr::game::eventSeed(other));
+    particles.fade(kr::game::eventSeed(wreck));
+    particles.update(0.25f);
+    REQUIRE_FALSE(particles.particles().empty());
+    for (const kr::game::Particle& p : particles.particles()) {
+        CHECK(p.seed == kr::game::eventSeed(other));
+    }
+}
+
+TEST_CASE("the camera follows you, your confirmed killer while you are wrecked, and the winner once the match is over")
+{
+    using kr::game::cameraSeat;
+    const std::vector<kr::sim::StandingRow> rows{{5, 1, 4, 0}, {0, 2, 2, 1}};
+    CHECK(cameraSeat(MatchPhase::Playing, 0, std::nullopt, rows) == 0);
+    CHECK(cameraSeat(MatchPhase::Playing, 0, uint8_t{3}, rows) == 3);
+    CHECK(cameraSeat(MatchPhase::Ended, 0, uint8_t{3}, rows) == 5);
+    CHECK(cameraSeat(MatchPhase::Results, 0, std::nullopt, rows) == 5);
+    CHECK(cameraSeat(MatchPhase::Ended, 0, std::nullopt, {}) == 0);
+}
+
+TEST_CASE("the match HUD's model: yours from the predicted state, the standings from the confirmed block, the rest "
+          "from the feed")
+{
+    const kr::sim::MatchRules rules = combatRules(1200);
+    WorldState w = threeKarts(600);
+    kr::sim::KartState& own = w.karts[0];
+    own.health = 64;
+    own.weapon = static_cast<uint8_t>(kr::sim::WeaponKind::TriRockets);
+    own.ammo = 2;
+    own.weaponCooldown = 7;
+    w.karts[2].health = 20;
+    kr::sim::MatchState confirmed{};
+    confirmed.seats[1].score = 3;
+    confirmed.seats[0].score = 1;
+    w.match.seats[0].score = 9; // the predicted block's: the HUD must not read it
+
+    // You wrecked kart 3 with rockets, confirmed.
+    kr::game::MatchFeed feed;
+    const std::vector<kr::net::LedgerAction> actions{
+        {kr::net::LedgerActionKind::Confirm, {590, kr::sim::EventKind::KartWrecked, 2, 0, 2, 0}}};
+    feed.update(600, actions, w, 0, 1.0f / 60.0f);
+
+    const auto drawn = drawnOf(w);
+    kr::game::HudModel m = kr::game::matchHud(w, confirmed, rules, 0, feed, drawn);
+    CHECK(m.match);
+    CHECK(m.ownSeat == 0);
+    CHECK(m.health == 64);
+    CHECK(m.ticksLeft == 600);
+    REQUIRE(m.standings.size() == 3);
+    CHECK(m.standings[0].seat == 1);
+    CHECK(m.standings[0].score == 3);
+    CHECK(m.standings[1].seat == 0);
+    CHECK(m.standings[1].score == 1);
+    CHECK(m.weapon == kr::sim::WeaponKind::TriRockets);
+    CHECK(m.ammo == 2);
+    CHECK(m.weaponCooldown == 7);
+    REQUIRE(m.killFeed.size() == 1);
+    CHECK(m.killFeed[0] == "YOU \xC2\xB7 ROCKETS \xC2\xB7 KART 3");
+    CHECK(m.banner.empty());
+    REQUIRE(m.tags.size() == 2); // every other kart in the match, at its drawn place
+    CHECK(m.tags[0].seat == 1);
+    CHECK(m.tags[1].seat == 2);
+    CHECK(m.tags[1].health == 20);
+    CHECK(m.tags[1].position.z == drawn[2].pose.position.z);
+    CHECK_FALSE(m.wrecked);
+    CHECK_FALSE(m.results);
+
+    // Wrecked by kart 2, confirmed: the middle message and the killer.
+    own.life = kr::sim::LifeState::Wrecked;
+    own.health = 0;
+    own.respawnTicks = 90;
+    const std::vector<kr::net::LedgerAction> killed{
+        {kr::net::LedgerActionKind::Confirm, {605, kr::sim::EventKind::KartWrecked, 0, 1, 1, 0}}};
+    w.tick = 610;
+    feed.update(610, killed, w, 0, 1.0f / 60.0f);
+    m = kr::game::matchHud(w, confirmed, rules, 0, feed, drawn);
+    CHECK(m.wrecked);
+    CHECK(m.killer == std::optional<uint8_t>{1});
+    CHECK(m.respawnTicks == 90);
+
+    // The end: no time left, the winner's banner and no wreck message; the results 3 s later.
+    w.tick = 1200;
+    m = kr::game::matchHud(w, confirmed, rules, 0, feed, drawn);
+    CHECK(m.ticksLeft == 0);
+    CHECK(m.banner == "KART 2 WINS");
+    CHECK_FALSE(m.wrecked);
+    CHECK_FALSE(m.results);
+    w.tick = 1380;
+    m = kr::game::matchHud(w, confirmed, rules, 0, feed, drawn);
+    CHECK(m.results);
+    confirmed.seats[0].score = 5;
+    CHECK(kr::game::matchHud(w, confirmed, rules, 0, feed, drawn).banner == "YOU WIN");
+    confirmed.seats[1].score = 5; // the same score and deaths: a shared first place
+    CHECK(kr::game::matchHud(w, confirmed, rules, 0, feed, drawn).banner == "DRAW");
+}
+} // TEST_SUITE("game/practice")

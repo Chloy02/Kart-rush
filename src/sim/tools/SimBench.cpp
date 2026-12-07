@@ -9,14 +9,17 @@
 // cap, and ADR-004 the replay at 3,000 us; scripts/bench-sim.sh gates the median of three runs against them. The
 // timings are valid only on a quiet machine, pinned to one core.
 //
-// Usage: --bench-sim [--site open|deck] [--entities 20|64] [--stress] [--ticks N] [--replays N] [--smoke] [--phases]
-// With no selection it runs all five rows: open/20, deck/20, open/64, deck/64, and deck/64-stress (S1's 64 bouncers
-// past the caps, reported only). --site and --entities select among the first four, and --stress selects the stress
-// row alone. --smoke runs 30 ticks and 3 replays with the timings suppressed; --phases adds each phase's share, which
-// needs a build with the CMake option KR_SIM_PHASE_TIMERS.
+// Usage: --bench-sim [--site open|deck] [--entities 20|64] [--stress] [--combat] [--ticks N] [--replays N] [--smoke]
+//        [--phases]
+// With no selection it runs all six rows: open/20, deck/20, open/64, deck/64, deck/64-stress (S1's 64 bouncers past the
+// caps, reported only), and open/combat (M3, reported only: the eight karts in a combat match that never ends, taking
+// boxes and tapping fire every 15 ticks, with the Stinger's line-of-sight casts). --site and --entities select among
+// the first four, --stress selects the stress row alone and --combat the combat row alone. --smoke runs 30 ticks and 3
+// replays with the timings suppressed; --phases adds each phase's share, which needs a build with the CMake option
+// KR_SIM_PHASE_TIMERS.
 //
-// Exit status: 0 when every row ran and every row but the stress one ended with all its entities live, 1 when one did
-// not, 2 for a usage error (nothing runs).
+// Exit status: 0 when every row ran and every row but the stress and combat ones ended with all its entities live, 1
+// when one did not, 2 for a usage error (nothing runs).
 #include "core/Log.hpp"
 #include "core/Version.hpp"
 #include "sim/Events.hpp"
@@ -25,6 +28,7 @@
 #include "sim/Simulation.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
+#include "sim/match/MatchRules.hpp"
 #include "sim/tools/HeadlessTools.hpp"
 #include "sim/tools/MixedScenario.hpp"
 #include "sim/tools/ScriptedDriver.hpp"
@@ -41,6 +45,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -77,17 +82,21 @@ struct Row {
     std::string_view name;
     Site site;
     int entities;
-    bool stress;
+    bool stress, combat = false;
 };
 
-// The four gated rows and the stress row. The 64 rows are the cap case: 32 bouncers, 24 mines and 8 turrets (Task 15).
-constexpr std::array<Row, 5> kRows{{
+// The four gated rows, the stress row and the combat row. The 64 rows are the cap case: 32 bouncers, 24 mines and 8
+// turrets (Task 15). The combat row has no M1 test entities: its rockets and mines are the karts' own.
+constexpr std::array<Row, 6> kRows{{
     {"open/20", Site::Open, 20, false},
     {"deck/20", Site::Deck, 20, false},
     {"open/64", Site::Open, 64, false},
     {"deck/64", Site::Deck, 64, false},
     {"deck/64-stress", Site::Deck, 64, true},
+    {"open/combat", Site::Open, 0, false, true},
 }};
+// The combat row's fire cadence: the sustained bandwidth gate's (kGatedFireCadenceTicks, which is net's).
+constexpr uint16_t kCombatFireEveryTicks = 15;
 
 #ifdef KR_SIM_PHASE_TIMERS
 // Step.cpp's parts, in the order of its enum Part: phases 1-2, 3, 4, 5 and 6, the events' sort, and the whole of
@@ -99,7 +108,7 @@ constexpr std::array<std::string_view, 7> kPhaseNames{"drive",  "sweep", "contac
 struct Options {
     std::optional<Site> site;
     std::optional<int> entities;
-    bool stress = false;
+    bool stress = false, combat = false;
     std::optional<int> ticks, replays;
     bool smoke = false;
     bool phases = false;
@@ -108,7 +117,7 @@ struct Options {
 [[nodiscard]] bool usageError(const char* what, std::string_view arg)
 {
     KR_LOG_ERROR("--bench-sim: %s '%.*s' (usage: --bench-sim [--site open|deck] [--entities 20|64] [--stress] "
-                 "[--ticks N] [--replays N] [--smoke] [--phases])",
+                 "[--combat] [--ticks N] [--replays N] [--smoke] [--phases])",
                  what, static_cast<int>(arg.size()), arg.data());
     return false;
 }
@@ -136,6 +145,8 @@ struct Options {
             o.smoke = true;
         } else if (arg == "--stress") {
             o.stress = true;
+        } else if (arg == "--combat") {
+            o.combat = true;
         } else if (arg == "--phases") {
             o.phases = true;
         } else if (arg == "--site") {
@@ -168,14 +179,14 @@ struct Options {
     return true;
 }
 
-// The rows the options select: with --stress the stress row, with --site or --entities the gated rows that match, and
-// with no selection all five.
+// The rows the options select: with --stress the stress row, with --combat the combat row, with --site or --entities
+// the gated rows that match, and with no selection all six.
 [[nodiscard]] std::vector<Row> selectRows(const Options& o)
 {
-    const bool anySelection = o.stress || o.site || o.entities;
+    const bool anySelection = o.stress || o.combat || o.site || o.entities;
     std::vector<Row> rows;
     for (const Row& row : kRows) {
-        const bool kindMatches = !anySelection || row.stress == o.stress;
+        const bool kindMatches = !anySelection || (row.stress == o.stress && row.combat == o.combat);
         if (kindMatches && (!o.site || row.site == *o.site) && (!o.entities || row.entities == *o.entities)) {
             rows.push_back(row);
         }
@@ -279,7 +290,10 @@ using SeatInputs = std::array<InputCmd, kMaxKarts>;
                                int ticks, int replays, bool phases)
 {
     const HandlingDef handling;
-    Simulation simulation(world, handling);
+    MatchRules rules;
+    rules.combat = row.combat;
+    rules.matchTicks = std::numeric_limits<uint32_t>::max(); // a combat match that outlasts the bench
+    Simulation simulation(world, handling, 1, rules);
     MixedScenarioOptions scenario;
     scenario.site = row.site;
     scenario.entities = row.entities;
@@ -287,11 +301,11 @@ using SeatInputs = std::array<InputCmd, kMaxKarts>;
     setupMixedScenario(simulation.state(), handling, scenario);
     BouncerRefill refill(simulation.state());
 
-    // Fire stays off: a rocket would evict the scenario's bouncers from their owners' caps.
+    // Fire stays off but in the combat row: a rocket would evict the scenario's bouncers from their owners' caps.
     std::vector<ScriptedDriver> drivers;
     drivers.reserve(kMaxKarts);
     for (uint8_t seat = 0; seat < kMaxKarts; ++seat) {
-        drivers.push_back(mixedDriverFor(seat, row.site));
+        drivers.push_back(mixedDriverFor(seat, row.site, row.combat ? kCombatFireEveryTicks : 0));
     }
     EventBuffer events;
     SeatInputs inputs{};
@@ -459,6 +473,7 @@ void appendPhases(std::string& out, const std::vector<Stats>& phases, bool timed
                (result.row.site == Site::Open ? "open" : "deck") + "\", \"karts\": " + std::to_string(kMaxKarts) +
                ", \"entities\": " + std::to_string(result.row.entities) +
                ", \"stress\": " + (result.row.stress ? "true" : "false") +
+               ", \"combat\": " + (result.row.combat ? "true" : "false") +
                ",\n     \"live_entities_end\": " + std::to_string(result.liveEntitiesEnd) +
                ", \"refills\": " + std::to_string(result.refills) + ", \"ticks\": " + std::to_string(result.ticks) +
                ", \"replays\": " + std::to_string(result.replays) + ",\n     ";
@@ -486,7 +501,8 @@ int runSimBench(std::span<const std::string_view> args)
     }
     const std::vector<Row> rows = selectRows(options);
     if (rows.empty()) {
-        KR_LOG_ERROR("--bench-sim: no row matches the selection (the stress row is deck/64 only)");
+        KR_LOG_ERROR("--bench-sim: no row matches the selection (the stress row is deck/64 only, the combat row open "
+                     "only)");
         return 2;
     }
     const int warmupTicks = options.smoke ? kSmokeWarmupTicks : kWarmupTicks;
@@ -503,7 +519,8 @@ int runSimBench(std::span<const std::string_view> args)
     for (const Row& row : rows) {
         results.push_back(runRow(world, row, warmupTicks, ticks, replays, options.phases));
         const uint32_t live = results.back().liveEntitiesEnd;
-        if (!row.stress && live != static_cast<uint32_t>(row.entities)) {
+        // The stress and combat rows are reported only: their entities come and go.
+        if (!row.stress && !row.combat && live != static_cast<uint32_t>(row.entities)) {
             KR_LOG_ERROR("--bench-sim: %.*s ended with %u live entities, not %d", static_cast<int>(row.name.size()),
                          row.name.data(), static_cast<unsigned>(live), row.entities);
             allLive = false;

@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "game/screens/PracticeScreen.hpp"
 
+#include "core/Hash.hpp"
 #include "core/Pose.hpp"
 #include "core/Vec3.hpp"
 #include "game/app/App.hpp"
 #include "game/app/Input.hpp"
 #include "game/app/InputMap.hpp"
+#include "game/app/SeatName.hpp"
+#include "game/audio/Sfx.hpp"
 #include "game/render/ArenaMesh.hpp"
 #include "game/render/KartMesh.hpp"
 #include "game/render/MeshData.hpp"
@@ -18,12 +21,16 @@
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
 #include "sim/kart/KartState.hpp"
+#include "sim/match/Weapons.hpp"
 #include "sim/world/ProvingGrounds.hpp"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstddef>
 #include <raylib.h>
+#include <set>
 #include <system_error>
 #include <vector>
 
@@ -49,12 +56,149 @@ const char* boolean(bool value)
     return value ? "true" : "false";
 }
 
+constexpr sim::Tick kSmokeTicks = 6;    // a wrecked kart's smoke: one puff every 0.1 s (wave-A contract notes)
+constexpr float kTracerSeconds = 0.05f; // a Stinger tracer stays up for one round's 3 ticks, so the stream is unbroken
+
+// D13's banner: the first row of the standings, or "DRAW" when the first place is shared.
+std::string winnerText(std::span<const sim::StandingRow> standings, uint8_t ownSeat)
+{
+    if (standings.empty()) {
+        return "";
+    }
+    if (standings.size() > 1 && standings[1].rank == standings[0].rank) {
+        return "DRAW";
+    }
+    return standings[0].seat == ownSeat ? "YOU WIN" : seatName(standings[0].seat, ownSeat) + " WINS";
+}
+
 } // namespace
 
-PracticeScreen::PracticeScreen(App& app) : app_(app), match_(matchConfigFrom(app.options()))
+MatchPhase matchPhase(const sim::WorldState& predicted, const sim::MatchRules& rules)
+{
+    if (!sim::matchOver(predicted, rules)) {
+        return MatchPhase::Playing;
+    }
+    return predicted.tick - rules.matchTicks < kWinnerTicks ? MatchPhase::Ended : MatchPhase::Results;
+}
+
+CueEffect cueEffect(CueKind kind)
+{
+    switch (kind) {
+    case CueKind::Explosion:
+        return {Burst::Explosion, SfxId::Explosion};
+    case CueKind::MineBlast:
+        return {Burst::MineBlast, SfxId::MineBlast};
+    case CueKind::Wreck:
+        return {Burst::Wreck, SfxId::Wreck};
+    case CueKind::Pickup:
+        return {Burst::Pickup, SfxId::Pickup};
+    case CueKind::HitSpark:
+        return {Burst::HitSpark, SfxId::Hit};
+    case CueKind::Tracer:
+        return {std::nullopt, SfxId::StingerRound};
+    case CueKind::Respawn:
+        return {Burst::Respawn, SfxId::Respawn};
+    case CueKind::SpikeOn:
+        return {Burst::SpikeOn, SfxId::SpikeOn};
+    case CueKind::Launch:
+        return {std::nullopt, SfxId::RocketLaunch};
+    case CueKind::Drop:
+        return {std::nullopt, SfxId::MineDrop};
+    case CueKind::Fade:
+        break;
+    }
+    return {};
+}
+
+uint32_t eventSeed(const sim::SimEvent& e)
+{
+    const uint64_t hash = core::fnv1a64(std::as_bytes(std::span{&e, 1})); // 12 bytes, no padding (Events.hpp)
+    return static_cast<uint32_t>(hash ^ (hash >> 32));
+}
+
+uint8_t cameraSeat(MatchPhase phase, uint8_t ownSeat, std::optional<uint8_t> killer,
+                   std::span<const sim::StandingRow> standings)
+{
+    if (phase != MatchPhase::Playing) {
+        return standings.empty() ? ownSeat : standings.front().seat;
+    }
+    return killer.value_or(ownSeat);
+}
+
+HudModel matchHud(const sim::WorldState& predicted, const sim::MatchState& confirmed, const sim::MatchRules& rules,
+                  uint8_t ownSeat, const MatchFeed& feed, std::span<const SeatPose, sim::kMaxKarts> drawn)
+{
+    const sim::KartState& own = predicted.karts[ownSeat];
+    const MatchPhase phase = matchPhase(predicted, rules);
+    HudModel m;
+    m.match = rules.combat;
+    m.ownSeat = ownSeat;
+    m.health = own.health;
+    m.ticksLeft = predicted.tick < rules.matchTicks ? rules.matchTicks - predicted.tick : 0;
+    m.standings = sim::standings(confirmed, predicted.karts);
+    m.weapon = static_cast<sim::WeaponKind>(own.weapon);
+    m.ammo = own.ammo;
+    m.weaponCooldown = own.weaponCooldown;
+    for (const FeedLine& line : feed.killFeed()) {
+        m.killFeed.push_back(line.text);
+    }
+    m.banner = phase == MatchPhase::Playing ? feed.banner() : winnerText(m.standings, ownSeat);
+    for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
+        if (seat != ownSeat && drawn[seat].active) {
+            m.tags.push_back({drawn[seat].pose.position, seat, predicted.karts[seat].health});
+        }
+    }
+    m.wrecked = phase == MatchPhase::Playing && own.active != 0 && own.life == sim::LifeState::Wrecked;
+    m.killer = feed.deathCameraSeat();
+    m.respawnTicks = own.respawnTicks;
+    m.results = phase == MatchPhase::Results;
+    return m;
+}
+
+struct PracticeScreen::Round {
+    explicit Round(const LocalMatchConfig& cfg) : match(cfg) {}
+
+    struct LiveTracer {
+        TracerDraw draw;
+        float ageSeconds = 0;
+    };
+
+    LocalMatch match;
+    MatchFeed feed;
+    ParticleSystem particles;
+    std::vector<LiveTracer> tracers;
+    std::set<sim::SimEvent> cancelled; // every event the ledger cancelled, for cancel_then_play
+    sim::Tick smokeTick = 0;           // the predicted tick of the last frame, for the smoke's cadence
+    bool endSounded = false;           // MatchEnd has played
+    // The telemetry's counts.
+    int plays = 0, confirms = 0, cancels = 0, cancelThenPlay = 0, entities = 0, pickups = 0, wrecks = 0, respawns = 0;
+
+    void count(const net::LedgerAction& a)
+    {
+        switch (a.kind) {
+        case net::LedgerActionKind::Play:
+            ++plays;
+            cancelThenPlay += cancelled.contains(a.event) ? 1 : 0;
+            break;
+        case net::LedgerActionKind::Confirm:
+            ++confirms;
+            entities += a.event.kind == sim::EventKind::EntitySpawned ? 1 : 0;
+            pickups += a.event.kind == sim::EventKind::LootPicked ? 1 : 0;
+            wrecks += a.event.kind == sim::EventKind::KartWrecked ? 1 : 0;
+            break;
+        case net::LedgerActionKind::Cancel:
+            ++cancels;
+            cancelled.insert(a.event);
+            break;
+        }
+    }
+};
+
+PracticeScreen::PracticeScreen(App& app) : app_(app), round_(std::make_unique<Round>(matchConfigFrom(app.options())))
 {
     const sim::ArenaDef arena = sim::provingGrounds();
     spawns_ = arena.spawns;
+    lootPoints_ = arena.lootPoints;
     const sim::HandlingDef handling{}; // the match's: ClientConfig's and MatchConfig's default
     std::vector<MeshData> karts;
     for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
@@ -66,34 +210,121 @@ PracticeScreen::PracticeScreen(App& app) : app_(app), match_(matchConfigFrom(app
     }
 }
 
+PracticeScreen::~PracticeScreen() = default;
+
 void PracticeScreen::update(float dtSeconds)
 {
     const Input& input = app_.input();
     if (input.pressed(Action::Pause)) {
         paused_ = !paused_;
     }
-    if (paused_ && input.pressed(Action::Quit)) {
+    const bool results = hud_.results; // the overlay as last drawn
+    if ((paused_ || results) && input.pressed(Action::Quit)) {
         app_.quit();
     }
+    const auto down = [&input](Key k) { return input.state().keys[static_cast<size_t>(k)]; };
+    const bool enter = down(Key::Enter) && !down(Key::LeftAlt) && !down(Key::RightAlt); // Alt + Enter: fullscreen
+    if (results && enter && !enterHeld_) {
+        round_.reset(); // the old match's server thread is joined before the new one starts
+        round_ = std::make_unique<Round>(matchConfigFrom(app_.options()));
+        paused_ = false;
+    }
+    enterHeld_ = enter;
     // Paused, your kart gets neutral input and the match runs on, as online (D5).
-    match_.setLocalInput(paused_ ? sim::InputCmd{} : input.drive());
-    match_.pump();
+    round_->match.setLocalInput(paused_ ? sim::InputCmd{} : input.drive());
+    round_->match.pump();
+    present(dtSeconds);
+}
 
+void PracticeScreen::present(float dtSeconds)
+{
+    Round& r = *round_;
     // Between pumps (rule P5): each seat one tick behind the newest prediction, blended by how far the tick clock has
     // got through the current tick (D10).
-    const net::PredictedClient& client = match_.client();
+    const net::PredictedClient& client = r.match.client();
     const sim::WorldState& world = client.predicted();
-    const float alpha = client.renderAlpha(match_.nowUs());
+    const sim::MatchRules& rules = client.rules();
+    const float alpha = client.renderAlpha(r.match.nowUs());
     std::array<SeatPose, sim::kMaxKarts> seats{};
     for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
         seats[seat] = {world.karts[seat].active != 0, client.renderPose(seat, alpha)};
     }
-    list_ = buildRenderList(seats);
     own_ = seats[kOwnSeat];
-    // The camera follows your kart, and your spawn point until the kart is in the match.
+
+    const std::span<const net::LedgerAction> actions = client.ledger().actions();
+    for (const net::LedgerAction& a : actions) {
+        r.count(a);
+    }
+    r.feed.update(client.predictedTick(), actions, world, kOwnSeat, dtSeconds);
+
+    // The camera follows your kart (your spawn point until it is in the match), your killer while you are wrecked, and
+    // the winner once the match is over (D13).
+    const MatchPhase phase = matchPhase(world, rules);
+    const std::vector<sim::StandingRow> standings = sim::standings(client.confirmedMatch(), world.karts);
+    const SeatPose& followed = seats[cameraSeat(phase, kOwnSeat, r.feed.deathCameraSeat(), standings)];
     const sim::SpawnPoint& spawn = spawns_[kOwnSeat];
-    const core::Pose follow = own_.active ? own_.pose : core::Pose{spawn.ground, sim::yawRotation(spawn.yawRad)};
-    view_ = camera_.update(follow, dtSeconds);
+    view_ = camera_.update(followed.active ? followed.pose : core::Pose{spawn.ground, sim::yawRotation(spawn.yawRad)},
+                           dtSeconds);
+
+    // The cues: particles, sounds (none when the run is silent: rule P9) and fades.
+    SfxBank* const sfx = app_.sfx();
+    for (const FeedCue& cue : r.feed.cues()) {
+        r.respawns += cue.kind == CueKind::Respawn ? 1 : 0;
+        if (cue.kind == CueKind::Fade) {
+            r.particles.fade(eventSeed(cue.event));
+            continue;
+        }
+        const CueEffect effect = cueEffect(cue.kind);
+        if (effect.burst) {
+            // A cue with no event (a spark, a respawn, the Spike Ring) is told apart by its tick, seat and kind.
+            const sim::SimEvent key =
+                cue.event.kind != sim::EventKind{}
+                    ? cue.event
+                    : sim::SimEvent{world.tick, {}, cue.seat, sim::kNoSeat, static_cast<uint8_t>(cue.kind), 0};
+            r.particles.emit(*effect.burst, cue.position, eventSeed(key));
+        }
+        if (cue.kind == CueKind::Tracer) {
+            r.tracers.push_back({{cue.position, cue.to, cue.seat}, 0.0f});
+        }
+        if (sfx != nullptr && effect.sound) {
+            sfx->play(*effect.sound, mixFor(view_, cue.position));
+        }
+    }
+    if (phase != MatchPhase::Playing && !r.endSounded) {
+        r.endSounded = true;
+        if (sfx != nullptr) {
+            sfx->play(SfxId::MatchEnd, 0.5f, 1.0f);
+        }
+    }
+    if (world.tick / kSmokeTicks != r.smokeTick / kSmokeTicks) { // wrecks trail smoke
+        for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
+            if (seats[seat].active && world.karts[seat].life == sim::LifeState::Wrecked) {
+                r.particles.emit(Burst::Smoke, seats[seat].pose.position,
+                                 eventSeed({world.tick, {}, seat, sim::kNoSeat, 0xFF, 0}));
+            }
+        }
+    }
+    r.smokeTick = world.tick;
+    r.particles.update(dtSeconds);
+    for (Round::LiveTracer& t : r.tracers) {
+        t.ageSeconds += dtSeconds;
+    }
+    std::erase_if(r.tracers, [](const Round::LiveTracer& t) { return t.ageSeconds > kTracerSeconds; });
+
+    const std::span<const core::Vec3> loot =
+        rules.combat ? std::span<const core::Vec3>(lootPoints_) : std::span<const core::Vec3>{};
+    list_ = buildRenderList(seats, world, alpha, loot);
+    for (const Round::LiveTracer& t : r.tracers) {
+        list_.tracers.push_back(t.draw);
+    }
+    list_.particles = r.particles.particles();
+
+    hud_ = matchHud(world, client.confirmedMatch(), rules, kOwnSeat, r.feed, seats);
+    hud_.fps = app_.fps();
+    hud_.pingMs = client.stats().srttUs > 0 ? static_cast<int>(client.stats().srttUs / 1000) : -1;
+    hud_.synced = client.synced();
+    hud_.paused = paused_;
+    hud_.view = view_;
 }
 
 void PracticeScreen::draw()
@@ -102,18 +333,13 @@ void PracticeScreen::draw()
     // the renderer skips (review m1).
     const bool hidden = IsWindowMinimized();
     app_.renderer().drawWorld(list_, view_, hidden ? 0 : GetRenderWidth(), hidden ? 0 : GetRenderHeight());
-    HudModel hud;
-    const net::PredictedClient& client = match_.client();
-    hud.fps = app_.fps();
-    hud.pingMs = client.stats().srttUs > 0 ? static_cast<int>(client.stats().srttUs / 1000) : -1;
-    hud.synced = client.synced();
-    hud.paused = paused_;
-    drawHud(hud, GetScreenWidth(), GetScreenHeight());
+    drawHud(hud_, GetScreenWidth(), GetScreenHeight());
 }
 
 std::string PracticeScreen::telemetry() const
 {
-    const net::PredictedClient& client = match_.client();
+    const Round& r = *round_;
+    const net::PredictedClient& client = r.match.client();
     const sim::WorldState& world = client.predicted();
     int active = 0;
     for (const sim::KartState& kart : world.karts) {
@@ -121,18 +347,30 @@ std::string PracticeScreen::telemetry() const
     }
     const sim::KartState& own = world.karts[kOwnSeat];
     const net::ClientStats& stats = client.stats();
+    const auto field = [](const char* name, int value) {
+        return std::string(",\"") + name + "\":" + std::to_string(value);
+    };
     return std::string("{\"synced\":") + boolean(client.synced()) + ",\"seat\":" + std::to_string(client.seat()) +
            ",\"tick\":" + std::to_string(client.predictedTick()) + ",\"active\":" + boolean(own.active != 0) +
            ",\"x\":" + number(own.position.x) + ",\"y\":" + number(own.position.y) +
            ",\"z\":" + number(own.position.z) + ",\"speed\":" + number(length(own.velocity)) + ",\"rendered\":[" +
            number(own_.pose.position.x) + "," + number(own_.pose.position.y) + "," + number(own_.pose.position.z) +
            "],\"karts_active\":" + std::to_string(active) + ",\"corrections\":" + std::to_string(stats.corrections) +
-           ",\"resyncs\":" + std::to_string(stats.resyncs) + ",\"stalls\":" + std::to_string(stats.stalls) + "}";
+           ",\"resyncs\":" + std::to_string(stats.resyncs) + ",\"stalls\":" + std::to_string(stats.stalls) +
+           field("health", own.health) + field("weapon", own.weapon) + field("ammo", own.ammo) +
+           ",\"life\":" + (own.life == sim::LifeState::Wrecked ? "\"wrecked\"" : "\"driving\"") +
+           field("score", client.confirmedMatch().seats[kOwnSeat].score) + field("entities", r.entities) +
+           field("pickups", r.pickups) + field("wrecks", r.wrecks) + field("respawns", r.respawns) +
+           field("plays", r.plays) + field("confirms", r.confirms) + field("cancels", r.cancels) +
+           field("cancel_then_play", r.cancelThenPlay) +
+           ",\"match_over\":" + boolean(sim::matchOver(world, client.rules())) +
+           ",\"results\":" + boolean(hud_.results) + "}";
 }
 
 std::string PracticeScreen::finish()
 {
-    match_.stop();
+    LocalMatch& match = round_->match;
+    match.stop();
     const sim::SpawnPoint& spawn = spawns_[kOwnSeat];
     // The Status panel at the final size, the one drawHud uses (on X11 the framebuffer's), rounded inwards and inset by
     // 1 px: its pixels are the HUD's alone, so test-offscreen.sh compares them exactly across render scales.
@@ -141,8 +379,8 @@ std::string PracticeScreen::finish()
     const int top = static_cast<int>(std::ceil(panel.y)) + 1;
     const int right = static_cast<int>(std::floor(panel.x + panel.w)) - 1;
     const int bottom = static_cast<int>(std::floor(panel.y + panel.h)) - 1;
-    return "{\"client_owner_thread_violations\":" + std::to_string(match_.clientOwnerThreadViolations()) +
-           ",\"server_owner_thread_violations\":" + std::to_string(match_.serverOwnerThreadViolations()) +
+    return "{\"client_owner_thread_violations\":" + std::to_string(match.clientOwnerThreadViolations()) +
+           ",\"server_owner_thread_violations\":" + std::to_string(match.serverOwnerThreadViolations()) +
            ",\"spawn\":[" + number(spawn.ground.x) + "," + number(spawn.ground.z) + "," + number(spawn.yawRad) +
            "],\"hud_status_panel\":[" + std::to_string(left) + "," + std::to_string(top) + "," +
            std::to_string(right - left) + "," + std::to_string(bottom - top) + "]}";
@@ -150,7 +388,7 @@ std::string PracticeScreen::finish()
 
 bool PracticeScreen::ready() const
 {
-    return match_.client().synced();
+    return round_->match.client().synced();
 }
 
 std::unique_ptr<Screen> makePracticeScreen(App& app)

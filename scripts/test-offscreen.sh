@@ -19,9 +19,18 @@
 #          (one tick per frame, so any such jump is real); the summary says 0 GL errors and
 #          0 owner-thread violations on the client and on the server.
 #   smoke-realtime  not with --quick: the same run without --fixed-step, so through the
-#          server thread on the wall clock. Gated: exit 0, synced by frame 300, 8 karts
-#          active, seat 0 reached 8 m/s, 0 GL errors, 0 owner-thread violations. Reported
-#          only: resyncs, corrections and frame times.
+#          server thread on the wall clock (with combat on, the game's default). Gated: exit
+#          0, synced by frame 300, 8 karts active, seat 0 reached 8 m/s, 0 GL errors, 0
+#          owner-thread violations. Reported only: resyncs, corrections and frame times.
+#   combat the combat smoke (M3): --fixed-step --autodrive --armed-karts --match-seconds 30
+#          --karts 8 --size 640x360 with tests/fixtures/game/combat-smoke.txt (wait-synced
+#          300, wait 600, screenshot combat, wait 1500, quit), so every kart fires, through
+#          the whole 30 s match, the winner and into the results. Exit status 0; on the last
+#          frame at least 1 confirmed pickup, entity spawned and wreck, and 1 respawn;
+#          match_over and the results overlay; cancel_then_play 0; the summary says 0 GL
+#          errors and 0 owner-thread violations; combat.png (mid-match, for the review)
+#          exists. Reported: the counts, and the frames seat 0 spent wrecked (the death
+#          camera).
 #   golden the goldens (D14): --fixed-step --karts 8 --size 640x360 --render-scale 1.0 with
 #          tests/fixtures/game/golden.txt, whose spawn.png and drive.png must match
 #          tests/fixtures/render/ (kartrush --compare-images) exactly when this run's renderer
@@ -53,7 +62,8 @@
 #             machine changes nothing in them.
 #   --record  rewrites the goldens (spawn.png, drive.png) and goldens.json from this run
 #             instead of comparing with them. Only for a deliberate visual change, with the
-#             reason in that change's report.
+#             reason in that change's report and in goldens.json's "note", which a
+#             recording keeps: edit it by hand to give the new reason.
 # Exit status: 0 pass, 1 a check failed, 2 it could not run.
 set -uo pipefail
 
@@ -237,6 +247,59 @@ EOF
 smoke smoke fixed --fixed-step
 ((quick)) || smoke smoke-realtime realtime
 
+# --- combat -----------------------------------------------------------------------------------
+
+offscreen "$out/combat.log" --size 640x360 "$kartrush" --fixed-step --autodrive --armed-karts --match-seconds 30 \
+    --karts 8 --size 640x360 --frames 2400 --script tests/fixtures/game/combat-smoke.txt \
+    --telemetry "$out/combat.jsonl" --screenshot-dir "$out/shots/combat"
+((status == 0)) || problems+=("combat: exit status $status, wanted 0 (see $out/combat.log)")
+[[ -f "$out/shots/combat/combat.png" ]] || problems+=("combat: no screenshot $out/shots/combat/combat.png")
+if [[ ! -f "$out/combat.jsonl" ]]; then
+    problems+=("combat: no telemetry in $out/combat.jsonl (see $out/combat.log)")
+elif why=$("$python" -I - "$out/combat.jsonl" <<'EOF'
+import json, sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as file:
+        lines = [json.loads(line) for line in file]
+except (OSError, ValueError) as error:
+    print(f"the telemetry is not JSON lines: {error}")
+    sys.exit(1)
+frames = lines[:-1]
+summary = lines[-1].get("summary") if lines else None
+if not frames or not isinstance(summary, dict):
+    print("no frame lines, or no summary after them")
+    sys.exit(1)
+problems = []
+last = frames[-1]
+counts = {key: last.get(key) for key in ("pickups", "entities", "wrecks", "respawns")}
+for key, value in counts.items():
+    if not (isinstance(value, int) and value >= 1):
+        problems.append(f"{key} is {value} on the last frame, wanted at least 1")
+for key in ("match_over", "results"):
+    if last.get(key) is not True:
+        problems.append(f"{key} is {last.get(key)} on the last frame, wanted true")
+if last.get("cancel_then_play") != 0:
+    problems.append(f"cancel_then_play is {last.get('cancel_then_play')}, wanted 0")
+for key in ("gl_errors", "exit", "client_owner_thread_violations", "server_owner_thread_violations"):
+    if summary.get(key) != 0:
+        problems.append(f"the summary's {key} is {summary.get(key)}, wanted 0")
+if problems:
+    print("; ".join(problems))
+    sys.exit(1)
+wrecked = sum(1 for line in frames if line.get("life") == "wrecked")
+over = next((line.get("frame") for line in frames if line.get("match_over") is True), None)
+shown = next((line.get("frame") for line in frames if line.get("results") is True), None)
+print(", ".join(f"{value} {key}" for key, value in counts.items()) +
+      f", {last.get('plays')} plays, {last.get('cancels')} cancels, seat 0 wrecked for {wrecked} frames, over at "
+      f"frame {over}, results from frame {shown}")
+EOF
+); then
+    notes+=("combat: $why")
+else
+    problems+=("combat: ${why:-the telemetry check failed}")
+fi
+
 # --- golden -----------------------------------------------------------------------------------
 
 # golden NAME SCALE: the golden script at --render-scale SCALE, its screenshots in shots/NAME/.
@@ -314,8 +377,16 @@ import json, sys
 
 with open(sys.argv[1], encoding="utf-8") as file:
     summary = json.loads(file.readlines()[-1])["summary"]
+try:  # the reason for the last recording, kept: the recorder edits it by hand
+    with open(sys.argv[2], encoding="utf-8") as file:
+        note = json.load(file).get("note")
+except (OSError, ValueError, AttributeError):
+    note = None
+golden = {"gl_renderer": summary["gl_renderer"], "gl_version": summary["gl_version"]}
+if note:
+    golden["note"] = note
 with open(sys.argv[2], "w", encoding="utf-8") as file:
-    json.dump({"gl_renderer": summary["gl_renderer"], "gl_version": summary["gl_version"]}, file, indent=2)
+    json.dump(golden, file, indent=2)
     file.write("\n")
 EOF
             notes+=("golden: recorded spawn.png, drive.png and goldens.json in $fixtures")

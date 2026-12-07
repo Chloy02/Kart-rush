@@ -1,0 +1,8 @@
+# The combat smoke of scripts/test-offscreen.sh (--fixed-step --autodrive --armed-karts --match-seconds 30 --karts 8):
+# a 30 s match (1,800 ticks) with every kart firing, the winner for 3 s, then the results overlay for about 2 s. The
+# screenshot is a mid-match frame for the review.
+wait-synced 300
+wait 600
+screenshot combat
+wait 1500
+quit

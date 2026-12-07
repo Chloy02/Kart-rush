@@ -18,7 +18,8 @@
 #   format           clang-format over src/ and tests/            check-format.sh
 #   reuse            REUSE licence compliance                     check-reuse.sh
 #   dev              dev preset: build, then every test
-#   soak             kartrush --sim-match, 8 clients for 60 s of virtual time, exit status 0
+#   soak             kartrush --sim-match, 8 clients for 60 s of virtual time, then M3's 180 s
+#                    combat soak (--combat --fire-every 30): exit status 0 from both
 #   offscreen        the game under a private Xvfb (offscreen.sh) test-offscreen.sh
 #   asan             asan preset (ASan and UBSan): build, then every test
 #   ci               ci preset: build with warnings as errors
@@ -76,7 +77,7 @@ what[bootstrap-tools]="pinned tools in .tools/venv"
 what[format]="clang-format over src/ and tests/"
 what[reuse]="REUSE licence compliance"
 what[dev]="dev preset: build and ctest"
-what[soak]="8 clients, 60 s of virtual time: kartrush --sim-match"
+what[soak]="8 clients, 60 s of virtual time: kartrush --sim-match; then 180 s of combat"
 what[offscreen]="game under Xvfb: drive smoke and goldens"
 what[asan]="asan preset (ASan, UBSan): build and ctest"
 what[ci]="ci preset: build, warnings are errors"
@@ -116,8 +117,12 @@ step_format() { scripts/check-format.sh; }
 step_reuse() { scripts/check-reuse.sh; }
 step_dev() { build_and_test dev; }
 # The M1 soak: a whole 8-client match on the loopback, with the report's gates behind the exit status (budgets, no resync,
-# events that agree). Virtual time, so it takes seconds and gives the same answer every run.
-step_soak() { build/dev/bin/kartrush --sim-match --clients 8 --seconds 60; }
+# events that agree). Then M3's combat soak (Task 13): weapons, boxes, wrecks and scores, whose report also gates the
+# standings' agreement. Virtual time, so each takes seconds and gives the same answer every run.
+step_soak() {
+    build/dev/bin/kartrush --sim-match --clients 8 --seconds 60 &&
+        build/dev/bin/kartrush --sim-match --combat --clients 8 --seconds 180 --fire-every 30
+}
 # The dev build's game, run only through scripts/offscreen.sh. --quick leaves out its runs in real time.
 step_offscreen() { scripts/test-offscreen.sh $( ((quick)) && echo --quick ); }
 step_asan() { build_and_test asan; }
