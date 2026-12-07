@@ -79,10 +79,11 @@ inline constexpr std::array<PauseLine, 6> kPauseLines{{
 
 // ---- M3's match HUD ----------------------------------------------------------------------------------------------
 
-// The codepoints initHud loads from the HUD font (D19): printable ASCII and U+00B7, the "·" in the HUD's texts.
+// The codepoints initHud loads from the HUD font (D19): printable ASCII and U+00B7, the "·" in the HUD's texts. Not
+// '|', which no HUD text uses: Lilita One's is taller than the 64 px atlas, and raylib warns of it on every run.
 [[nodiscard]] constexpr bool inHudFont(uint32_t cp)
 {
-    return (cp >= 0x20u && cp <= 0x7Eu) || cp == 0xB7u;
+    return ((cp >= 0x20u && cp <= 0x7Eu) && cp != 0x7Cu) || cp == 0xB7u;
 }
 
 // A w x h rectangle (logical units) at dx, dy (logical units) from outer's top-left corner, at the given uiScale.

@@ -16,6 +16,7 @@
 #include "sim/world/EntityState.hpp"
 #include "support/MathTestSupport.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -72,12 +73,13 @@ SimEvent wreck(Tick tick, uint8_t victim, uint8_t killer, DamageCause cause)
 struct Rig {
     kr::game::MatchFeed feed;
     kr::net::EventLedger ledger;
+    uint8_t own = kOwn;
 
     void predict(const SimEvent& e) { ledger.onPredicted(e.tick, std::span(&e, 1)); }
     void confirm(const SimEvent& e) { ledger.onConfirmed(std::span(&e, 1)); }
     void update(const WorldState& w, float dt = 1.0f / 60.0f)
     {
-        feed.update(w.tick, ledger.actions(), w, kOwn, dt);
+        feed.update(w.tick, ledger.actions(), w, own, dt);
         ledger.clearActions();
     }
     [[nodiscard]] std::vector<FeedCue> cuesOf(CueKind kind) const
@@ -448,5 +450,146 @@ TEST_CASE("Respawn and SpikeOn cues come from the predicted state")
     w.karts[4].weaponCooldown = 358;
     r.update(w);
     CHECK(r.feed.cues().empty());
+}
+TEST_CASE("a mispredicted wreck that a correction undoes fades, and gives no Respawn (Review Focus 5)")
+{
+    Rig r;
+    WorldState w = world(100);
+    r.update(w);
+
+    // Predicted: seat 3 wrecked on tick 100, its respawn delay just started.
+    w.tick = 101;
+    w.karts[3].life = kr::sim::LifeState::Wrecked;
+    w.karts[3].health = 0;
+    w.karts[3].respawnTicks = 179;
+    const SimEvent e = wreck(100, 3, kOwn, DamageCause::Rocket);
+    r.predict(e);
+    r.update(w);
+    REQUIRE(r.cuesOf(CueKind::Wreck).size() == 1);
+
+    // The snapshot says seat 3 was never wrecked: the replay cancels the event and the kart drives on.
+    r.ledger.beginReplay(95);
+    r.ledger.endReplay();
+    w.tick = 102;
+    w.karts[3].life = kr::sim::LifeState::Driving;
+    w.karts[3].health = 55;
+    w.karts[3].respawnTicks = 0;
+    r.update(w);
+    CHECK(r.cuesOf(CueKind::Fade).size() == 1);
+    CHECK(r.cuesOf(CueKind::Respawn).empty());
+    CHECK(r.feed.cues().size() == 1);
+}
+
+TEST_CASE("a Respawn is the wreck's timer running out within the update; a clock gone back gives none")
+{
+    Rig r;
+    WorldState w = world(100);
+    w.karts[3].life = kr::sim::LifeState::Wrecked;
+    w.karts[3].health = 0;
+    w.karts[3].respawnTicks = 2; // drives again two ticks on
+    r.update(w);
+
+    w.tick = 102; // one update covering both ticks (a slow frame)
+    w.karts[3].life = kr::sim::LifeState::Driving;
+    w.karts[3].health = kr::sim::kMaxHealth;
+    r.update(w);
+    CHECK(r.cuesOf(CueKind::Respawn).size() == 1);
+
+    // A resync that moves the clock back shows an earlier state, not a respawn.
+    Rig back;
+    w = world(200);
+    w.karts[3].life = kr::sim::LifeState::Wrecked;
+    w.karts[3].health = 0;
+    w.karts[3].respawnTicks = 1;
+    back.update(w);
+    w.tick = 190;
+    w.karts[3].life = kr::sim::LifeState::Driving;
+    w.karts[3].health = kr::sim::kMaxHealth;
+    back.update(w);
+    CHECK(back.cuesOf(CueKind::Respawn).empty());
+}
+
+TEST_CASE("Plays: a rocket's spawn gives Launch and a mine's gives Drop, where the entity is; a Cancel fades them")
+{
+    Rig r;
+    WorldState w = world(500);
+    r.update(w);
+
+    w.tick = 501;
+    const auto entity = [&w](size_t i, kr::sim::EntityKind kind, uint8_t owner, Vec3 at) {
+        kr::sim::EntityState& e = w.entities[i];
+        e.kind = kind;
+        e.ownerSeat = owner;
+        e.id = kr::sim::makeEntityId(owner, 500, 0).value;
+        e.position = at;
+        e.ticksLeft = 100;
+        return e.id;
+    };
+    const uint32_t rocket = entity(0, kr::sim::EntityKind::Rocket, 2, Vec3{1, 2, 3});
+    const uint32_t mine = entity(1, kr::sim::EntityKind::Mine, 4, Vec3{4, 0.4f, 6});
+    const uint32_t test = entity(2, kr::sim::EntityKind::TestRocket, 5, Vec3{7, 8, 9}); // M1's kind: no cue
+    w.entityCount = 3;
+    const auto spawned = [](uint8_t owner, uint32_t id) {
+        return SimEvent{.tick = 500, .kind = EventKind::EntitySpawned, .seatA = owner, .entity = id};
+    };
+    const std::array<SimEvent, 4> events{spawned(2, rocket), spawned(4, mine), spawned(5, test),
+                                         spawned(6, kr::sim::makeEntityId(6, 500, 0).value)}; // gone already: none
+    r.ledger.onPredicted(500, events);
+    r.update(w);
+    CHECK(r.feed.cues().size() == 2);
+    REQUIRE(r.cuesOf(CueKind::Launch).size() == 1);
+    CHECK(r.cuesOf(CueKind::Launch)[0].position == Vec3{1, 2, 3});
+    CHECK(r.cuesOf(CueKind::Launch)[0].seat == 2);
+    CHECK(r.cuesOf(CueKind::Launch)[0].event == events[0]);
+    REQUIRE(r.cuesOf(CueKind::Drop).size() == 1);
+    CHECK(r.cuesOf(CueKind::Drop)[0].position == Vec3{4, 0.4f, 6});
+    CHECK(r.cuesOf(CueKind::Drop)[0].seat == 4);
+    CHECK(r.cuesOf(CueKind::Drop)[0].event == events[1]);
+
+    // A correction in which the rocket's press never happened: its Launch fades; the other spawns happen again.
+    r.ledger.beginReplay(495);
+    r.ledger.onPredicted(500, std::span(events).subspan(1));
+    r.ledger.endReplay();
+    w.tick = 502;
+    r.update(w);
+    REQUIRE(r.cuesOf(CueKind::Fade).size() == 1);
+    CHECK(r.cuesOf(CueKind::Fade)[0].event == events[0]);
+
+    // A spawn's Play more than 30 ticks stale is silent, as every Play.
+    Rig late;
+    WorldState now = world(540);
+    now.entities[0] = w.entities[0];
+    now.entityCount = 1;
+    late.confirm(events[0]);
+    late.update(now);
+    CHECK(late.feed.cues().empty());
+}
+
+TEST_CASE("a trade's kill counts whatever the seats' order: your same-tick death comes after it")
+{
+    // You wreck seat 3 on tick 1000, then trade with seat 5 on tick 1100: a Double Wreck, then the count restarts.
+    // The snapshot sorts the trade's two events by seat, so as seat 0 your death comes first, and as seat 7 last.
+    for (const uint8_t own : {uint8_t{0}, uint8_t{7}}) {
+        CAPTURE(static_cast<int>(own));
+        Rig r;
+        r.own = own;
+        const WorldState w = world(2000);
+        r.confirm(wreck(1000, 3, own, DamageCause::Rocket));
+        r.update(w, 3.0f);
+        CHECK(r.feed.banner().empty());
+
+        std::array<SimEvent, 2> trade{wreck(1100, 5, own, DamageCause::Rocket),
+                                      wreck(1100, own, 5, DamageCause::Rocket)};
+        std::sort(trade.begin(), trade.end());
+        r.ledger.onConfirmed(trade);
+        r.update(w, 3.0f);
+        CHECK(r.feed.banner() == "Double Wreck");
+        CHECK(r.feed.killFeed().size() == 3);
+
+        // The death still ends the run: one more kill within 240 ticks is a single, not a triple.
+        r.confirm(wreck(1200, 6, own, DamageCause::Rocket));
+        r.update(w, 3.0f);
+        CHECK(r.feed.banner().empty());
+    }
 }
 } // TEST_SUITE("game/match-feed")

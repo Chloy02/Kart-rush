@@ -84,6 +84,7 @@ void MatchFeed::update(sim::Tick present, std::span<const net::LedgerAction> act
         banner_.clear();
     }
 
+    std::vector<sim::SimEvent> wrecks; // this update's confirmed KartWrecked, applied after the loop
     for (const net::LedgerAction& a : actions) {
         switch (a.kind) {
         case net::LedgerActionKind::Play:
@@ -92,12 +93,22 @@ void MatchFeed::update(sim::Tick present, std::span<const net::LedgerAction> act
             }
             break;
         case net::LedgerActionKind::Confirm:
-            confirm(a.event, ownSeat);
+            if (a.event.kind == sim::EventKind::KartWrecked) {
+                wrecks.push_back(a.event);
+            }
             break;
         case net::LedgerActionKind::Cancel:
             cues_.push_back({CueKind::Fade, {}, a.event.seatA, a.event, {}});
             break;
         }
+    }
+    // A trade's two halves come in one snapshot, sorted by seat: your own death goes after that tick's kills, so the
+    // kill counts whatever the seats' order.
+    std::stable_sort(wrecks.begin(), wrecks.end(), [ownSeat](const sim::SimEvent& a, const sim::SimEvent& b) {
+        return std::pair(a.tick, a.seatA == ownSeat) < std::pair(b.tick, b.seatA == ownSeat);
+    });
+    for (const sim::SimEvent& e : wrecks) {
+        confirm(e, ownSeat);
     }
     stateCues(present, predicted);
 
@@ -139,6 +150,17 @@ void MatchFeed::play(const sim::SimEvent& e, const sim::WorldState& predicted)
         }
         break;
     }
+    case sim::EventKind::EntitySpawned:
+        // A Tri-Rocket's press or a Pocket Mine's drop, where the entity is now; none once it is gone.
+        for (uint32_t i = 0; i < std::min<uint32_t>(predicted.entityCount, sim::kMaxEntities); ++i) {
+            const sim::EntityState& s = predicted.entities[i];
+            if (s.id == e.entity && (s.kind == sim::EntityKind::Rocket || s.kind == sim::EntityKind::Mine)) {
+                const CueKind kind = s.kind == sim::EntityKind::Rocket ? CueKind::Launch : CueKind::Drop;
+                cues_.push_back({kind, s.position, e.seatA, e, {}});
+                break;
+            }
+        }
+        break;
     default:
         break;
     }
@@ -206,7 +228,10 @@ void MatchFeed::stateCues(sim::Tick present, const sim::WorldState& predicted)
         if (k.health < was.health) {
             cues_.push_back({CueKind::HitSpark, k.position, seat, {}, {}});
         }
-        if (was.life == sim::LifeState::Wrecked && k.life == sim::LifeState::Driving) {
+        // A respawn runs the wreck's timer out within the ticks this update covers; a correction that undoes a
+        // mispredicted wreck, or a resync that moves the clock back, does not.
+        if (was.life == sim::LifeState::Wrecked && k.life == sim::LifeState::Driving && present > beforeTick_ &&
+            was.respawnTicks <= present - beforeTick_) {
             cues_.push_back({CueKind::Respawn, k.position, seat, {}, {}});
         }
         if (!sim::spikeActive(was) && sim::spikeActive(k)) {

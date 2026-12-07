@@ -436,16 +436,17 @@ TEST_CASE("health bars: the fill is proportional to health, clamped to 0-100")
     CHECK(tagBar({500.0f, 300.0f}, 640, 360).w == Approx(20.0f));
 }
 
-TEST_CASE("the HUD font's codepoints: 32-126 and the middle dot")
+TEST_CASE("the HUD font's codepoints: 32-126 but '|', and the middle dot")
 {
     int count = 0;
     for (uint32_t cp = 0; cp < 0x110000u; ++cp) {
         count += inHudFont(cp) ? 1 : 0;
     }
-    CHECK(count == 96);
+    CHECK(count == 95);
     CHECK(inHudFont(0x20u));
     CHECK(inHudFont(0x7Eu));
     CHECK(inHudFont(0xB7u));
+    CHECK_FALSE(inHudFont(0x7Cu)); // Lilita One's '|' is taller than the atlas's 64 px, which raylib warns of
     CHECK_FALSE(inHudFont(0x1Fu));
     CHECK_FALSE(inHudFont(0x7Fu));
     CHECK_FALSE(inHudFont(0xE9u));

@@ -5,7 +5,8 @@
 // raylib (rule P6): the cues are plain data that the caller turns into particles, sounds and fades.
 //   - Play: an effect at once (predicted), unless the event is more than 30 ticks behind the present: a stale Play
 //     is silent.
-//   - Confirm: the kill feed, the streak and multi-kill banners (D20) and the death camera wait for the server.
+//   - Confirm: the kill feed, the streak and multi-kill banners (D20) and the death camera wait for the server. Within
+//     one update, your own death is applied after the kills of its tick, so a trade's kill counts whatever the seats.
 //   - Cancel: a Fade cue for the event, so the caller fades the effect it made for it.
 // Stinger rounds, respawns and the Spike Ring's activation emit no event (D10): they, and the hit sparks, are read
 // from the change in the predicted state between two updates.
@@ -30,11 +31,25 @@
 
 namespace kr::game {
 
-enum class CueKind : uint8_t { Explosion, MineBlast, Wreck, Pickup, HitSpark, Tracer, Respawn, SpikeOn, Fade };
+enum class CueKind : uint8_t {
+    Explosion,
+    MineBlast,
+    Wreck,
+    Pickup,
+    HitSpark,
+    Tracer,
+    Respawn,
+    SpikeOn,
+    Fade,
+    Launch,
+    Drop
+};
 
-// One thing to show or play. seat: the kart it happens to, or the entity's owner for Explosion and MineBlast. event:
-// the ledger's event for Explosion, MineBlast, Wreck, Pickup and Fade (the key a Fade names), otherwise all-zero.
-// to: the Tracer's end.
+// One thing to show or play. seat: the kart it happens to, or the entity's owner for Explosion, MineBlast, Launch and
+// Drop. event: the ledger's event for Explosion, MineBlast, Wreck, Pickup, Launch, Drop and Fade (the key a Fade
+// names), otherwise all-zero. to: the Tracer's end.
+// Launch and Drop come from a Rocket's or a Mine's EntitySpawned (a Tri-Rocket's press, a Pocket Mine's drop), at the
+// entity's place in the predicted state; none when it is already gone.
 // Explosion and MineBlast come from a Rocket's or a Mine's EntityDespawned, at its last predicted place; a despawn
 // whose entity had ticksLeft 1 in the state before (a lifetime's end) is a quiet fizzle and gives none.
 // The Tracer's target (review I4): it goes from muzzle(shooter) to the kart whose lastAttacker == shooter and whose
@@ -56,6 +71,8 @@ struct FeedLine {
     float ageSeconds;
 };
 
+// One MatchFeed per LocalMatch: rebuild it with each new match. It has no reset, and its ticks, deaths and entities
+// are that match's.
 class MatchFeed {
   public:
     // present: the predicted tick (PredictedClient::predictedTick(), predicted.tick). actions: the ledger's actions
