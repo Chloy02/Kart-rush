@@ -3,16 +3,22 @@
 //
 // ADR-001's thin render layer, ported from R1: a shadow pass from the sun, the scene pass into a target at the render
 // scale, and FXAA with the upscale into the backbuffer. Meshes and shaders go through raylib and rlgl; the few things
-// they cannot do (the shadow map, its texture unit, the GPU timestamps) go through Gl.cpp.
+// they cannot do (the shadow map, its texture unit, the GPU timestamps, the billboard batch's stream buffer) go
+// through Gl.cpp. M3 adds the entities, the loot crystals and the Spike Ring as meshes, one draw each (D17), and the
+// particles, tracers and shield rings as one billboard batch, drawn last in the scene pass with no shadow.
 #include "game/render/Renderer.hpp"
 
 #include "game/render/EmbeddedShaders.hpp"
+#include "game/render/EntityMesh.hpp"
 #include "game/render/Gl.hpp"
+#include "game/render/Palette.hpp"
+#include "game/render/Particles.hpp"
 #include "game/render/ShadowBox.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <raylib.h>
 #include <raymath.h>
@@ -30,6 +36,19 @@ constexpr Vector3 kGroundLight{0.40f, 0.36f, 0.33f};
 constexpr Color kFog{178, 217, 250, 255}; // also the sky at the horizon
 constexpr Color kSkyTop{98, 166, 246, 255};
 constexpr Vector2 kFogRangeM{55.0f, 210.0f}; // ends well before the far plane, and hides the shadow box's far edge
+
+constexpr float kWreckShade = 0.3f;              // a wreck is its kart, darkened (D22)
+constexpr Rgba8 kShieldColor{90, 220, 255, 255}; // glowing (alpha: emissive)
+constexpr float kTracerWidthM = 0.08f;
+constexpr int kEntityMeshKinds = 6; // EntityKind 1 to 6: M1's test kinds, Rocket and Mine
+// The batch's room: every particle, a shield ring per seat and 64 tracers, 6 vertices each.
+constexpr int kBillboardCapacity =
+    6 * (static_cast<int>(ParticleSystem::kMaxParticles) + sim::kMaxKarts * kShieldSegments + 64);
+constexpr std::array<gl::VertexAttrib, 3> kBillboardAttribs{{
+    {0, 3, false, static_cast<int>(offsetof(BillboardVertex, position))},
+    {1, 2, false, static_cast<int>(offsetof(BillboardVertex, cornerU))},
+    {2, 4, true, static_cast<int>(offsetof(BillboardVertex, color))},
+}};
 
 // The GPU timestamps of a frame; the gaps between them are the passes.
 enum Mark : int { kMarkStart, kMarkShadow, kMarkScene, kMarkPost, kMarkUi, kMarkCount };
@@ -123,11 +142,18 @@ struct ChunkMesh {
 struct Renderer::Impl {
     RenderSettings settings;
     std::vector<ChunkMesh> arena;
-    std::vector<Mesh> karts; // one per seat
+    std::vector<Mesh> karts;    // one per seat
+    std::vector<Mesh> wrecks;   // one per seat: its kart, darkened
+    std::vector<Mesh> entities; // EntityKind k at k - 1
+    Mesh loot{}, spikeRing{};
+    float kartGroundY = 0.0f, kartReach = 1.0f; // kart space: the wheels' lowest point; the farthest from the centre
     core::Vec3 arenaMin, arenaMax;
     Material material{}; // raylib's default maps; each pass draws it with its own shader
-    Shader lit{}, depth{}, fxaa{};
+    Shader lit{}, depth{}, fxaa{}, particle{};
     int litLightVP = -1, litCameraPos = -1, fxaaRcpFrame = -1;
+    int partViewProj = -1, partCamRight = -1, partCamUp = -1, partCamForward = -1, partCameraPos = -1;
+    gl::StreamBuffer billboards;
+    std::vector<BillboardVertex> batch; // this frame's, kept for its capacity
     gl::ShadowMap shadow;
     gl::GpuTimer timer;
     RenderTexture2D scene{};
@@ -140,6 +166,8 @@ struct Renderer::Impl {
         stats.triangles += mesh.triangleCount;
     }
     void setLighting();
+    void drawDynamic(const RenderList& list, const Material& material);
+    void drawBillboards(const RenderList& list, const CameraView& view);
 };
 
 void Renderer::Impl::setLighting()
@@ -150,18 +178,89 @@ void Renderer::Impl::setLighting()
     const float texel = 1.0f / static_cast<float>(shadow.size);
     const float normalOffset = 1.5f * kShadowBoxM * texel; // 1.5 shadow texels, in metres
     const int unit = kShadowUnit;
-    SetShaderValue(lit, GetShaderLocation(lit, "sunDir"), &sunDir, SHADER_UNIFORM_VEC3);
-    SetShaderValue(lit, GetShaderLocation(lit, "sunColor"), &kSunColor, SHADER_UNIFORM_VEC3);
-    SetShaderValue(lit, GetShaderLocation(lit, "skyColor"), &kSkyLight, SHADER_UNIFORM_VEC3);
-    SetShaderValue(lit, GetShaderLocation(lit, "groundColor"), &kGroundLight, SHADER_UNIFORM_VEC3);
-    SetShaderValue(lit, GetShaderLocation(lit, "fogColor"), &fog, SHADER_UNIFORM_VEC3);
-    SetShaderValue(lit, GetShaderLocation(lit, "fogRange"), &kFogRangeM, SHADER_UNIFORM_VEC2);
+    for (const Shader& s : {particle, lit}) { // lit last: init left it bound before M3
+        SetShaderValue(s, GetShaderLocation(s, "sunDir"), &sunDir, SHADER_UNIFORM_VEC3);
+        SetShaderValue(s, GetShaderLocation(s, "sunColor"), &kSunColor, SHADER_UNIFORM_VEC3);
+        SetShaderValue(s, GetShaderLocation(s, "skyColor"), &kSkyLight, SHADER_UNIFORM_VEC3);
+        SetShaderValue(s, GetShaderLocation(s, "groundColor"), &kGroundLight, SHADER_UNIFORM_VEC3);
+        SetShaderValue(s, GetShaderLocation(s, "fogColor"), &fog, SHADER_UNIFORM_VEC3);
+        SetShaderValue(s, GetShaderLocation(s, "fogRange"), &kFogRangeM, SHADER_UNIFORM_VEC2);
+    }
     SetShaderValue(lit, GetShaderLocation(lit, "shadowTexel"), &texel, SHADER_UNIFORM_FLOAT);
     SetShaderValue(lit, GetShaderLocation(lit, "shadowNormalOffset"), &normalOffset, SHADER_UNIFORM_FLOAT);
     SetShaderValue(lit, GetShaderLocation(lit, "shadowMap"), &unit, SHADER_UNIFORM_INT);
     litLightVP = GetShaderLocation(lit, "lightVP");
     litCameraPos = GetShaderLocation(lit, "cameraPos");
     fxaaRcpFrame = GetShaderLocation(fxaa, "rcpFrame");
+    partViewProj = GetShaderLocation(particle, "viewProj");
+    partCamRight = GetShaderLocation(particle, "camRight");
+    partCamUp = GetShaderLocation(particle, "camUp");
+    partCamForward = GetShaderLocation(particle, "camForward");
+    partCameraPos = GetShaderLocation(particle, "cameraPos");
+}
+
+// Everything but the arena, in either pass: karts (a wreck darkened, a spiked kart in its hoop), entities and crystals.
+void Renderer::Impl::drawDynamic(const RenderList& list, const Material& m)
+{
+    const auto draw = [this, &m](const Mesh& mesh, const core::Pose& pose) {
+        DrawMesh(mesh, m, modelMatrix(pose));
+        count(mesh);
+    };
+    for (const KartDraw& kart : list.karts) {
+        if (kart.seat < karts.size()) {
+            draw(kart.wrecked ? wrecks[kart.seat] : karts[kart.seat], kart.pose);
+            if (kart.spiked) {
+                draw(spikeRing, kart.pose);
+            }
+        }
+    }
+    for (const EntityDraw& e : list.entities) {
+        const size_t kind = static_cast<size_t>(e.kind);
+        if (kind >= 1 && kind <= entities.size()) {
+            draw(entities[kind - 1], {e.position, e.rotation});
+        }
+    }
+    for (const LootDraw& box : list.loot) {
+        const float half = 0.5f * box.yawRad;
+        draw(loot, {box.position, {0.0f, std::sin(half), 0.0f, std::cos(half)}});
+    }
+}
+
+// The shield rings, the tracers and the particles: one draw of the stream buffer, opaque, both faces.
+void Renderer::Impl::drawBillboards(const RenderList& list, const CameraView& view)
+{
+    batch.clear();
+    for (const KartDraw& kart : list.karts) {
+        if (kart.shielded) {
+            appendShieldRing(batch, kart.pose, kartGroundY + 0.04f, kartReach, kShieldColor);
+        }
+    }
+    for (const TracerDraw& t : list.tracers) {
+        Rgba8 color = pal::kSeatColors[t.seat % pal::kSeatColors.size()];
+        color.a = 255; // glowing
+        appendTracer(batch, t.from, t.to, view.eye, kTracerWidthM, color);
+    }
+    const core::Vec3 forward = core::normalized(view.target - view.eye);
+    const core::Vec3 right = core::normalized(core::cross(forward, view.up));
+    const core::Vec3 up = core::cross(right, forward);
+    appendParticles(batch, list.particles, right, up); // last, so only particles are cut if the buffer is full
+    if (batch.empty()) {
+        return;
+    }
+    const Matrix viewProj = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
+    const Vector3 eye = toRaylib(view.eye), r = toRaylib(right), u = toRaylib(up), f = toRaylib(forward);
+    SetShaderValueMatrix(particle, partViewProj, viewProj);
+    SetShaderValue(particle, partCamRight, &r, SHADER_UNIFORM_VEC3);
+    SetShaderValue(particle, partCamUp, &u, SHADER_UNIFORM_VEC3);
+    SetShaderValue(particle, partCamForward, &f, SHADER_UNIFORM_VEC3);
+    SetShaderValue(particle, partCameraPos, &eye, SHADER_UNIFORM_VEC3);
+    rlDrawRenderBatchActive(); // anything rlgl still holds goes first
+    rlDisableBackfaceCulling();
+    const int vertices = std::min(static_cast<int>(batch.size()), billboards.capacity);
+    gl::drawStream(billboards, batch.data(), vertices, particle.id);
+    rlEnableBackfaceCulling();
+    ++stats.drawCalls;
+    stats.triangles += vertices / 3;
 }
 
 Renderer::Renderer() : impl_(std::make_unique<Impl>()) {}
@@ -188,6 +287,7 @@ bool Renderer::init(const RenderSettings& s, const ArenaVisual& arena, std::span
     r.settings = s;
     if (!loadShader(r.lit, "lit.vert", "lit.frag", error) || !loadShader(r.depth, "depth.vert", "depth.frag", error) ||
         !loadShader(r.fxaa, "post.vert", "fxaa.frag", error) ||
+        !loadShader(r.particle, "particle.vert", "particle.frag", error) ||
         !gl::createShadowMap(r.shadow, s.shadowMapSize, error)) {
         shutdown();
         return false;
@@ -199,7 +299,28 @@ bool Renderer::init(const RenderSettings& s, const ArenaVisual& arena, std::span
     }
     for (const MeshData& kart : kartMeshes) {
         r.karts.push_back(upload(kart));
+        MeshData wreck = kart;
+        for (Vertex& v : wreck.vertices) {
+            v.color = pal::shade(v.color, kWreckShade);
+        }
+        r.wrecks.push_back(upload(wreck));
     }
+    // The shield ring and the Spike Ring's hoop fit the karts as drawn.
+    r.kartGroundY = 0.0f;
+    r.kartReach = 1.0f;
+    if (!kartMeshes.empty()) {
+        for (const Vertex& v : kartMeshes.front().vertices) {
+            r.kartGroundY = std::min(r.kartGroundY, v.position.y);
+            r.kartReach = std::max(r.kartReach, std::hypot(v.position.x, v.position.z));
+        }
+    }
+    for (int kind = 1; kind <= kEntityMeshKinds; ++kind) {
+        r.entities.push_back(upload(buildEntityMesh(static_cast<sim::EntityKind>(kind))));
+    }
+    r.loot = upload(buildLootMesh());
+    r.spikeRing = upload(buildSpikeRingMesh(r.kartReach + 0.1f));
+    gl::createStreamBuffer(r.billboards, static_cast<int>(sizeof(BillboardVertex)), kBillboardCapacity,
+                           kBillboardAttribs);
     r.arenaMin = arena.boundsMin;
     r.arenaMax = arena.boundsMax;
     r.timer.init(kMarkCount); // false only means no GPU times
@@ -213,12 +334,23 @@ void Renderer::shutdown()
     for (const ChunkMesh& chunk : r.arena) {
         UnloadMesh(chunk.mesh);
     }
-    for (const Mesh& mesh : r.karts) {
-        UnloadMesh(mesh);
+    for (const std::vector<Mesh>* meshes : {&r.karts, &r.wrecks, &r.entities}) {
+        for (const Mesh& mesh : *meshes) {
+            UnloadMesh(mesh);
+        }
+    }
+    for (Mesh* mesh : {&r.loot, &r.spikeRing}) {
+        if (mesh->vaoId != 0) {
+            UnloadMesh(*mesh);
+        }
+        *mesh = {};
     }
     r.arena.clear();
     r.karts.clear();
-    for (Shader* shader : {&r.lit, &r.depth, &r.fxaa}) {
+    r.wrecks.clear();
+    r.entities.clear();
+    gl::destroyStreamBuffer(r.billboards);
+    for (Shader* shader : {&r.lit, &r.depth, &r.fxaa, &r.particle}) {
         if (shader->locs != nullptr) { // a shader that failed has its locations allocated too
             UnloadShader(*shader);
         }
@@ -291,12 +423,7 @@ void Renderer::drawWorld(const RenderList& list, const CameraView& view, int fra
                 r.count(chunk.mesh);
             }
         }
-        for (const KartDraw& kart : list.karts) {
-            if (kart.seat < r.karts.size()) {
-                DrawMesh(r.karts[kart.seat], depth, modelMatrix(kart.pose));
-                r.count(r.karts[kart.seat]);
-            }
-        }
+        r.drawDynamic(list, depth); // particles cast no shadow (D17)
     }
     EndMode3D();
     gl::endShadowPass(framebufferWidth, framebufferHeight);
@@ -319,12 +446,8 @@ void Renderer::drawWorld(const RenderList& list, const CameraView& view, int fra
         DrawMesh(chunk.mesh, lit, MatrixIdentity());
         r.count(chunk.mesh);
     }
-    for (const KartDraw& kart : list.karts) {
-        if (kart.seat < r.karts.size()) {
-            DrawMesh(r.karts[kart.seat], lit, modelMatrix(kart.pose));
-            r.count(r.karts[kart.seat]);
-        }
-    }
+    r.drawDynamic(list, lit);
+    r.drawBillboards(list, view);
     gl::bindTexture2D(kShadowUnit, 0); // the next shadow pass writes it
     EndMode3D();
     EndTextureMode(); // back to BeginDrawing's state: the backbuffer, its viewport and 2D matrices

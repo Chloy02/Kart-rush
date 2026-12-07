@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,24 @@ void destroyShadowMap(ShadowMap& map); // idempotent
 void beginShadowPass(const ShadowMap& map);
 // Turns the offset off and binds the default framebuffer back, with a viewport of width x height.
 void endShadowPass(int viewportWidth, int viewportHeight);
+
+// A vertex buffer refilled every frame, drawn as triangles: the billboard batch (D17). One VAO over a STREAM_DRAW
+// buffer that each draw orphans before filling, so the CPU never waits for the GPU to finish the last frame's copy.
+struct VertexAttrib {
+    unsigned location;
+    int components;
+    bool normalizedBytes; // unsigned bytes read as 0..1; otherwise floats
+    int offset;           // bytes into the vertex
+};
+struct StreamBuffer {
+    unsigned vao = 0, vbo = 0;
+    int stride = 0, capacity = 0; // bytes per vertex, and vertices
+};
+void createStreamBuffer(StreamBuffer& out, int stride, int capacity, std::span<const VertexAttrib> attribs);
+void destroyStreamBuffer(StreamBuffer& buffer); // idempotent
+// Uploads `count` vertices (at most the capacity) and draws them as triangles with `program`, under the current depth,
+// cull and blend state. It leaves no program, VAO or buffer bound.
+void drawStream(const StreamBuffer& buffer, const void* vertices, int count, unsigned program);
 
 // GPU timestamps (ARB_timer_query, core in 3.3): `marks` per frame, in a ring of kRing frames. A frame is read back
 // kRing frames later, and only if the GPU has finished it by then, so the CPU never waits for the GPU.

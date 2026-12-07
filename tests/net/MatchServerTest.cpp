@@ -82,9 +82,9 @@ TEST_CASE("another protocol version or build gets Reject VersionMismatch, and ta
 {
     Rig rig(2);
     FakeClient& other = rig.add();
-    SUBCASE("protocol version 2")
+    SUBCASE("a later protocol version") // re-pin: 2 is ours since M3 (protocol 1 is net/match-section's case)
     {
-        other.hello(2);
+        other.hello(static_cast<uint16_t>(kProtocolVersion + 1));
     }
     SUBCASE("another build")
     {

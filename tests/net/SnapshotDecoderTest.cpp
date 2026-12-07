@@ -205,6 +205,7 @@ TEST_CASE("an attacker or an entity spawned before tick 0, and a held run past t
         for (int i = 0; i < kPairCooldownCount; ++i) {
             b.u(0, 4);
         }
+        zeroMatchBlock(b); // protocol 2
         for (int seat = 0; seat < kMaxKarts; ++seat) {
             b.u(0, 1);
         }
@@ -250,6 +251,7 @@ TEST_CASE("each section decoder refuses on its own, behind the packet-level chec
         for (int i = 0; i < kPairCooldownCount; ++i) {
             b.u(0, 4);
         }
+        zeroMatchBlock(b); // protocol 2: the match section ends with the block
         const auto bytes = b.bytes();
         BitReader r(bytes);
         QuantizedWorld w;
@@ -299,7 +301,7 @@ TEST_CASE("the range rules: a position past 1,024 m and the newest-held-input of
     const auto delta = [&](int32_t dx, int32_t dy, int ack) {
         Bits b;
         b.u(5, 8).u(s, 32).u(10, 7).s(kLeadUnknown, 8).s(ack, 8).u(0, 16).u(0, 8).u(0, 6);
-        b.u(0, 1).u(0, 1);         // match state unchanged
+        b.u(0, 1).u(0, 1).u(0, 1); // match state unchanged: RNG, cooldowns and (protocol 2) the match block
         b.u(1, 1).u(1, 1).u(1, 1); // seat 0: changed, active, position present
         b.u(1, 1).s(dx, 12).u(1, 1).s(dy, 12).u(1, 1).s(0, 12);
         for (int group = 0; group < 7; ++group) {

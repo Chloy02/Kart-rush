@@ -4,6 +4,8 @@
 
 #include "core/Log.hpp"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <utility>
 
@@ -30,16 +32,22 @@ using GLfloat = float;
 using GLdouble = double;
 using GLuint64 = uint64_t;
 using GLchar = char;
+using GLsizeiptr = std::ptrdiff_t;
+using GLintptr = std::ptrdiff_t;
 
 constexpr GLenum GL_NO_ERROR = 0;
 constexpr GLenum GL_NONE = 0;
+constexpr GLboolean GL_FALSE = 0;
 constexpr GLboolean GL_TRUE = 1;
+constexpr GLenum GL_TRIANGLES = 0x0004;
 constexpr GLbitfield GL_DEPTH_BUFFER_BIT = 0x00000100;
 constexpr GLenum GL_LEQUAL = 0x0203;
 constexpr GLenum GL_DEPTH_TEST = 0x0B71;
 constexpr GLenum GL_TEXTURE_2D = 0x0DE1;
 constexpr GLenum GL_TEXTURE_BORDER_COLOR = 0x1004;
+constexpr GLenum GL_UNSIGNED_BYTE = 0x1401;
 constexpr GLenum GL_UNSIGNED_INT = 0x1405;
+constexpr GLenum GL_FLOAT = 0x1406;
 constexpr GLenum GL_DEPTH_COMPONENT = 0x1902;
 constexpr GLenum GL_VENDOR = 0x1F00;
 constexpr GLenum GL_RENDERER = 0x1F01;
@@ -63,6 +71,8 @@ constexpr GLenum GL_COMPARE_REF_TO_TEXTURE = 0x884E;
 constexpr GLenum GL_QUERY_COUNTER_BITS = 0x8864;
 constexpr GLenum GL_QUERY_RESULT = 0x8866;
 constexpr GLenum GL_QUERY_RESULT_AVAILABLE = 0x8867;
+constexpr GLenum GL_ARRAY_BUFFER = 0x8892;
+constexpr GLenum GL_STREAM_DRAW = 0x88E0;
 constexpr GLenum GL_SHADING_LANGUAGE_VERSION = 0x8B8C;
 constexpr GLenum GL_FRAMEBUFFER_COMPLETE = 0x8CD5;
 constexpr GLenum GL_DEPTH_ATTACHMENT = 0x8D00;
@@ -105,6 +115,18 @@ struct Api {
     void(KR_APIENTRY* GetQueryiv)(GLenum, GLenum, GLint*);
     void(KR_APIENTRY* GetQueryObjectiv)(GLuint, GLenum, GLint*);
     void(KR_APIENTRY* GetQueryObjectui64v)(GLuint, GLenum, GLuint64*);
+    void(KR_APIENTRY* GenVertexArrays)(GLsizei, GLuint*);
+    void(KR_APIENTRY* DeleteVertexArrays)(GLsizei, const GLuint*);
+    void(KR_APIENTRY* BindVertexArray)(GLuint);
+    void(KR_APIENTRY* GenBuffers)(GLsizei, GLuint*);
+    void(KR_APIENTRY* DeleteBuffers)(GLsizei, const GLuint*);
+    void(KR_APIENTRY* BindBuffer)(GLenum, GLuint);
+    void(KR_APIENTRY* BufferData)(GLenum, GLsizeiptr, const void*, GLenum);
+    void(KR_APIENTRY* BufferSubData)(GLenum, GLintptr, GLsizeiptr, const void*);
+    void(KR_APIENTRY* VertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*);
+    void(KR_APIENTRY* EnableVertexAttribArray)(GLuint);
+    void(KR_APIENTRY* DrawArrays)(GLenum, GLint, GLsizei);
+    void(KR_APIENTRY* UseProgram)(GLuint);
 };
 
 Api g{};
@@ -187,6 +209,18 @@ bool init(ProcLoader loader, std::string& error)
     load(loader, g.GetQueryiv, "glGetQueryiv", missing);
     load(loader, g.GetQueryObjectiv, "glGetQueryObjectiv", missing);
     load(loader, g.GetQueryObjectui64v, "glGetQueryObjectui64v", missing);
+    load(loader, g.GenVertexArrays, "glGenVertexArrays", missing);
+    load(loader, g.DeleteVertexArrays, "glDeleteVertexArrays", missing);
+    load(loader, g.BindVertexArray, "glBindVertexArray", missing);
+    load(loader, g.GenBuffers, "glGenBuffers", missing);
+    load(loader, g.DeleteBuffers, "glDeleteBuffers", missing);
+    load(loader, g.BindBuffer, "glBindBuffer", missing);
+    load(loader, g.BufferData, "glBufferData", missing);
+    load(loader, g.BufferSubData, "glBufferSubData", missing);
+    load(loader, g.VertexAttribPointer, "glVertexAttribPointer", missing);
+    load(loader, g.EnableVertexAttribArray, "glEnableVertexAttribArray", missing);
+    load(loader, g.DrawArrays, "glDrawArrays", missing);
+    load(loader, g.UseProgram, "glUseProgram", missing);
     if (!missing.empty()) {
         g = {};
         error = "missing GL entry points: " + missing;
@@ -314,6 +348,55 @@ void endShadowPass(int viewportWidth, int viewportHeight)
     g.PolygonOffset(0.0f, 0.0f);
     g.BindFramebuffer(GL_FRAMEBUFFER, 0);
     g.Viewport(0, 0, viewportWidth, viewportHeight);
+}
+
+void createStreamBuffer(StreamBuffer& out, int stride, int capacity, std::span<const VertexAttrib> attribs)
+{
+    out = {};
+    out.stride = stride;
+    out.capacity = capacity;
+    g.GenVertexArrays(1, &out.vao);
+    g.BindVertexArray(out.vao);
+    g.GenBuffers(1, &out.vbo);
+    g.BindBuffer(GL_ARRAY_BUFFER, out.vbo);
+    g.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(stride) * capacity, nullptr, GL_STREAM_DRAW);
+    for (const VertexAttrib& a : attribs) {
+        // The offset into the bound buffer, passed as a pointer: GL's own convention.
+        const void* offset = reinterpret_cast<const void*>(static_cast<std::uintptr_t>(a.offset));
+        g.VertexAttribPointer(a.location, a.components, a.normalizedBytes ? GL_UNSIGNED_BYTE : GL_FLOAT,
+                              a.normalizedBytes ? GL_TRUE : GL_FALSE, stride, offset);
+        g.EnableVertexAttribArray(a.location);
+    }
+    g.BindVertexArray(0); // raylib binds its own before each draw, and must find none of ours
+    g.BindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void destroyStreamBuffer(StreamBuffer& buffer)
+{
+    if (buffer.vao != 0) {
+        g.DeleteVertexArrays(1, &buffer.vao);
+    }
+    if (buffer.vbo != 0) {
+        g.DeleteBuffers(1, &buffer.vbo);
+    }
+    buffer = {};
+}
+
+void drawStream(const StreamBuffer& buffer, const void* vertices, int count, unsigned program)
+{
+    count = std::min(count, buffer.capacity);
+    if (buffer.vao == 0 || count <= 0) {
+        return;
+    }
+    g.BindBuffer(GL_ARRAY_BUFFER, buffer.vbo);
+    g.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(buffer.stride) * buffer.capacity, nullptr, GL_STREAM_DRAW);
+    g.BufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(buffer.stride) * count, vertices);
+    g.UseProgram(program);
+    g.BindVertexArray(buffer.vao);
+    g.DrawArrays(GL_TRIANGLES, 0, count);
+    g.BindVertexArray(0);
+    g.UseProgram(0); // rlgl binds its current shader again before its next draw
+    g.BindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
 bool GpuTimer::init(int marks)

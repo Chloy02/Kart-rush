@@ -82,12 +82,14 @@ bool fitDeltaBits(FireSpam& f, size_t target)
     return deltaBits(f.content, f.base, 0) == target;
 }
 
-} // namespace
+// The ruling's worst case (B1, m4): 8 karts changed in every group, 64 entities (moved, at rest and 8 new), 7 bot
+// seats holding 12 inputs, and 32 hits due. Its match block is zero in both, so in a delta it is one bit.
+struct WorstCase {
+    QuantizedWorld base;
+    SnapshotContent c;
+};
 
-TEST_SUITE("net/snapshot") {
-// ---- the packet limit ----
-
-TEST_CASE("the ruling's worst case fits one packet")
+WorstCase worstCase()
 {
     const Tick baseTick = 19988, s = baseTick + 12; // a 150 ms baseline is 10-12 ticks old
     QuantizedWorld base = worldAt(baseTick), cur = base;
@@ -130,15 +132,12 @@ TEST_CASE("the ruling's worst case fits one packet")
         events.push_back(entityEvent(EventKind::EntityHitKart, s - (i % 4), cur.entities[i].id, i % 8));
     }
     setEvents(c, events);
+    return {base, c};
+}
 
-    const Delta d = encodeDelta(c, base);
-    // The pinned parts of the estimate (B1, m4): 79 + 2,396 + 1,382 + 242 + 2,840 + 3,833 = 10,772 bits.
-    CHECK(deltaBits(c, base, 32) == 10772);
-    CHECK(d.result.fits);
-    CHECK(d.result.eventsWritten == 32);
-    CHECK(d.result.size == 1347);
-    CHECK(d.result.size <= kMaxPacketPayload);
-
+// The worst case's relay, on the odd tick after S: 7 seats of 4 commands, every one unlike the one before.
+size_t worstRelaySize(Tick s)
+{
     InputRelayMsg relay;
     relay.serverTick = s + 1;
     for (uint8_t seat = 1; seat < kMaxKarts; ++seat) {
@@ -150,7 +149,29 @@ TEST_CASE("the ruling's worst case fits one packet")
         }
     }
     std::array<uint8_t, 256> relayBytes{};
-    const size_t relaySize = encode(relay, relayBytes);
+    return encode(relay, relayBytes);
+}
+
+} // namespace
+
+TEST_SUITE("net/snapshot") {
+// ---- the packet limit ----
+
+TEST_CASE("the ruling's worst case fits one packet")
+{
+    const auto [base, c] = worstCase();
+    const Tick s = c.header.tick;
+
+    const Delta d = encodeDelta(c, base);
+    // The pinned parts of the estimate (B1, m4): 79 + 2,396 + 1,382 + 243 + 2,840 + 3,833 = 10,773 bits. Re-pin,
+    // protocol 2: the match section's 242 bits gain the match block's "unchanged" bit.
+    CHECK(deltaBits(c, base, 32) == 10773);
+    CHECK(d.result.fits);
+    CHECK(d.result.eventsWritten == 32);
+    CHECK(d.result.size == 1347);
+    CHECK(d.result.size <= kMaxPacketPayload);
+
+    const size_t relaySize = worstRelaySize(s);
     CHECK(relaySize == 112);
     const size_t perSecond = (d.result.size + 40) * 30 + (relaySize + 40) * 30;
     CHECK(perSecond <= 48000); // 384 kbps
@@ -159,6 +180,39 @@ TEST_CASE("the ruling's worst case fits one packet")
     SnapshotContent back;
     REQUIRE(roundTrip(c, base, back) == DecodeStatus::Complete);
     CHECK(sameContent(back, c));
+}
+
+TEST_CASE("protocol 2: the worst case with a changed match block defers events, and holds 384 kbps")
+{
+    // Review minor 2: every seat's score, deaths and spawn changed, and all 16 boxes waiting, the dearest block (1 +
+    // 8 x 19 + 16 x 17 = 425 bits). With all 32 hits that is 1,400 B, past the limit, so events are deferred: the
+    // designed mechanism (ADR-004, revised), never state.
+    auto [base, c] = worstCase();
+    const Tick s = c.header.tick;
+    for (size_t i = 0; i < kMaxKarts; ++i) {
+        c.state.match.seats[i] = {static_cast<uint8_t>(20 + i), static_cast<uint8_t>(i), static_cast<uint8_t>(i), 0};
+    }
+    for (size_t box = 0; box < kMaxLootBoxes; ++box) {
+        c.state.match.lootReadyTick[box] = s + 360 - static_cast<Tick>(box);
+    }
+    const size_t allEvents = deltaBits(c, base, 32);
+    CHECK(allEvents == 10773 - 1 + 425);
+    CHECK((allEvents + 7) / 8 == 1400);
+    const Delta d = encodeDelta(c, base);
+    REQUIRE(d.result.fits);
+    CHECK(d.result.eventsWritten == 24); // the 9,821 bits without events leave 1,059: 24 hits of 43
+    CHECK(d.result.size == 1357);
+    const size_t perSecond = (d.result.size + 40) * 30 + (worstRelaySize(s) + 40) * 30;
+    CHECK(perSecond <= 48000); // 384 kbps
+    MESSAGE("worst case with a changed match block: " << (allEvents + 7) / 8 << " B with all 32 events; sent "
+                                                      << d.result.size << " B with " << d.result.eventsWritten
+                                                      << " events, " << perSecond * 8 / 1000 << " kbps (" << perSecond
+                                                      << " B/s of 48,000)");
+    SnapshotContent back;
+    REQUIRE(roundTrip(c, base, back) == DecodeStatus::Complete);
+    SnapshotContent expected = c;
+    expected.eventCount = d.result.eventsWritten;
+    CHECK(sameContent(back, expected));
 }
 
 TEST_CASE("fire-spam steady state: 8 clients")
@@ -345,8 +399,8 @@ TEST_CASE("a full snapshot at the entity cap is complete, in at most three parts
     CHECK(back.eventCount == parts.eventsWritten);
     CHECK(std::equal(back.events.begin(), back.events.begin() + back.eventCount, c.events.begin()));
     CHECK(parts.eventsWritten == 32); // part 0 has room for all of them, so none is deferred
-    CHECK(parts.sizes[0] >= 975);
-    CHECK(parts.sizes[0] <= 995);
+    CHECK(parts.sizes[0] >= 996);     // re-pin, protocol 2: 975-995 plus the match block in full, 168 bits (21 B)
+    CHECK(parts.sizes[0] <= 1016);
     CHECK(parts.sizes[1] >= 1205);
     CHECK(parts.sizes[1] <= 1230);
     MESSAGE("full snapshot at the cap: part 0 " << parts.sizes[0] << " B (" << parts.eventsWritten

@@ -25,6 +25,14 @@ The directories are `raylib/`, `jolt/`, `enet/`, `recastnavigation/` and `doctes
   - raylib and Jolt use their own CMake files (`raylib/CMakeLists.txt` and `jolt/Build/CMakeLists.txt`).
   - ENet, Recast, Detour and doctest are built from our own source-glob targets. Recast's own CMake forces `-Werror` and `-g`, so it is never used.
 
+## Bundled assets
+
+Third-party assets live under `assets/`, not here, and are embedded into the game at build time.
+
+| Asset | Source | SHA-256 | Licence |
+|---|---|---|---|
+| `assets/fonts/LilitaOne-Regular.ttf` (the HUD font, M3) | Lilita One by Juan Montoreano, copied unmodified from HillRush, which ships it with its `OFL.txt` | `f5b641c45c69d772ee4eda687bc9fda411d5cad6b0b45371491da4580cbc8d59` | OFL-1.1, with Reserved Font Name "Lilita" (`LICENSES/OFL-1.1.txt`; annotated in `REUSE.toml`) |
+
 ## Toolchains
 
 These are the compilers and tools inside the build images, recorded on 2026-11-04 from the cached images (ADR-005). The Dockerfiles pin each base image by digest, but install packages without versions, so a fresh image build can bring newer ones. Package versions get pinned before the first release.

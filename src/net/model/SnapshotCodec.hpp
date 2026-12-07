@@ -5,16 +5,16 @@
 // against a baseline the client acked) and SnapshotPart (type 6, a full snapshot in 2 or 3 parts), the encoders the
 // server uses, and the decoder the client uses. Protocol contract items 3, 5, 6, 8, 9 and 10 (Wire.hpp) land here.
 //
-// Wire format (protocol 1; little-endian bit packing after the type byte, see BitPacking.hpp). S is the snapshot's
+// Wire format (protocol 2, M3; little-endian bit packing after the type byte, see BitPacking.hpp). S is the snapshot's
 // tick, and every tick on the wire except S itself is an offset from it, so no field holds a full tick but S.
-//   delta, type 5: u32 S · u7 S-baseline (even, 2..126) · s8 lead · s8 newest held input - S (-128 = none) · u16
-//   echoMs,
-//                  then inputs, events, match state, karts and entities, each as a delta against the baseline.
+//   delta, type 5: u32 S · u7 S-baseline (even, 2..126) · s8 lead · s8 newest held input - S (-128 = none) ·
+//                  u16 echoMs, then inputs, events, match state, karts and entities, each as a delta against the
+//                  baseline.
 //   part, type 6:  u32 S · u2 part · u2 partCount (2..3). Part 0: s8 lead · s8 newest held input - S · u16 echoMs, then
 //                  inputs, events, match state, karts, all in full. Parts 1 and 2: u7 totalEntities · u7 firstIndex ·
 //                  u7 count, then that many full entities.
-// The section layouts are written out beside their codecs (SnapshotSections.cpp), and pinned bit for bit by
-// tests/net/SnapshotLayoutTest.cpp.
+// The section layouts are written out at the top of SnapshotSections.cpp, and pinned bit for bit by
+// tests/net/SnapshotLayoutTest.cpp and, for protocol 2's match block and events, tests/net/MatchSectionTest.cpp.
 //
 // The packet limit is kept by mechanism, never by dropping state (ADR-004, revised):
 //   - Every snapshot is a complete world state: the encoder never leaves out a kart, an entity or a field.
@@ -120,6 +120,16 @@ enum class DecodeStatus : uint8_t {
     Stale            // not newer than the newest complete snapshot; nothing was taken
 };
 
+// Whether an event is in its wire form, the form the decoder rebuilds (whatever its age), by each kind's own rules:
+//   KartBump        seatA and seatB seats, no entity, reserved 0;
+//   Entity{Spawned, Despawned, Evicted}: an entity of a seat's, seatA its owner, seatB kNoSeat, reserved 0;
+//   EntityHitKart   seatA the victim, an entity of a seat's, seatB kNoSeat, reserved 0;
+//   KartWrecked     seatA the victim, seatB the credited seat or kNoSeat, reserved a DamageCause (1-5), no entity;
+//   LootPicked      seatA the picker, seatB kNoSeat, reserved a WeaponKind (1-4), entity the box index (0-15).
+// The encoder asserts it of every event it writes, and the server puts nothing else into an outbox (B1), so a release
+// build never sends an event that a client would rebuild as another.
+[[nodiscard]] bool wireFormEvent(const sim::SimEvent& e);
+
 // The client's side. It keeps the last kBaselineRing complete snapshots as baselines and assembles full snapshots from
 // their parts, which may arrive in any order. At most two full snapshots are assembled at once; a part of an older tick
 // than both is Stale.
@@ -162,8 +172,8 @@ class SnapshotDecoder {
     std::array<Assembly, kAssemblySlots> assemblies_{};
 };
 
-// What the two source files of the codec share: the bit sink with its exact bit count, and the per-section codecs.
-// Internal: nothing outside SnapshotCodec.cpp and SnapshotSections.cpp calls these.
+// What the source files of the codec share: the bit sink with its exact bit count, and the per-section codecs.
+// Internal: nothing outside SnapshotCodec.cpp, SnapshotSections.cpp and SnapshotMatchSections.cpp calls these.
 namespace detail {
 
 // A BitWriter that also counts the bits it was given, exactly (BitWriter itself reports whole bytes), or, with no
@@ -202,6 +212,7 @@ class BitSink {
 void writeInputs(BitSink& s, const SnapshotInputs& in, sim::Tick now);
 [[nodiscard]] size_t eventBits(const sim::SimEvent& e);
 void writeEvents(BitSink& s, std::span<const sim::SimEvent> events, sim::Tick now);
+// The match state's S is cur.tick, and the decoder's is out.tick, which the caller sets to S before reading.
 void writeMatchState(BitSink& s, const sim::QuantizedWorld& cur, const sim::QuantizedWorld* baseline);
 void writeKarts(BitSink& s, const sim::QuantizedWorld& cur, const sim::QuantizedWorld* baseline, sim::Tick now);
 void writeEntitiesDelta(BitSink& s, const sim::QuantizedWorld& cur, const sim::QuantizedWorld& baseline, sim::Tick now);
@@ -221,7 +232,7 @@ void writeFullEntity(BitSink& s, const sim::QuantizedEntity& e, sim::Tick now);
 
 // What dequantize relies on and validates nothing of: entityCount within the table, every live entity of a known kind
 // with its owner in range, in strictly ascending id order, every slot beyond the count and every inactive kart
-// all-zero, a kart's lastAttacker in -1..7, and an odd PCG increment.
+// all-zero, a kart's lastAttacker in -1..7, an odd PCG increment, and every seat's respawn point one of the 8 spawns.
 [[nodiscard]] bool validWorld(const sim::QuantizedWorld& w);
 
 } // namespace detail

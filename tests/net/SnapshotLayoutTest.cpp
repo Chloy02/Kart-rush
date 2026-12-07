@@ -75,6 +75,7 @@ TEST_CASE("a delta's layout is pinned bit for bit")
     for (int i = 0; i < kPairCooldownCount; ++i) {
         e.u(i == 0 ? 15 : (i == 27 ? 3 : 0), 4);
     }
+    e.u(0, 1);                                                       // re-pin, protocol 2: the match block, unchanged
     e.u(1, 1).u(1, 1);                                               // seat 0: changed, active
     e.u(1, 1).u(1, 1).s(5, 12).u(0, 1).s(3200, 21).u(1, 1).s(0, 12); // position
     e.u(0, 1).u(0, 1).u(0, 1).u(0, 1).u(0, 1).u(0, 1);               // orientation .. timers unchanged
@@ -153,6 +154,7 @@ TEST_CASE("a full snapshot's parts are pinned bit for bit")
     for (int i = 0; i < kPairCooldownCount; ++i) {
         p0.u(0, 4);
     }
+    zeroMatchBlock(p0); // re-pin, protocol 2: the match block in full, all-zero
     p0.u(0, 1).u(1, 1); // seat 0 empty, seat 1 active
     p0.s(-3, 21).s(4, 21).s(-5, 21).u(0x12345678, 32);
     p0.s(1, 16).s(2, 16).s(3, 16).s(4, 16).s(5, 16).s(6, 16);

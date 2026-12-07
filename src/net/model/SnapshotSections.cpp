@@ -1,19 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The snapshot's sections, one encoder and one decoder each (SnapshotCodec.cpp frames them into packets). Every
-// section has a delta form against a baseline and a full form, and the full form is the delta's without its "changed"
-// bits and with every group present.
+// The snapshot's sections (protocol 2, M3), one encoder and one decoder each (SnapshotCodec.cpp frames them into
+// packets). Every section has a delta form against a baseline and a full form, and the full form is the delta's
+// without its "changed" bits and with every group present. The karts and the entities are coded here; the inputs in
+// SnapshotCodec.cpp; the events and the match state in SnapshotMatchSections.cpp.
 //
-//   inputs   u8 occupied. Per occupied seat, ascending: cmd applied at S · u1 repeated · u4 heldCount; when heldCount >
-//   0,
-//            u6 firstHeld-S-1 and cmdSeq(heldCount).
-//   events   u6 count (at most 32). Per event, in the order given: u3 kind · u10 S-tick, then by kind: KartBump u3
-//   seatA ·
-//            u3 seatB; Entity{Spawned, Despawned, Evicted} eid; EntityHitKart u3 seatA · eid. eid is u3 owner · u16
-//            spawn tick low bits · u8 slot, so an entity event carries nothing but its id.
+//   inputs   u8 occupied. Per occupied seat, ascending: cmd applied at S · u1 repeated · u4 heldCount; when
+//            heldCount > 0, u6 firstHeld-S-1 and cmdSeq(heldCount).
+//   events   u6 count (at most 32). Per event, in the order given: u3 kind · u10 S-tick, then by kind: KartBump
+//            u3 seatA · u3 seatB; Entity{Spawned, Despawned, Evicted} eid; EntityHitKart u3 seatA · eid; KartWrecked
+//            u3 seatA · u4 seatB (8 = none) · u3 cause; LootPicked u3 seatA · u4 box · u3 weapon. eid is u3 owner ·
+//            u16 spawn tick low bits · u8 slot, so an entity event carries nothing but its id.
 //   match    RNG: in a delta u1 changed, then u64 state · u64 inc (an even inc is Malformed). Cooldowns: in a delta u1
-//            changed, then 28 x u4 for the pairs i < j.
+//            changed, then 28 x u4 for the pairs i < j. Match block (M3): in a delta u1 changed, then per seat u8
+//            score · u8 deaths · u3 respawnPoint, and per box (16) u1 zero, else u16 readyTick-S (a waiting box is
+//            never ready before S, and SeatScore::reserved is not on the wire).
 //   karts    Per seat 0-7: in a delta u1 changed (the kart differs from the baseline's), then u1 active. An active kart
 //            has 8 groups, each preceded in a delta by u1 changed: position (posD, or pos in a full) · orientation u32
 //            · velocity 3 x s16 · angular velocity 3 x s16 · suspension 4 x u12 · misc u8 flags, u1 life, u8 surface ·
@@ -58,7 +60,6 @@ constexpr int kDeltaBits = 12;
 constexpr int32_t kDeltaMin = -(1 << (kDeltaBits - 1)), kDeltaMax = (1 << (kDeltaBits - 1)) - 1;
 // Used by the encoders' asserts, which a release build does not compile.
 [[maybe_unused]] constexpr uint32_t kMaxAge16 = 0xFFFF;
-[[maybe_unused]] constexpr uint32_t kPairCooldownMax = 15;
 constexpr uint32_t kNoAttacker = 15;
 static_assert(sim::kMaxEntities <= 64, "entity indices are u6, counts are u7");
 
@@ -77,18 +78,6 @@ constexpr std::array<uint16_t QuantizedKart::*, 10> kTimers{
 [[nodiscard]] bool knownKind(uint8_t kind)
 {
     return sim::kindDef(static_cast<sim::EntityKind>(kind)).lifetimeTicks != 0;
-}
-
-[[nodiscard]] uint32_t low32(uint64_t v)
-{
-    return static_cast<uint32_t>(v & 0xFFFFFFFFu);
-}
-
-[[nodiscard]] uint64_t readU64(BitReader& r)
-{
-    const uint64_t lo = r.readBits(32);
-    const uint64_t hi = r.readBits(32);
-    return lo | (hi << 32);
 }
 
 // ---- positions and velocities ----
@@ -391,53 +380,6 @@ void writeEntityChange(BitSink& s, const QuantizedEntity& base, const QuantizedE
 
 } // namespace
 
-// ---- match state ----
-
-void writeMatchState(BitSink& s, const QuantizedWorld& cur, const QuantizedWorld* baseline)
-{
-    const bool delta = baseline != nullptr;
-    const bool rngChanged = !delta || cur.rngState != baseline->rngState || cur.rngInc != baseline->rngInc;
-    if (delta) {
-        s.flag(rngChanged);
-    }
-    if (rngChanged) {
-        s.bits(low32(cur.rngState), 32);
-        s.bits(static_cast<uint32_t>(cur.rngState >> 32), 32);
-        s.bits(low32(cur.rngInc), 32);
-        s.bits(static_cast<uint32_t>(cur.rngInc >> 32), 32);
-    }
-    const bool cooldownsChanged = !delta || cur.pairCooldown != baseline->pairCooldown;
-    if (delta) {
-        s.flag(cooldownsChanged);
-    }
-    if (cooldownsChanged) {
-        for (const uint8_t c : cur.pairCooldown) {
-            assert(c <= kPairCooldownMax && "a pair cooldown beyond the wire's u4");
-            s.bits(c, 4);
-        }
-    }
-}
-
-bool readMatchState(BitReader& r, const QuantizedWorld* baseline, QuantizedWorld& out)
-{
-    const bool delta = baseline != nullptr;
-    if (!delta || r.readBool()) {
-        const uint64_t state = readU64(r);
-        const uint64_t inc = readU64(r);
-        if ((inc & 1u) == 0) {
-            return false; // PCG needs an odd increment: refused here, before anything calls Rng::fromRaw (C3)
-        }
-        out.rngState = state;
-        out.rngInc = inc;
-    }
-    if (!delta || r.readBool()) {
-        for (uint8_t& c : out.pairCooldown) {
-            c = static_cast<uint8_t>(r.readBits(4));
-        }
-    }
-    return !r.failed();
-}
-
 // ---- karts ----
 
 void writeKarts(BitSink& s, const QuantizedWorld& cur, const QuantizedWorld* baseline, Tick now)
@@ -674,6 +616,10 @@ bool validWorld(const QuantizedWorld& w)
         } else if (k.active != 1 || k.life > 1 || k.lastAttacker < -1 || k.lastAttacker >= sim::kMaxKarts) {
             return false;
         }
+    }
+    // A spawn per seat (ArenaDef::spawns): any other respawn point would index past them.
+    if (std::ranges::any_of(w.match.seats, [](const sim::SeatScore& s) { return s.respawnPoint >= sim::kMaxKarts; })) {
+        return false;
     }
     for (size_t i = 0; i < w.entities.size(); ++i) {
         const QuantizedEntity& e = w.entities[i];

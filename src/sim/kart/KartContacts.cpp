@@ -41,6 +41,9 @@ constexpr float kFastPairRadiusFraction = 0.8f;
 // Sub-steps are half a chassis radius of relative motion apart. The cap is far above anything the speed clamps allow
 // (about 7 steps for two karts at 40 m/s head-on) and only bounds the cost of a state that is not a real one.
 constexpr int kMaxSweepSteps = 64;
+// Capsules this close after the resolution touch, for M3's rams (D8): a pair separated to the slop, or left just apart
+// by a rounding, still counts.
+constexpr float kTouchingGap = 1.0e-3f;
 
 struct PairContact {
     bool hit = false;
@@ -103,6 +106,15 @@ struct OrderedPair {
     pc.n = dist > kMinNormalDistance ? (onB - onA) / dist : fallbackNormal(a, b);
     pc.pen = contactDist - dist;
     return pc;
+}
+
+// Whether two karts' chassis capsules are within kTouchingGap of each other (a NaN pose never touches).
+[[nodiscard]] bool capsulesTouch(const HandlingDef& h, const KartState& a, const KartState& b)
+{
+    Vec3 onA;
+    Vec3 onB;
+    const float dist = closestSegmentSegment(kartSegment(h, a), kartSegment(h, b), onA, onB);
+    return dist <= 2.0f * h.chassisRadius + kTouchingGap;
 }
 
 // pairContact for a pair that may have passed through each other in the tick. Closest points at the tick's end are
@@ -175,7 +187,7 @@ using PairTable = std::array<std::array<bool, kMaxKarts>, kMaxKarts>;
 
 void resolveKartContacts(const HandlingDef& h, WorldState& w, std::span<const KartScratch, kMaxKarts> scratch,
                          const ChassisSweeper& sweeper, EventBuffer& events, StepDiagnostics& diag,
-                         uint32_t* /*touchingPairs*/)
+                         uint32_t* touchingPairs)
 {
     assert(core::simFpStateActive());
     constexpr size_t kSeats = kMaxKarts;
@@ -310,17 +322,27 @@ void resolveKartContacts(const HandlingDef& h, WorldState& w, std::span<const Ka
         }
     }
 
+    // M3 (D8): the touching pairs, judged from the same final positions, one bit per pair in M1's pair order. Only when
+    // asked for, so that the combat-off step does exactly M1's work.
     float maxPenetration = 0.0f;
+    uint32_t touching = 0;
+    uint32_t bit = 1;
     for (size_t i = 0; i < kSeats; ++i) {
-        for (size_t j = i + 1; j < kSeats; ++j) {
+        for (size_t j = i + 1; j < kSeats; ++j, bit <<= 1) {
             if (isLive(w.karts[i]) && isLive(w.karts[j])) {
                 // Oriented like every other call, so the figure is the same whichever seats the karts are in.
                 const auto [a, b] = orientPair(w, i, j);
                 maxPenetration = std::max(maxPenetration, kartPairPenetration(h, w.karts[a], w.karts[b]));
+                if (touchingPairs != nullptr && capsulesTouch(h, w.karts[a], w.karts[b])) {
+                    touching |= bit;
+                }
             }
         }
     }
     diag.maxPairPenetrationAfter = maxPenetration;
+    if (touchingPairs != nullptr) {
+        *touchingPairs = touching;
+    }
 }
 
 } // namespace kr::sim

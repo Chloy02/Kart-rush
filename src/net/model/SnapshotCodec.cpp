@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Snapshot packets: the headers, the packet limit (which events fit, when a delta falls back to full parts, how the
-// entities split across parts), and the decoder with its baselines and part assembly. The sections are in
-// SnapshotSections.cpp, and the format is described in SnapshotCodec.hpp.
+// entities split across parts), the bit sink, the inputs section, and the decoder with its baselines and part assembly.
+// The other sections are in SnapshotSections.cpp and SnapshotMatchSections.cpp, and the format is described in
+// SnapshotCodec.hpp.
 #include "net/model/SnapshotCodec.hpp"
 
 #include "net/transport/Transport.hpp"
@@ -19,8 +20,6 @@
 
 namespace kr::net {
 
-using sim::EntityId;
-using sim::EventKind;
 using sim::QuantizedWorld;
 using sim::SimEvent;
 using sim::Tick;
@@ -37,9 +36,6 @@ constexpr size_t kCmdBits = 19;                    // s8 steer, s8 throttle, u3 
 constexpr size_t kCmdReleaseBits = 8;              // the charge, only with kFireReleased
 // Used by the encoders' asserts, which a release build does not compile.
 [[maybe_unused]] constexpr uint32_t kMaxHeldAhead = 64; // u6 firstHeld-S-1 reaches S+1 .. S+64
-[[maybe_unused]] constexpr uint32_t kMaxEventAge = 1023;
-static_assert(kMaxEventsPerSnapshot <= 63, "the event count is a u6");
-static_assert(kMaxEventAge == static_cast<uint32_t>(kMaxEventAgeTicks), "the outbox drops what the wire cannot age");
 
 [[nodiscard]] constexpr uint32_t typeByte(MessageType t)
 {
@@ -104,50 +100,6 @@ void writeLeadAckEcho(detail::BitSink& s, const SnapshotHeader& h)
     const int32_t ack = r.readSigned(8);
     h.echoTimeMs = static_cast<uint16_t>(r.readBits(16));
     return !r.failed() && ackTick(ack, tick, h.ackedInputTick);
-}
-
-// ---- events (their wire form) ----
-
-constexpr size_t kEventHeaderBits = 3 + 10;
-constexpr size_t kEntityIdBits = 3 + 16 + 8;
-
-void writeEntityId(detail::BitSink& s, uint32_t id)
-{
-    assert((id >> 24) < sim::kMaxKarts && "an entity's owner is a seat");
-    s.bits(id >> 24, 3);
-    s.bits((id >> 8) & 0xFFFFu, 16);
-    s.bits(id & 0xFFu, 8);
-}
-
-[[nodiscard]] uint32_t readEntityId(BitReader& r)
-{
-    const auto owner = static_cast<uint8_t>(r.readBits(3));
-    const uint32_t tickLow = r.readBits(16);
-    const auto slot = static_cast<uint8_t>(r.readBits(8));
-    return sim::makeEntityId(owner, tickLow, slot).value;
-}
-
-// The form a SimEvent has on the wire and after it: what the decoder rebuilds from what it reads.
-[[maybe_unused]] [[nodiscard]] bool canonicalEvent(const SimEvent& e, Tick now)
-{
-    if (e.tick > now || now - e.tick > kMaxEventAge || e.reserved != 0) {
-        return false;
-    }
-    switch (e.kind) {
-    case EventKind::KartBump:
-        return e.seatA < sim::kMaxKarts && e.seatB < sim::kMaxKarts && e.entity == 0;
-    case EventKind::EntitySpawned:
-    case EventKind::EntityDespawned:
-    case EventKind::EntityEvicted:
-        return (e.entity >> 24) < sim::kMaxKarts && e.seatA == sim::ownerOf(EntityId{e.entity}) &&
-               e.seatB == sim::kNoSeat;
-    case EventKind::EntityHitKart:
-        return e.seatA < sim::kMaxKarts && (e.entity >> 24) < sim::kMaxKarts && e.seatB == sim::kNoSeat;
-    case EventKind::KartWrecked: // M3: protocol 2 carries them (M3 Task 2); until then they are not wire events
-    case EventKind::LootPicked:
-        return false;
-    }
-    return false;
 }
 
 // ---- the delta ----
@@ -255,6 +207,7 @@ void copyPartZero(const SnapshotContent& from, SnapshotContent& to)
     to.state.rngInc = from.state.rngInc;
     to.state.karts = from.state.karts;
     to.state.pairCooldown = from.state.pairCooldown;
+    to.state.match = from.state.match;
 }
 
 [[nodiscard]] bool readPartZero(BitReader& r, Tick tick, SnapshotContent& c)
@@ -388,95 +341,6 @@ bool readInputs(BitReader& r, Tick now, SnapshotInputs& out)
                 return false;
             }
         }
-    }
-    return !r.failed();
-}
-
-// ---- events ----
-
-size_t eventBits(const SimEvent& e)
-{
-    switch (e.kind) {
-    case EventKind::KartBump:
-        return kEventHeaderBits + 3 + 3;
-    case EventKind::EntitySpawned:
-    case EventKind::EntityDespawned:
-    case EventKind::EntityEvicted:
-        return kEventHeaderBits + kEntityIdBits;
-    case EventKind::EntityHitKart:
-        return kEventHeaderBits + 3 + kEntityIdBits;
-    case EventKind::KartWrecked: // M3 Task 2
-    case EventKind::LootPicked:
-        break;
-    }
-    return kEventHeaderBits; // not an event: the encoder asserts, and the decoder rejects the kind
-}
-
-void writeEvents(BitSink& s, std::span<const SimEvent> events, Tick now)
-{
-    assert(events.size() <= static_cast<size_t>(kMaxEventsPerSnapshot));
-    s.bits(static_cast<uint32_t>(events.size()), 6);
-    for (const SimEvent& e : events) {
-        assert(canonicalEvent(e, now) && "an event travels as its kind, age and ids only");
-        s.bits(static_cast<uint32_t>(e.kind), 3);
-        s.bits(now - e.tick, 10);
-        switch (e.kind) {
-        case EventKind::KartBump:
-            s.bits(e.seatA, 3);
-            s.bits(e.seatB, 3);
-            break;
-        case EventKind::EntitySpawned:
-        case EventKind::EntityDespawned:
-        case EventKind::EntityEvicted:
-            writeEntityId(s, e.entity);
-            break;
-        case EventKind::EntityHitKart:
-            s.bits(e.seatA, 3);
-            writeEntityId(s, e.entity);
-            break;
-        case EventKind::KartWrecked: // M3 Task 2; canonicalEvent keeps them out until then
-        case EventKind::LootPicked:
-            break;
-        }
-    }
-}
-
-bool readEvents(BitReader& r, Tick now, SnapshotContent& out)
-{
-    const uint32_t count = r.readBits(6);
-    if (r.failed() || count > static_cast<uint32_t>(kMaxEventsPerSnapshot)) {
-        return false;
-    }
-    out.eventCount = static_cast<int>(count);
-    for (uint32_t i = 0; i < count; ++i) {
-        SimEvent e;
-        const uint32_t kind = r.readBits(3);
-        const uint32_t age = r.readBits(10);
-        if (r.failed() || age > now) {
-            return false;
-        }
-        e.tick = now - age;
-        e.kind = static_cast<EventKind>(kind);
-        switch (e.kind) {
-        case EventKind::KartBump:
-            e.seatA = static_cast<uint8_t>(r.readBits(3));
-            e.seatB = static_cast<uint8_t>(r.readBits(3));
-            break;
-        case EventKind::EntitySpawned:
-        case EventKind::EntityDespawned:
-        case EventKind::EntityEvicted:
-            // The wire says the entity and nothing else: the owner is the id's own, and there is no second seat.
-            e.entity = readEntityId(r);
-            e.seatA = sim::ownerOf(EntityId{e.entity});
-            break;
-        case EventKind::EntityHitKart:
-            e.seatA = static_cast<uint8_t>(r.readBits(3));
-            e.entity = readEntityId(r);
-            break;
-        default:
-            return false;
-        }
-        out.events[i] = e;
     }
     return !r.failed();
 }

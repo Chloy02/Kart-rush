@@ -13,6 +13,7 @@
 #include "sim/Events.hpp"
 #include "sim/Quantization.hpp"
 #include "sim/SimTypes.hpp"
+#include "sim/match/MatchState.hpp"
 #include "support/SnapshotTestWorlds.hpp"
 
 #include <array>
@@ -125,6 +126,18 @@ inline Bits& partHeader(Bits& b, Tick s, uint32_t part, uint32_t partCount)
     return b.u(6, 8).u(s, 32).u(part, 2).u(partCount, 2);
 }
 
+// The match block of protocol 2 (M3) all-zero, in full: per seat u8 score, u8 deaths, u3 respawnPoint; per box u1 zero.
+inline Bits& zeroMatchBlock(Bits& b)
+{
+    for (int seat = 0; seat < kMaxKarts; ++seat) {
+        b.u(0, 8).u(0, 8).u(0, 3);
+    }
+    for (int box = 0; box < kMaxLootBoxes; ++box) {
+        b.u(1, 1);
+    }
+    return b;
+}
+
 // A part 0 with nobody in it: no inputs, no events, no active kart. `kart0` is called to write seat 0, active, in full.
 template <typename Kart0>
 inline void rawPartZero(Bits& b, Tick s, uint32_t partCount, uint64_t inc, uint32_t events, Kart0 kart0)
@@ -135,6 +148,7 @@ inline void rawPartZero(Bits& b, Tick s, uint32_t partCount, uint64_t inc, uint3
     for (int i = 0; i < kPairCooldownCount; ++i) {
         b.u(0, 4);
     }
+    zeroMatchBlock(b);
     kart0(b);
     for (int seat = 1; seat < kMaxKarts; ++seat) {
         b.u(0, 1);
@@ -181,14 +195,14 @@ inline Bits& rawEntityPart(Bits& b, Tick s, uint32_t part, uint32_t partCount, u
 }
 
 // A delta's header (S - baseline = age, lead unknown, no ack) and the sections as the callables write them; match state
-// and karts are unchanged. The baseline is whatever the decoder holds at S - age.
+// (RNG, cooldowns and the match block) and karts are unchanged. The baseline is whatever the decoder holds at S - age.
 template <typename Inputs, typename Events, typename Entities>
 void rawDelta(Bits& b, Tick s, uint32_t age, Inputs inputs, Events events, Entities entities)
 {
     b.u(5, 8).u(s, 32).u(age, 7).s(kLeadUnknown, 8).s(-128, 8).u(0, 16);
     inputs(b);
     events(b);
-    b.u(0, 1).u(0, 1);
+    b.u(0, 1).u(0, 1).u(0, 1);
     for (int seat = 0; seat < kMaxKarts; ++seat) {
         b.u(0, 1);
     }

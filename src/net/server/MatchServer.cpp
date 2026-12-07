@@ -46,31 +46,6 @@ void sendReject(Transport& transport, PeerId peer, RejectReason reason)
     transport.send(peer, Channel::Reliable, std::span<const uint8_t>(buffer).first(size));
 }
 
-// The form an event has on the wire (SnapshotCodec.cpp's canonicalEvent, which asserts it in debug builds only): what a
-// client's decoder rebuilds, so that its ledger and ours agree. The sim emits only these; this is the check that a
-// release build, which has no assert, never writes anything else.
-[[nodiscard]] bool isWireCanonical(const sim::SimEvent& e)
-{
-    if (e.reserved != 0) {
-        return false;
-    }
-    switch (e.kind) {
-    case sim::EventKind::KartBump:
-        return e.seatA < sim::kMaxKarts && e.seatB < sim::kMaxKarts && e.entity == 0;
-    case sim::EventKind::EntitySpawned:
-    case sim::EventKind::EntityDespawned:
-    case sim::EventKind::EntityEvicted:
-        return (e.entity >> 24) < sim::kMaxKarts && e.seatA == sim::ownerOf(sim::EntityId{e.entity}) &&
-               e.seatB == sim::kNoSeat;
-    case sim::EventKind::EntityHitKart:
-        return e.seatA < sim::kMaxKarts && (e.entity >> 24) < sim::kMaxKarts && e.seatB == sim::kNoSeat;
-    case sim::EventKind::KartWrecked: // M3: on the wire from protocol 2 (M3 Task 2, which replaces this check)
-    case sim::EventKind::LootPicked:
-        return false;
-    }
-    return false;
-}
-
 } // namespace
 
 MatchServer::MatchServer(MatchConfig cfg, Transport& transport, const Clock& clock)
@@ -379,8 +354,9 @@ void MatchServer::runTick(int64_t nowUs)
             continue;
         }
         for (const sim::SimEvent& e : events_.view()) {
-            assert(isWireCanonical(e));
-            if (isWireCanonical(e)) {
+            // The codec's own check (B1): the sim emits only wire forms, and a release build sends nothing else.
+            assert(wireFormEvent(e));
+            if (wireFormEvent(e)) {
                 seat.outbox.push(e);
             } else {
                 KR_LOG_ERROR("match server: an event of kind %u is not in wire form: dropped",

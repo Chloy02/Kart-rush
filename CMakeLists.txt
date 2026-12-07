@@ -158,7 +158,17 @@ add_custom_command(
     DEPENDS ${KR_SHADER_FILES} "${PROJECT_SOURCE_DIR}/cmake/EmbedFiles.cmake"
     COMMENT "Embedding assets/shaders"
     VERBATIM)
-add_library(kr_game STATIC ${KR_GAME_SOURCES} "${KR_EMBEDDED_SHADERS}")
+# The HUD font (M3 D19), embedded as bytes by cmake/EmbedFiles.cmake's hex mode (game/ui/Hud.hpp).
+set(KR_HUD_FONT "${PROJECT_SOURCE_DIR}/assets/fonts/LilitaOne-Regular.ttf")
+set(KR_EMBEDDED_FONT "${CMAKE_BINARY_DIR}/generated/game/EmbeddedFont.cpp")
+add_custom_command(
+    OUTPUT "${KR_EMBEDDED_FONT}"
+    COMMAND "${CMAKE_COMMAND}" "-DHEX=${KR_HUD_FONT}" "-DOUT=${KR_EMBEDDED_FONT}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/EmbedFiles.cmake"
+    DEPENDS "${KR_HUD_FONT}" "${PROJECT_SOURCE_DIR}/cmake/EmbedFiles.cmake"
+    COMMENT "Embedding the HUD font"
+    VERBATIM)
+add_library(kr_game STATIC ${KR_GAME_SOURCES} "${KR_EMBEDDED_SHADERS}" "${KR_EMBEDDED_FONT}")
 target_link_libraries(kr_game PUBLIC kr_net PRIVATE raylib)
 target_include_directories(kr_game SYSTEM PRIVATE "${KR_THIRD_PARTY}/raylib/src/external/glfw/include")
 kr_target_warnings(kr_game)

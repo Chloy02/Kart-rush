@@ -255,3 +255,14 @@ path = "third_party/doctest/**"
 precedence = "closest"
 SPDX-FileCopyrightText = "2016-2023 Viktor Kirilov"
 SPDX-License-Identifier = "MIT"
+
+# ---------------------------------------------------------------------------
+# Third-party assets
+# ---------------------------------------------------------------------------
+# The HUD's font (M3 D19, ADR-007): Lilita One, copied from HillRush, which
+# ships it with its OFL.txt. The holder and the Reserved Font Name are that
+# file's copyright line; the licence text is LICENSES/OFL-1.1.txt.
+[[annotations]]
+path = "assets/fonts/LilitaOne-Regular.ttf"
+SPDX-FileCopyrightText = "2011 Juan Montoreano (juan@remolacha.biz), with Reserved Font Name Lilita"
+SPDX-License-Identifier = "OFL-1.1"

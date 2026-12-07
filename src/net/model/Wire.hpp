@@ -6,7 +6,8 @@
 // the bit-level formats of the other messages. This header is a contract (Task 1b); it changes only through the
 // coordinator.
 //
-// Protocol contract (protocol 1). Tasks 7, 9b, 14, 20 and 21 implement it.
+// Protocol contract (protocol 2 since M3, which changed only the snapshot's bits: its match block and two event kinds,
+// SnapshotCodec.hpp). Tasks 7, 9b, 14, 20 and 21 implement it.
 //  1. Handshake, on Reliable. A client sends Hello once, on Connected. The server answers Welcome (the seat, its
 //     current tick, the match seed, Hello's time echoed back) or Reject: MatchFull, or VersionMismatch when the
 //     protocol version or the build fingerprint differs.
@@ -52,7 +53,7 @@
 
 namespace kr::net {
 
-inline constexpr uint16_t kProtocolVersion = 1;
+inline constexpr uint16_t kProtocolVersion = 2; // M3: the match block and KartWrecked, LootPicked (M3 Task 2)
 
 // A snapshot's lead when the server has no sample (contract item 9). Samples saturate to [−127, 127], so none is
 // ever mistaken for it.
