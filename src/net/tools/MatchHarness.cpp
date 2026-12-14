@@ -4,6 +4,7 @@
 
 #include "core/FpEnv.hpp"
 #include "core/Log.hpp"
+#include "core/Vec3.hpp"
 #include "net/Clock.hpp"
 #include "net/client/EventLedger.hpp"
 #include "net/server/EventOutbox.hpp"
@@ -133,9 +134,26 @@ struct ServerFigures {
     // 1 is no cadence: a press with no release before the next (ScriptedDriver).
     const bool fireOk = o.firePressEveryTicks != 1;
     const bool secondsOk = o.seconds > 0 && o.seconds <= 86'400;
-    // A combat run reads the server's world for its standings, which a real-time server keeps on its own thread.
-    const bool modeOk = !(o.rules.combat && o.realtime);
-    return seatsOk && fireOk && secondsOk && modeOk;
+    // A combat run reads the server's world for its standings, which a real-time server keeps on its own thread, and
+    // a bot run its stuck runs; bots need their factory.
+    const bool modeOk = !(o.rules.combat && o.realtime) && !(o.botLevel && o.realtime);
+    const bool botsOk = !o.botLevel || static_cast<bool>(o.bots);
+    return seatsOk && fireOk && secondsOk && modeOk && botsOk;
+}
+
+// The share of the seats' applied inputs, tick after tick, that equal the previous tick's (D9's repeat); 0 for none.
+[[nodiscard]] double inputRepeat(std::span<const ServerTickRecord> ticks, uint8_t seats)
+{
+    uint64_t pairs = 0, repeats = 0;
+    for (size_t i = 1; i < ticks.size(); ++i) {
+        for (int seat = 0; seat < kMaxSeats; ++seat) {
+            if (((seats >> seat) & 1u) != 0) {
+                ++pairs;
+                repeats += ticks[i].applied[seat].cmd == ticks[i - 1].applied[seat].cmd ? 1 : 0;
+            }
+        }
+    }
+    return pairs == 0 ? 0.0 : static_cast<double>(repeats) / static_cast<double>(pairs);
 }
 
 [[nodiscard]] std::vector<sim::SimEvent> distinctEvents(std::vector<sim::SimEvent> events)
@@ -192,9 +210,21 @@ class MatchRig {
     // refuse them after).
     template <typename Server> void arm(Server& server)
     {
+        // Bots are made here, on this thread, before the server starts (D14); the arena is read during the call only.
+        const MatchConfig cfg = serverConfig();
         for (int seat = 0; seat < o_.serverSeats; ++seat) {
             const auto s = static_cast<uint8_t>(seat);
-            server.setSeatBrain(s, scriptedBrain(s, o_.firePressEveryTicks));
+            if (o_.botLevel) {
+                server.setSeatBrain(s, o_.bots({.arena = &cfg.arena,
+                                                .handling = cfg.handling,
+                                                .rules = cfg.rules,
+                                                .matchSeed = cfg.matchSeed,
+                                                .seat = s,
+                                                .botMask = botMask(),
+                                                .level = *o_.botLevel}));
+            } else {
+                server.setSeatBrain(s, scriptedBrain(s, o_.firePressEveryTicks));
+            }
         }
         server.setTickObserver([this, &server](const ServerTickRecord& record, std::span<const sim::SimEvent> events) {
             capture_.serverTicks.push_back(record);
@@ -202,6 +232,7 @@ class MatchRig {
             // Only the virtual-mode server is read from here: the real-time one is the thread's, and not for this one.
             if constexpr (std::is_same_v<Server, MatchServer>) {
                 noteDistancesFromCentre(server.state());
+                noteStuckRuns(server.state());
                 weaponsUsed_ |= weaponsInUse(server.state());
             }
         });
@@ -349,6 +380,26 @@ class MatchRig {
             r.weaponsUsed = static_cast<uint32_t>(std::popcount(weaponsUsed_));
         }
 
+        // M4: the bot seats' figures (D15), from the server's events, its applied inputs and the stuck runs.
+        const SeatTally seats = tallySeats(audit.serverEvents);
+        if (o_.botLevel && o_.serverSeats > 0) {
+            const auto n = static_cast<size_t>(o_.serverSeats);
+            r.botSeats = static_cast<uint32_t>(n);
+            r.botLevel = *o_.botLevel;
+            r.botMinPickups = *std::min_element(seats.pickups.begin(), seats.pickups.begin() + n);
+            for (size_t seat = 0; seat < n; ++seat) {
+                r.botKills += seats.kills[seat];
+                r.botEnvDeaths += seats.envDeaths[seat];
+                r.botMaxStuckSeconds = std::max(r.botMaxStuckSeconds, longestStuck_[seat] / double{sim::kTickHz});
+            }
+            // Per minute of match: the ticks run, and with combat no more than the match has.
+            const sim::Tick matchTicks =
+                r.combat ? std::min<sim::Tick>(server.ticks, o_.rules.matchTicks) : server.ticks;
+            r.botKillsPerMinute =
+                matchTicks == 0 ? 0.0 : r.botKills * 60.0 * sim::kTickHz / static_cast<double>(matchTicks);
+            r.botInputRepeat = inputRepeat(audit.serverTicks, botMask());
+        }
+
         if (detail != nullptr) {
             detail->serverPumps = serverPumps;
             detail->elapsedUs = clock_.nowUs();
@@ -357,11 +408,45 @@ class MatchRig {
             detail->audit = std::move(audit);
             detail->serverFinal = std::move(server.finalState);
             detail->farthestFromCentreM = farthestFromCentreM_;
+            detail->seatKills = seats.kills;
+            detail->seatDeaths = seats.deaths;
+            detail->seatPickups = seats.pickups;
+            for (size_t seat = 0; seat < longestStuck_.size(); ++seat) {
+                detail->seatMaxStuckSeconds[seat] = longestStuck_[seat] / double{sim::kTickHz};
+            }
         }
         return r;
     }
 
   private:
+    // The server seats, bit s for seat s, when they are bots; 0 for scripted ones.
+    [[nodiscard]] uint8_t botMask() const
+    {
+        return o_.botLevel ? static_cast<uint8_t>((1u << o_.serverSeats) - 1u) : uint8_t{0};
+    }
+
+    // D15's stuck runs, every seat (review I5): Driving, match-not-over ticks within kBotStuckRadiusM of the run's
+    // start on the ground plane. Leaving the disc starts a new run there; anything else ends the run.
+    void noteStuckRuns(const sim::WorldState& w)
+    {
+        const bool over = sim::matchOver(w, o_.rules);
+        for (size_t seat = 0; seat < stuckRuns_.size(); ++seat) {
+            const sim::KartState& kart = w.karts[seat];
+            StuckRun& run = stuckRuns_[seat];
+            if (kart.active == 0 || kart.life != sim::LifeState::Driving || over) {
+                run.ticks = 0;
+                continue;
+            }
+            const float dx = kart.position.x - run.start.x;
+            const float dz = kart.position.z - run.start.z;
+            if (run.ticks == 0 || dx * dx + dz * dz > kBotStuckRadiusM * kBotStuckRadiusM) {
+                run = {kart.position, 0};
+            }
+            ++run.ticks;
+            longestStuck_[seat] = std::max(longestStuck_[seat], run.ticks);
+        }
+    }
+
     void noteDistancesFromCentre(const sim::WorldState& w)
     {
         for (const sim::KartState& kart : w.karts) {
@@ -387,6 +472,12 @@ class MatchRig {
     Capture capture_;
     float farthestFromCentreM_ = 0;
     uint8_t weaponsUsed_ = 0; // weaponsInUse of every tick of a virtual-mode server
+    struct StuckRun {
+        core::Vec3 start;
+        sim::Tick ticks = 0; // 0: no run
+    };
+    std::array<StuckRun, kMaxSeats> stuckRuns_{};
+    std::array<sim::Tick, kMaxSeats> longestStuck_{}; // in ticks, per seat
 };
 
 // Virtual time: this thread advances the clock and pumps the server and every client every kVirtualPumpStepUs.
@@ -489,6 +580,8 @@ class JsonWriter {
         field(key, std::string_view(buffer.data(), static_cast<size_t>(result.ptr - buffer.data())));
     }
     void boolean(const char* key, bool value) { field(key, value ? "true" : "false"); }
+    // A string the caller knows needs no escaping.
+    void text(const char* key, std::string_view value) { field(key, "\"" + std::string(value) + "\""); }
 
     [[nodiscard]] std::string finish()
     {
@@ -565,7 +658,36 @@ bool MatchRunReport::budgetsOk() const
            replayTicksP95 <= kReplayTicksP95Gate && oversizePackets == 0 && ownerThreadViolations == 0 &&
            eventOverflow == 0 && eventsDropped == 0 &&
            pendingEventsHighWater <= static_cast<size_t>(kOutboxHighWaterGate) &&
-           (!combat || (standingsAgree && combatTally.deaths > 0 && combatTally.pickups > 0));
+           (!combat || (standingsAgree && combatTally.deaths > 0 && combatTally.pickups > 0)) &&
+           (botSeats == 0 || botBudgetsOk());
+}
+
+bool MatchRunReport::botBudgetsOk() const
+{
+    // The comparisons are written so that a NaN fails them.
+    return botMaxStuckSeconds <= kBotStuckGateSeconds && botEnvDeaths <= kBotEnvDeathsGate &&
+           (!combat || (botKillsPerMinute >= kBotKillsPerMinuteGate && botMinPickups >= kBotPickupsGate));
+}
+
+SeatTally tallySeats(std::span<const sim::SimEvent> events)
+{
+    SeatTally t;
+    for (const sim::SimEvent& e : events) {
+        if (e.seatA >= sim::kMaxKarts) {
+            continue;
+        }
+        if (e.kind == sim::EventKind::KartWrecked) {
+            ++t.deaths[e.seatA];
+            if (e.seatB < sim::kMaxKarts) {
+                ++t.kills[e.seatB];
+            } else if (e.reserved == static_cast<uint8_t>(sim::DamageCause::Void)) {
+                ++t.envDeaths[e.seatA];
+            }
+        } else if (e.kind == sim::EventKind::LootPicked) {
+            ++t.pickups[e.seatA];
+        }
+    }
+    return t;
 }
 
 bool MatchRunReport::provisionalTargetsMet() const
@@ -612,6 +734,16 @@ std::string MatchRunReport::toJson() const
                                      : static_cast<double>(cancelledWrecks) / static_cast<double>(predictedWrecks),
                 4);
     }
+    if (botSeats > 0) {
+        j.integer("bot_seats", botSeats);
+        j.text("bot_level", sim::botLevelName(botLevel));
+        j.integer("bot_kills", botKills);
+        j.fixed("bot_kills_per_min", botKillsPerMinute, 3);
+        j.integer("bot_env_deaths", botEnvDeaths);
+        j.fixed("bot_max_stuck_s", botMaxStuckSeconds, 3);
+        j.integer("bot_min_pickups", botMinPickups);
+        j.fixed("bot_input_repeat", botInputRepeat, 4);
+    }
     j.boolean("budgets_ok", budgetsOk());
     j.boolean("provisional_targets_met", provisionalTargetsMet());
     return j.finish();
@@ -620,9 +752,12 @@ std::string MatchRunReport::toJson() const
 MatchRunReport runLoopbackMatch(const MatchRunOptions& o, MatchRunDetail* detail)
 {
     if (!runnable(o)) {
+        const char* const why = o.rules.combat && o.realtime ? ", combat in real time"
+                                : o.botLevel && o.realtime   ? ", bots in real time"
+                                : o.botLevel && !o.bots      ? ", bots with no factory"
+                                                             : "";
         KR_LOG_ERROR("match harness: cannot run %d clients and %d server seats for %g s with a fire cadence of %u%s",
-                     o.clients, o.serverSeats, o.seconds, static_cast<unsigned>(o.firePressEveryTicks),
-                     o.rules.combat && o.realtime ? ", combat in real time" : "");
+                     o.clients, o.serverSeats, o.seconds, static_cast<unsigned>(o.firePressEveryTicks), why);
         return {};
     }
     // This thread runs simulation code (the clients in both modes, the server in virtual mode): its own sim state.

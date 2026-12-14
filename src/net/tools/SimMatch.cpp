@@ -6,6 +6,7 @@
 #include "net/tools/MatchAudit.hpp"
 #include "net/tools/MatchHarness.hpp"
 #include "sim/SimTypes.hpp"
+#include "sim/tools/BotHook.hpp"
 
 #include <charconv>
 #include <cstdint>
@@ -25,7 +26,7 @@ constexpr std::string_view kUsage =
     "gate holds, 1 when one fails and 2 for a usage error.\n"
     "\n"
     "  --seconds N      match length in seconds (180)\n"
-    "  --bots N         server-driven scripted seats (0)\n"
+    "  --bots N         server-driven seats (0): scripted, or bots with --bot-skill\n"
     "  --clients N      predicted clients (8 minus --bots); --bots 8 is a server-side soak\n"
     "  --rtt-ms N       round-trip time (150): half each way\n"
     "  --jitter-ms N    jitter (20): +-half each way\n"
@@ -35,7 +36,9 @@ constexpr std::string_view kUsage =
     "  --combat         M3's match: weapons, loot boxes, wrecks and scores; virtual time only. The match ends 3 s\n"
     "                   before the run: the clock starts once all are seated, and the standings are judged 2 s\n"
     "                   after the end\n"
-    "  --seed N         the match and link seed (1)\n";
+    "  --seed N         the match and link seed (1)\n"
+    "  --bot-skill L    the --bots seats are bots of level L, easy, normal or hard (M4), not scripted ones; needs\n"
+    "                   --bots N >= 1, and not --realtime. --combat --bots 8 --bot-skill L is the bot soak\n";
 
 // A whole number, all of the text: no sign other than the integer type allows, no trailing characters.
 template <typename T> [[nodiscard]] bool parseInteger(std::string_view text, T& out)
@@ -89,6 +92,7 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
     std::optional<int> clients;
     uint64_t seed = 1;
     bool realtime = false, combat = false;
+    std::optional<sim::BotLevel> botLevel;
 
     const auto fail = [&error](const std::string& message) -> std::optional<MatchRunOptions> {
         error = message;
@@ -111,7 +115,8 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
             continue;
         }
         const bool known = name == "--seconds" || name == "--bots" || name == "--clients" || name == "--rtt-ms" ||
-                           name == "--jitter-ms" || name == "--loss-pct" || name == "--fire-every" || name == "--seed";
+                           name == "--jitter-ms" || name == "--loss-pct" || name == "--fire-every" ||
+                           name == "--seed" || name == "--bot-skill";
         if (!known) {
             return fail("unknown option '" + std::string(args[i]) + "'");
         }
@@ -120,6 +125,13 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
                 return fail(std::string(name) + " needs a value");
             }
             value = args[++i];
+        }
+        if (name == "--bot-skill") {
+            botLevel = sim::parseBotLevel(value);
+            if (!botLevel) {
+                return fail("--bot-skill is easy, normal or hard, not '" + std::string(value) + "'");
+            }
+            continue;
         }
         bool parsed = false;
         if (name == "--seconds") {
@@ -171,6 +183,12 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
     if (combat && realtime) {
         return fail("--combat runs in virtual time only: not with --realtime");
     }
+    if (botLevel && bots < 1) {
+        return fail("--bot-skill needs --bots N >= 1: the bots are the server's seats");
+    }
+    if (botLevel && realtime) {
+        return fail("--bot-skill runs in virtual time only: not with --realtime");
+    }
     if (combat && !(seconds > kCombatMarginSeconds)) {
         return fail("--combat needs --seconds above 3: the match ends 3 s before the run");
     }
@@ -187,6 +205,7 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
     o.down = link;
     o.firePressEveryTicks = static_cast<uint16_t>(fireEvery);
     o.seed = seed;
+    o.botLevel = botLevel;
     if (combat) {
         o.rules.combat = true;
         o.rules.matchTicks = static_cast<uint32_t>((seconds - kCombatMarginSeconds) * sim::kTickHz + 0.5);
@@ -194,7 +213,7 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
     return o;
 }
 
-int runSimMatchTo(std::span<const std::string_view> args, const TextSink& out)
+int runSimMatchTo(std::span<const std::string_view> args, const TextSink& out, const sim::BotFactory& bots)
 {
     for (const std::string_view arg : args) {
         if (arg == "--help" || arg == "-h") {
@@ -203,11 +222,16 @@ int runSimMatchTo(std::span<const std::string_view> args, const TextSink& out)
         }
     }
     std::string error;
-    const std::optional<MatchRunOptions> options = parseSimMatchArgs(args, error);
+    std::optional<MatchRunOptions> options = parseSimMatchArgs(args, error);
     if (!options) {
         KR_LOG_ERROR("--sim-match: %s (try --sim-match --help)", error.c_str());
         return 2;
     }
+    if (options->botLevel && !bots) {
+        KR_LOG_ERROR("--sim-match: --bot-skill needs the game's bots, and this caller gave none");
+        return 2;
+    }
+    options->bots = bots;
     const MatchRunReport report = runLoopbackMatch(*options);
     const std::string json = report.toJson();
     out(json);
@@ -219,12 +243,15 @@ int runSimMatchTo(std::span<const std::string_view> args, const TextSink& out)
     return 0;
 }
 
-int runSimMatch(std::span<const std::string_view> args)
+int runSimMatch(std::span<const std::string_view> args, const sim::BotFactory& bots)
 {
-    return runSimMatchTo(args, [](std::string_view text) {
-        std::fwrite(text.data(), 1, text.size(), stdout);
-        std::fflush(stdout);
-    });
+    return runSimMatchTo(
+        args,
+        [](std::string_view text) {
+            std::fwrite(text.data(), 1, text.size(), stdout);
+            std::fflush(stdout);
+        },
+        bots);
 }
 
 } // namespace kr::net

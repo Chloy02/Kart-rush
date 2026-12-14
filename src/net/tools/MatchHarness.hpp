@@ -6,6 +6,9 @@
 // replays, the bandwidth of the worst second, the audits of MatchAudit.hpp. The M1 exit gates (Task 22b), `kartrush
 // --sim-match` and the bots' local matches all run through it.
 //
+// M4 (D14, D15): with a bot level, its server seats are bots made by the BotFactory it is given (bots::botFactory()
+// from main.cpp: nothing under src/net includes bots/), and the report adds the soak metrics of the bot seats.
+//
 // Two ways to run it, from one thread of the caller's:
 //   virtual   a ManualClock, and this thread pumps the server and every client every kVirtualPumpStepUs: the match is
 //             reproducible, and the same seed gives the same report to the last digit;
@@ -20,7 +23,9 @@
 #include "sim/SimTypes.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/match/MatchRules.hpp"
+#include "sim/tools/BotHook.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -42,7 +47,7 @@ inline constexpr uint16_t kGatedFireCadenceTicks = 15;
 inline constexpr int64_t kVirtualPumpStepUs = 1'000;
 
 struct MatchRunOptions {
-    int clients = 8, serverSeats = 0; // clients + serverSeats <= 8; server seats use the bot hook with ScriptedDriver
+    int clients = 8, serverSeats = 0; // clients + serverSeats <= 8; server seats are seats 0 ... serverSeats - 1
     double seconds = 60;
     bool realtime = false; // MatchServerThread + SteadyClock; otherwise one thread on a ManualClock
     // 150 +- 20 ms RTT, 2% loss (ADR-005's netem profile); the seeds are set per client, below.
@@ -53,6 +58,10 @@ struct MatchRunOptions {
     // kEventAuditHorizonTicks after the match's end, so matchTicks should end at least that long before the run does,
     // and the run is in virtual time only, where the server's world can be read.
     sim::MatchRules rules{};
+    // M4: with a level, the server seats are bots, each made by `bots` (which must be set) before the match, with the
+    // server seats as the bot mask; virtual time only, where the stuck runs are measured. None: M1's ScriptedDriver.
+    std::optional<sim::BotLevel> botLevel;
+    sim::BotFactory bots;
 };
 // Client i's links, in connect order, use the seeds seed x 1000 + 2i (up) and seed x 1000 + 2i + 1 (down): two links
 // with one seed lose the same packets (finding 24).
@@ -62,6 +71,16 @@ struct MatchRunOptions {
 inline constexpr double kDownKbpsGate = 256.0, kUpKbpsGate = 48.0;
 // The replay of a correction at 250 ms is 18 ticks, so 19 leaves one tick of margin.
 inline constexpr float kReplayTicksP95Gate = 19.0f;
+
+// D15's soak budgets, per run of a match with bot seats (botBudgetsOk). A stuck run is the consecutive Driving,
+// match-not-over ticks a seat spends within kBotStuckRadiusM (on the ground plane) of where the run started; it
+// restarts where the kart leaves that disc (review I5: progress, not speed). The longest of any bot seat is gated.
+inline constexpr double kBotStuckGateSeconds = 5.0;
+inline constexpr float kBotStuckRadiusM = 5.0f;
+inline constexpr uint32_t kBotEnvDeathsGate = 1; // the bot seats' uncredited Void wrecks, summed
+// With combat: the bot seats' kills per minute of match, and the fewest pickups of any bot seat.
+inline constexpr double kBotKillsPerMinuteGate = 2.5;
+inline constexpr uint32_t kBotPickupsGate = 1;
 
 struct MatchRunReport {
     sim::Tick serverTicks = 0;
@@ -87,6 +106,16 @@ struct MatchRunReport {
     CombatTally combatTally;
     uint32_t weaponsUsed = 0, predictedWrecks = 0, cancelledWrecks = 0;
 
+    // M4, with bot seats (toJson then writes their keys after M3's and before budgets_ok): how many, at what level, and
+    // D15's figures over them. Kills: the KartWrecked events credited to a bot seat, and per minute of match (the
+    // ticks run, at most matchTicks with combat). Environment deaths: a bot seat's Void wreck credited to nobody. The
+    // longest stuck run of any bot seat, in seconds. The fewest pickups of any bot seat. The share of a bot seat's
+    // applied inputs that equal its previous tick's (D9's repeat).
+    uint32_t botSeats = 0;
+    sim::BotLevel botLevel = sim::BotLevel::Normal;
+    uint32_t botKills = 0, botEnvDeaths = 0, botMinPickups = 0;
+    double botKillsPerMinute = 0, botMaxStuckSeconds = 0, botInputRepeat = 0;
+
     // The run's own bookkeeping, beyond the JSON: the number of clients, so that "every client synced" has a count to
     // meet, and the client-direction pairs whose link carried no packet, which a mis-mapped peer id gives and which
     // would otherwise pass the bandwidth gate with a peak of zero. Both are 0 in a report built by hand, which passes.
@@ -96,9 +125,12 @@ struct MatchRunReport {
     // bandwidth within kDownKbpsGate and kUpKbpsGate; the replay P95 within kReplayTicksP95Gate; no packet over the
     // limit; no off-thread physics query; no event lost (outbox overflow, the step's buffer, a client's buffer); and
     // the outbox's pending high water within kOutboxHighWaterGate; with combat, the standings agree and the server saw
-    // at least one wreck and one pickup (standings agree trivially when nobody scores: review M2). Drives --sim-match's
-    // exit code.
+    // at least one wreck and one pickup (standings agree trivially when nobody scores: review M2); with bot seats,
+    // botBudgetsOk(). Drives --sim-match's exit code.
     [[nodiscard]] bool budgetsOk() const;
+    // D15: the longest stuck run within kBotStuckGateSeconds and the environment deaths within kBotEnvDeathsGate; with
+    // combat, the kills per minute at least kBotKillsPerMinuteGate and every bot seat at least kBotPickupsGate pickups.
+    [[nodiscard]] bool botBudgetsOk() const;
     // correctionP95Meters < 0.5 and visibleJumpsPer10s <= 1: reported, never gated (finding 23).
     [[nodiscard]] bool provisionalTargetsMet() const;
     // snake_case keys, in this order (m10): one object, one key per line.
@@ -135,11 +167,22 @@ struct MatchRunDetail {
     // 36.4 m is the worst a 12-tick-late brain reaches, so a bound of 50 m is the check that the loop closes).
     std::optional<sim::WorldState> serverFinal;
     float farthestFromCentreM = 0;
+    // M4, per seat, every seat: the server's events tallied (tallySeats), and the longest stuck run in seconds (D15's
+    // rule; virtual mode only).
+    std::array<uint32_t, sim::kMaxKarts> seatKills{}, seatDeaths{}, seatPickups{};
+    std::array<double, sim::kMaxKarts> seatMaxStuckSeconds{};
 };
 
+// What the server's events show per seat: a KartWrecked is seatA's death and, credited, seatB's kill; one with cause
+// Void and no credit is also seatA's environment death; a LootPicked is seatA's pickup.
+struct SeatTally {
+    std::array<uint32_t, sim::kMaxKarts> kills{}, deaths{}, envDeaths{}, pickups{};
+};
+[[nodiscard]] SeatTally tallySeats(std::span<const sim::SimEvent> events);
+
 // Runs a match. MatchConfig::expectedSeats is clients + serverSeats, so the tick clock starts when everyone is seated.
-// Options that cannot run (no seat, more than eight) log an error and return a report that fails budgetsOk(). `detail`,
-// if given, receives what the report was made from.
+// Options that cannot run (no seat, more than eight, bots with no factory or in real time) log an error and return a
+// report that fails budgetsOk(). `detail`, if given, receives what the report was made from.
 [[nodiscard]] MatchRunReport runLoopbackMatch(const MatchRunOptions& o, MatchRunDetail* detail = nullptr);
 
 // The most a link carried in any 1 s window, from the cumulative wire-byte count sampled as time goes on (nowUs is the
@@ -169,13 +212,15 @@ class PeakMeter {
 //   --seconds N (180)  --bots N (0)  --clients N (8 - bots)  --rtt-ms N (150)  --jitter-ms N (20, so +-10 each way)
 //   --loss-pct N (2)  --fire-every N (120; 0 never fires)  --realtime  --seed N (1)
 //   --combat (M3's match, ending 3 s before the run; not with --realtime)
+//   --bot-skill easy|normal|hard (the --bots seats are bots of that level; needs --bots N >= 1, not with --realtime)
 // A bad flag or value gives nullopt and a message in `error`.
 [[nodiscard]] std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_view> args,
                                                                std::string& error);
 // Where the command's output goes: called with consecutive pieces of text.
 using TextSink = std::function<void(std::string_view)>;
 // Runs it and prints the report's JSON to `out`: 0 when budgetsOk(), 1 when not, 2 for a usage error (the message goes
-// to the log, and nothing to `out`). --help prints the usage to `out` and gives 0.
-[[nodiscard]] int runSimMatchTo(std::span<const std::string_view> args, const TextSink& out);
+// to the log, and nothing to `out`), which --bot-skill with no `bots` is. --help prints the usage to `out` and gives 0.
+[[nodiscard]] int runSimMatchTo(std::span<const std::string_view> args, const TextSink& out,
+                                const sim::BotFactory& bots = {});
 
 } // namespace kr::net

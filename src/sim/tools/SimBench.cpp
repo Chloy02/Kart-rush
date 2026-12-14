@@ -9,17 +9,20 @@
 // cap, and ADR-004 the replay at 3,000 us; scripts/bench-sim.sh gates the median of three runs against them. The
 // timings are valid only on a quiet machine, pinned to one core.
 //
-// Usage: --bench-sim [--site open|deck] [--entities 20|64] [--stress] [--combat] [--ticks N] [--replays N] [--smoke]
-//        [--phases]
+// Usage: --bench-sim [--site open|deck] [--entities 20|64] [--stress] [--combat] [--bots] [--ticks N] [--replays N]
+//        [--smoke] [--phases]
 // With no selection it runs all six rows: open/20, deck/20, open/64, deck/64, deck/64-stress (S1's 64 bouncers past the
 // caps, reported only), and open/combat (M3, reported only: the eight karts in a combat match that never ends, taking
-// boxes and tapping fire every 15 ticks, with the Stinger's line-of-sight casts). --site and --entities select among
-// the first four, --stress selects the stress row alone and --combat the combat row alone. --smoke runs 30 ticks and 3
-// replays with the timings suppressed; --phases adds each phase's share, which needs a build with the CMake option
-// KR_SIM_PHASE_TIMERS.
+// boxes and tapping fire every 15 ticks, with the Stinger's line-of-sight casts); and, when the caller gives a
+// BotFactory (the kartrush binary always does), a seventh, open/bots7 (M4 D17: open/combat's scene with seat 0
+// scripted and seats 1-7 normal bots, the seven thinks of each timed tick summed and timed apart from the step, as
+// think_p50_us, think_p95_us and think_p99_us; scripts/bench-sim.sh gates the p95 at 100 us). --site and --entities
+// select among the first four, --stress selects the stress row alone, --combat the combat row alone and --bots the bots
+// row alone (a usage error with no factory). --smoke runs 30 ticks and 3 replays with the timings suppressed; --phases
+// adds each phase's share, which needs a build with the CMake option KR_SIM_PHASE_TIMERS.
 //
-// Exit status: 0 when every row ran and every row but the stress and combat ones ended with all its entities live, 1
-// when one did not, 2 for a usage error (nothing runs).
+// Exit status: 0 when every row ran and every row but the stress, combat and bots ones ended with all its entities
+// live, 1 when one did not, 2 for a usage error (nothing runs).
 #include "core/Log.hpp"
 #include "core/Version.hpp"
 #include "sim/Events.hpp"
@@ -32,6 +35,7 @@
 #include "sim/tools/HeadlessTools.hpp"
 #include "sim/tools/MixedScenario.hpp"
 #include "sim/tools/ScriptedDriver.hpp"
+#include "sim/world/ArenaDef.hpp"
 #include "sim/world/EntityState.hpp"
 #include "sim/world/EntityStore.hpp"
 #include "sim/world/PhysicsWorld.hpp"
@@ -45,6 +49,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -82,19 +87,23 @@ struct Row {
     std::string_view name;
     Site site;
     int entities;
-    bool stress, combat = false;
+    bool stress, combat = false, bots = false;
 };
 
-// The four gated rows, the stress row and the combat row. The 64 rows are the cap case: 32 bouncers, 24 mines and 8
-// turrets (Task 15). The combat row has no M1 test entities: its rockets and mines are the karts' own.
-constexpr std::array<Row, 6> kRows{{
+// The four gated rows, the stress row, the combat row and the bots row. The 64 rows are the cap case: 32 bouncers, 24
+// mines and 8 turrets (Task 15). The combat and bots rows have no M1 test entities: their rockets and mines are the
+// karts' own. The bots row is the combat row's scene with seats 1-7 bots (and runs only with a factory).
+constexpr std::array<Row, 7> kRows{{
     {"open/20", Site::Open, 20, false},
     {"deck/20", Site::Deck, 20, false},
     {"open/64", Site::Open, 64, false},
     {"deck/64", Site::Deck, 64, false},
     {"deck/64-stress", Site::Deck, 64, true},
     {"open/combat", Site::Open, 0, false, true},
+    {"open/bots7", Site::Open, 0, false, false, true},
 }};
+// The bots row's bots: seats 1-7, at the default level (D17).
+constexpr uint8_t kBenchBotMask = 0xFE;
 // The combat row's fire cadence: the sustained bandwidth gate's (kGatedFireCadenceTicks, which is net's).
 constexpr uint16_t kCombatFireEveryTicks = 15;
 
@@ -108,7 +117,7 @@ constexpr std::array<std::string_view, 7> kPhaseNames{"drive",  "sweep", "contac
 struct Options {
     std::optional<Site> site;
     std::optional<int> entities;
-    bool stress = false, combat = false;
+    bool stress = false, combat = false, bots = false;
     std::optional<int> ticks, replays;
     bool smoke = false;
     bool phases = false;
@@ -117,7 +126,7 @@ struct Options {
 [[nodiscard]] bool usageError(const char* what, std::string_view arg)
 {
     KR_LOG_ERROR("--bench-sim: %s '%.*s' (usage: --bench-sim [--site open|deck] [--entities 20|64] [--stress] "
-                 "[--combat] [--ticks N] [--replays N] [--smoke] [--phases])",
+                 "[--combat] [--bots] [--ticks N] [--replays N] [--smoke] [--phases])",
                  what, static_cast<int>(arg.size()), arg.data());
     return false;
 }
@@ -147,6 +156,8 @@ struct Options {
             o.stress = true;
         } else if (arg == "--combat") {
             o.combat = true;
+        } else if (arg == "--bots") {
+            o.bots = true;
         } else if (arg == "--phases") {
             o.phases = true;
         } else if (arg == "--site") {
@@ -179,14 +190,18 @@ struct Options {
     return true;
 }
 
-// The rows the options select: with --stress the stress row, with --combat the combat row, with --site or --entities
-// the gated rows that match, and with no selection all six.
-[[nodiscard]] std::vector<Row> selectRows(const Options& o)
+// The rows the options select: with --stress the stress row, with --combat the combat row, with --bots the bots row,
+// with --site or --entities the gated rows that match, and with no selection all six, plus the bots row given bots.
+[[nodiscard]] std::vector<Row> selectRows(const Options& o, bool haveBots)
 {
-    const bool anySelection = o.stress || o.combat || o.site || o.entities;
+    const bool anySelection = o.stress || o.combat || o.bots || o.site || o.entities;
     std::vector<Row> rows;
     for (const Row& row : kRows) {
-        const bool kindMatches = !anySelection || (row.stress == o.stress && row.combat == o.combat);
+        const bool kindMatches =
+            !anySelection || (row.stress == o.stress && row.combat == o.combat && row.bots == o.bots);
+        if (row.bots && !haveBots) {
+            continue;
+        }
         if (kindMatches && (!o.site || row.site == *o.site) && (!o.entities || row.entities == *o.entities)) {
             rows.push_back(row);
         }
@@ -279,19 +294,19 @@ struct RowResult {
     int ticks = 0, replays = 0;
     uint32_t liveEntitiesEnd = 0;
     int refills = 0;
-    Stats step, replay;
+    Stats step, replay, think; // think: the bots row's seven thinks per timed tick, summed
     std::vector<Stats> phases; // with --phases: kPhaseNames, then the rest of advance (the quantisation)
 };
 
 using SeatInputs = std::array<InputCmd, kMaxKarts>;
 
-// One row on a Simulation of its own, on the shared world.
-[[nodiscard]] RowResult runRow(const std::shared_ptr<const PhysicsWorld>& world, const Row& row, int warmupTicks,
-                               int ticks, int replays, bool phases)
+// One row on a Simulation of its own, on the shared world (built from `arena`).
+[[nodiscard]] RowResult runRow(const std::shared_ptr<const PhysicsWorld>& world, const ArenaDef& arena, const Row& row,
+                               int warmupTicks, int ticks, int replays, bool phases, const BotFactory& bots)
 {
     const HandlingDef handling;
     MatchRules rules;
-    rules.combat = row.combat;
+    rules.combat = row.combat || row.bots;
     rules.matchTicks = std::numeric_limits<uint32_t>::max(); // a combat match that outlasts the bench
     Simulation simulation(world, handling, 1, rules);
     MixedScenarioOptions scenario;
@@ -301,17 +316,39 @@ using SeatInputs = std::array<InputCmd, kMaxKarts>;
     setupMixedScenario(simulation.state(), handling, scenario);
     BouncerRefill refill(simulation.state());
 
-    // Fire stays off but in the combat row: a rocket would evict the scenario's bouncers from their owners' caps.
-    std::vector<ScriptedDriver> drivers;
+    // Fire stays off but in the combat and bots rows: a rocket would evict the scenario's bouncers from their owners'
+    // caps. In the bots row, seats 1-7 are the factory's, made here before the first tick.
+    std::vector<SeatDriver> drivers;
     drivers.reserve(kMaxKarts);
     for (uint8_t seat = 0; seat < kMaxKarts; ++seat) {
-        drivers.push_back(mixedDriverFor(seat, row.site, row.combat ? kCombatFireEveryTicks : 0));
+        if (row.bots && ((kBenchBotMask >> seat) & 1u) != 0) {
+            drivers.push_back(bots({.arena = &arena,
+                                    .handling = handling,
+                                    .rules = rules,
+                                    .matchSeed = 1, // the Simulation's
+                                    .seat = seat,
+                                    .botMask = kBenchBotMask,
+                                    .level = BotLevel::Normal}));
+        } else {
+            drivers.push_back(
+                [driver = mixedDriverFor(seat, row.site, rules.combat ? kCombatFireEveryTicks : 0)](
+                    const WorldState& w, uint8_t s, Tick planTick) mutable { return driver.think(w, s, planTick); });
+        }
     }
     EventBuffer events;
     SeatInputs inputs{};
-    const auto think = [&](SeatInputs& out, Tick planTick) {
+    // Every seat's input for planTick. In the bots row, one span times the seven bots, seats 1-7, into `botTimes`.
+    const uint8_t firstBot = row.bots ? 1 : kMaxKarts;
+    const auto think = [&](SeatInputs& out, Tick planTick, std::vector<double>* botTimes = nullptr) {
+        Clock::time_point start;
         for (uint8_t seat = 0; seat < kMaxKarts; ++seat) {
-            out[seat] = drivers[seat].think(simulation.state(), seat, planTick);
+            if (seat == firstBot) {
+                start = Clock::now();
+            }
+            out[seat] = drivers[seat](simulation.state(), seat, planTick);
+        }
+        if (botTimes != nullptr && row.bots) {
+            botTimes->push_back(microseconds(Clock::now() - start));
         }
     };
     const auto untimedAdvance = [&] {
@@ -329,7 +366,7 @@ using SeatInputs = std::array<InputCmd, kMaxKarts>;
     result.row = row;
     result.ticks = ticks;
     result.replays = replays;
-    std::vector<double> step;
+    std::vector<double> step, thinkTimes;
     step.reserve(static_cast<std::size_t>(ticks));
 #ifdef KR_SIM_PHASE_TIMERS
     std::vector<std::vector<double>> phaseTimes(kPhaseNames.size() + 1);
@@ -337,7 +374,7 @@ using SeatInputs = std::array<InputCmd, kMaxKarts>;
 #endif
     for (int t = 0; t < ticks; ++t) {
         refill.apply(simulation.state());
-        think(inputs, simulation.state().tick);
+        think(inputs, simulation.state().tick, &thinkTimes);
         events.clear();
         const Clock::time_point start = Clock::now();
         simulation.advance(inputs, events);
@@ -386,6 +423,7 @@ using SeatInputs = std::array<InputCmd, kMaxKarts>;
     result.refills = refill.refills();
     result.step = summarise(std::move(step));
     result.replay = summarise(std::move(replay));
+    result.think = summarise(std::move(thinkTimes));
 #ifdef KR_SIM_PHASE_TIMERS
     if (phases) {
         for (std::vector<double>& times : phaseTimes) {
@@ -473,13 +511,29 @@ void appendPhases(std::string& out, const std::vector<Stats>& phases, bool timed
                (result.row.site == Site::Open ? "open" : "deck") + "\", \"karts\": " + std::to_string(kMaxKarts) +
                ", \"entities\": " + std::to_string(result.row.entities) +
                ", \"stress\": " + (result.row.stress ? "true" : "false") +
-               ", \"combat\": " + (result.row.combat ? "true" : "false") +
+               ", \"combat\": " + (result.row.combat || result.row.bots ? "true" : "false") +
+               (result.row.bots ? ", \"bots\": 7" : "") +
                ",\n     \"live_entities_end\": " + std::to_string(result.liveEntitiesEnd) +
                ", \"refills\": " + std::to_string(result.refills) + ", \"ticks\": " + std::to_string(result.ticks) +
                ", \"replays\": " + std::to_string(result.replays) + ",\n     ";
         appendStats(out, "step_us", result.step, timed);
         out += ",\n     ";
         appendStats(out, "replay19_us", result.replay, timed);
+        if (result.row.bots) {
+            const std::array<std::pair<std::string_view, double>, 3> think{{{"think_p50_us", result.think.p50},
+                                                                            {"think_p95_us", result.think.p95},
+                                                                            {"think_p99_us", result.think.p99}}};
+            for (std::size_t i = 0; i < think.size(); ++i) {
+                out += i == 0 ? ",\n     \"" : ", \"";
+                out += think[i].first;
+                out += "\": ";
+                if (timed) {
+                    appendMicroseconds(out, think[i].second);
+                } else {
+                    out += "null";
+                }
+            }
+        }
 #ifdef KR_SIM_PHASE_TIMERS
         if (!result.phases.empty()) {
             appendPhases(out, result.phases, timed);
@@ -493,13 +547,18 @@ void appendPhases(std::string& out, const std::vector<Stats>& phases, bool timed
 
 } // namespace
 
-int runSimBench(std::span<const std::string_view> args)
+int runSimBenchTo(std::span<const std::string_view> args, const std::function<void(std::string_view)>& out,
+                  const BotFactory& bots)
 {
     Options options;
     if (!parse(args, options)) {
         return 2;
     }
-    const std::vector<Row> rows = selectRows(options);
+    if (options.bots && !bots) {
+        static_cast<void>(usageError("this caller has no bots (the kartrush binary has) for", "--bots"));
+        return 2;
+    }
+    const std::vector<Row> rows = selectRows(options, static_cast<bool>(bots));
     if (rows.empty()) {
         KR_LOG_ERROR("--bench-sim: no row matches the selection (the stress row is deck/64 only, the combat row open "
                      "only)");
@@ -513,25 +572,38 @@ int runSimBench(std::span<const std::string_view> args)
     }
 
     // One world for every row, built here on the calling thread, which runs them all (ADR-002 rule 6).
-    const auto world = std::make_shared<const PhysicsWorld>(provingGrounds(), HandlingDef{});
+    const ArenaDef arena = provingGrounds();
+    const auto world = std::make_shared<const PhysicsWorld>(arena, HandlingDef{});
     std::vector<RowResult> results;
     bool allLive = true;
     for (const Row& row : rows) {
-        results.push_back(runRow(world, row, warmupTicks, ticks, replays, options.phases));
+        results.push_back(runRow(world, arena, row, warmupTicks, ticks, replays, options.phases, bots));
         const uint32_t live = results.back().liveEntitiesEnd;
-        // The stress and combat rows are reported only: their entities come and go.
-        if (!row.stress && !row.combat && live != static_cast<uint32_t>(row.entities)) {
+        // The stress, combat and bots rows are reported only: their entities come and go.
+        if (!row.stress && !row.combat && !row.bots && live != static_cast<uint32_t>(row.entities)) {
             KR_LOG_ERROR("--bench-sim: %.*s ended with %u live entities, not %d", static_cast<int>(row.name.size()),
                          row.name.data(), static_cast<unsigned>(live), row.entities);
             allLive = false;
         }
     }
-    const std::string json = toJson(results, options.smoke);
-    if (std::fwrite(json.data(), 1, json.size(), stdout) != json.size()) {
+    out(toJson(results, options.smoke));
+    return allLive ? 0 : 1;
+}
+
+int runSimBench(std::span<const std::string_view> args, const BotFactory& bots)
+{
+    bool written = true;
+    const int code = runSimBenchTo(
+        args,
+        [&written](std::string_view json) {
+            written = written && std::fwrite(json.data(), 1, json.size(), stdout) == json.size();
+        },
+        bots);
+    if (!written) {
         KR_LOG_ERROR("--bench-sim: cannot write the JSON to standard output");
         return 1;
     }
-    return allLive ? 0 : 1;
+    return code;
 }
 
 } // namespace kr::sim

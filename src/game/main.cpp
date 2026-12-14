@@ -3,6 +3,7 @@
 //
 // The game's entry point. It answers --version, runs the headless tools (--handling-test, --bench-sim, --sim-match,
 // --compare-images), which never reach the game, and otherwise starts the game.
+#include "bots/BotFactory.hpp"
 #include "core/Version.hpp"
 #include "cpucheck/CpuCheck.hpp"
 #include "game/app/App.hpp"
@@ -30,10 +31,13 @@ struct HeadlessMode {
     int (*run)(std::span<const std::string_view> args);
 };
 
+// The bench and the match receive the real bots here (M4 D14): the tools below kr_bots never include bots/ (P10).
 constexpr std::array<HeadlessMode, 4> kHeadlessModes{{
     {"--handling-test", &kr::sim::runHandlingTest},
-    {"--bench-sim", &kr::sim::runSimBench},
-    {"--sim-match", &kr::net::runSimMatch},
+    {"--bench-sim",
+     [](std::span<const std::string_view> a) { return kr::sim::runSimBench(a, kr::bots::botFactory()); }},
+    {"--sim-match",
+     [](std::span<const std::string_view> a) { return kr::net::runSimMatch(a, kr::bots::botFactory()); }},
     {"--compare-images", &kr::game::runCompareImages},
 }};
 

@@ -13,6 +13,7 @@
 #include "sim/SimTypes.hpp"
 #include "sim/Simulation.hpp"
 #include "sim/kart/HandlingDef.hpp"
+#include "sim/tools/BotHook.hpp"
 #include "sim/tools/HeadlessTools.hpp"
 #include "sim/tools/MixedScenario.hpp"
 #include "sim/tools/ScriptedDriver.hpp"
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <doctest/doctest.h>
 #include <initializer_list>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -60,6 +62,47 @@ namespace {
     }
     return simulation.state().entityCount;
 }
+
+// The bench's JSON for these arguments, through runSimBenchTo's sink, and its exit code.
+struct BenchOutput {
+    int code = -1;
+    std::string json;
+};
+[[nodiscard]] BenchOutput benchTo(std::initializer_list<std::string_view> args, const BotFactory& bots)
+{
+    const std::vector<std::string_view> list(args);
+    BenchOutput out;
+    out.code = runSimBenchTo(list, [&out](std::string_view piece) { out.json += piece; }, bots);
+    return out;
+}
+
+// How often a text occurs in another.
+[[nodiscard]] size_t occurrences(const std::string& text, std::string_view what)
+{
+    size_t n = 0;
+    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) {
+        ++n;
+    }
+    return n;
+}
+
+// A stand-in for bots::botFactory() (the tools never include bots/, P10): S1's scripted driver, firing every 15 ticks,
+// and a record of every request and of the drivers' calls.
+struct FakeBots {
+    std::vector<BotRequest> requests;
+    int calls = 0;
+    [[nodiscard]] BotFactory factory()
+    {
+        return [this](const BotRequest& request) {
+            requests.push_back(request);
+            return SeatDriver([this, driver = mixedDriverFor(request.seat, Site::Open, 15)](
+                                  const WorldState& w, uint8_t seat, Tick planTick) mutable {
+                ++calls;
+                return driver.think(w, seat, planTick);
+            });
+        };
+    }
+};
 
 } // namespace
 
@@ -113,5 +156,60 @@ TEST_CASE("--phases needs the per-phase timers, which only a build with KR_SIM_P
 #else
     CHECK(bench({"--smoke", "--phases"}) == 2);
 #endif
+}
+TEST_CASE("--bots: the open/bots7 row, seat 0 scripted and seats 1-7 normal bots from the factory, with the thinks "
+          "timed apart from the step")
+{
+    FakeBots bots;
+    const BenchOutput out = benchTo({"--bots", "--smoke"}, bots.factory());
+    INFO(out.json);
+    CHECK(out.code == 0);
+    CHECK(occurrences(out.json, "\"config\": ") == 1);
+    CHECK(out.json.find("\"config\": \"open/bots7\"") != std::string::npos);
+    CHECK(out.json.find("\"combat\": true, \"bots\": 7") != std::string::npos);
+    for (const char* key : {"\"think_p50_us\": null", "\"think_p95_us\": null", "\"think_p99_us\": null"}) {
+        CHECK_MESSAGE(out.json.find(key) != std::string::npos, key);
+    }
+    REQUIRE(bots.requests.size() == 7);
+    for (size_t i = 0; i < bots.requests.size(); ++i) {
+        const BotRequest& r = bots.requests[i];
+        CHECK(static_cast<size_t>(r.seat) == i + 1);
+        CHECK(r.botMask == 0xFE);
+        CHECK(r.level == BotLevel::Normal);
+        CHECK(r.arena != nullptr);
+        CHECK(r.rules.combat);
+    }
+    CHECK(bots.calls >= 7 * 30); // every timed tick asks the seven
+}
+
+TEST_CASE("with a factory and no selection the bench runs the six rows and open/bots7; the six are unchanged")
+{
+    FakeBots bots;
+    const BenchOutput with = benchTo({"--smoke"}, bots.factory());
+    CHECK(with.code == 0);
+    CHECK(occurrences(with.json, "\"config\": ") == 7);
+    CHECK(with.json.find("\"config\": \"open/bots7\"") != std::string::npos);
+    CHECK(occurrences(with.json, "\"bots\": ") == 1);
+    CHECK(occurrences(with.json, "\"think_p95_us\": ") == 1);
+
+    const BenchOutput without = benchTo({"--smoke"}, {});
+    CHECK(without.code == 0);
+    CHECK(occurrences(without.json, "\"config\": ") == 6);
+    CHECK(without.json.find("bots") == std::string::npos);
+    CHECK(without.json.find("think_") == std::string::npos);
+    // The six rows print as they did: the text with the factory starts with the text without it, up to the last row.
+    const size_t lastRow = without.json.rfind("\n    }\n");
+    REQUIRE(lastRow != std::string::npos);
+    CHECK(with.json.substr(0, lastRow) == without.json.substr(0, lastRow));
+}
+
+TEST_CASE("--bots without a factory is a usage error, and so is --bots with another kind of row")
+{
+    CHECK(bench({"--bots"}) == 2);
+    CHECK(bench({"--bots", "--smoke"}) == 2);
+    FakeBots bots;
+    CHECK(benchTo({"--bots", "--combat", "--smoke"}, bots.factory()).code == 2);
+    CHECK(benchTo({"--bots", "--site", "deck", "--smoke"}, bots.factory()).code == 2);
+    CHECK(bots.requests.empty());
 }
 } // TEST_SUITE("sim/bench")

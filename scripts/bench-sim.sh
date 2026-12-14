@@ -10,8 +10,11 @@
 #     20 entities) and at most 150 us for deck/64 and open/64 (the entity cap);
 #   - every replay19 p95 (restore plus 19 ticks) is at most 3,000 us;
 #   - both cap rows end every run with all 64 entities live (R13), and every run
-#     exits 0.
-# The deck/64-stress row (S1's 64 bouncers, past the caps) is reported, not gated.
+#     exits 0;
+#   - open/bots7's think_p95_us is at most 100 us: the seven bots' thinks summed per
+#     tick (M4 D17), one more typical step on a server that has 16.7 ms per tick.
+# The deck/64-stress row (S1's 64 bouncers, past the caps), the open/combat row
+# and open/bots7's step and replay are reported, not gated.
 #
 # The timings are valid only on a quiet machine: no builds, no tests, no indexer.
 # Before each run the script prints the 1-minute load and how idle core 2 and its
@@ -86,6 +89,7 @@ import sys
 out, runs = sys.argv[1], int(sys.argv[2])
 step_gate = {"open/20": 100.0, "deck/20": 100.0, "open/64": 150.0, "deck/64": 150.0}
 replay_gate = 3000.0
+think_gate = 100.0  # open/bots7: the seven thinks summed per tick (D17)
 
 rows = {}
 for run in range(1, runs + 1):
@@ -99,7 +103,7 @@ for run in range(1, runs + 1):
 failures = []
 print(f"bench-sim: median of {runs} runs, times in microseconds")
 print(f"  {'config':<16}{'step p95':>10}  {'gate':<10}{'replay19 p95':>14}  {'gate':<10}{'live end':>12}  {'refills'}")
-for config in ["open/20", "deck/20", "open/64", "deck/64", "deck/64-stress"]:
+for config in ["open/20", "deck/20", "open/64", "deck/64", "deck/64-stress", "open/combat", "open/bots7"]:
     results = rows.get(config, [])
     if len(results) != runs:
         failures.append(f"{config}: {len(results)} of {runs} runs reported it")
@@ -114,6 +118,13 @@ for config in ["open/20", "deck/20", "open/64", "deck/64", "deck/64-stress"]:
     live_text = "/".join(str(n) for n in live)
     print(f"  {config:<16}{step:>10.2f}  {step_note:<10}{replay:>14.2f}  {replay_note:<10}{live_text:>12}  {refills}")
     print("    per run step p95: " + ", ".join(f"{r['step_us']['p95']:.2f}" for r in results))
+    if config == "open/bots7":
+        think = statistics.median(r["think_p95_us"] for r in results)
+        print(f"    think p95 (7 thinks summed per tick): {think:.2f}  <= {think_gate:g}; per run: "
+              + ", ".join(f"{r['think_p95_us']:.2f}" for r in results)
+              + f"; the step p95 is reported against {step_gate['open/20']:g}")
+        if think > think_gate:
+            failures.append(f"{config}: think p95 {think:.2f} > {think_gate:g}")
     if not gated:
         continue
     if step > step_gate[config]:
