@@ -5,7 +5,7 @@ An original 3D online kart-battle arena game in the style of Smash Karts. It is 
 **Status (2026-12-08):**
 - ADR-002 to ADR-006 are **accepted:** S0 passed, and S1 passed with one cost item carried into M1.
 - ADR-004 and ADR-006 were **amended** on 2026-11-03/04 during M1 planning (bandwidth definitions, stable-link wording).
-- ADR-001 waits on R1's real-GPU run with the owner: ⟨R1⟩. R1's off-screen checks passed.
+- ADR-001 is **Accepted** (2026-12-14): R1's real-GPU run passed on the Iris Xe at 1920 × 1080, fullscreen. The median p95 was 4.39 ms per frame and 3.75 ms on the GPU under XWayland, and 3.33 and 3.26 ms under native Wayland, against 13 ms. R1's off-screen checks passed in 2026-10.
 - ADR-007 (licensing) is **accepted:** GPL-3.0-or-later.
 - The v1 spec is **approved.**
 - **M0 (foundations) is done** (2026-11-04): every task is integrated, and `./scripts/check-all.sh` passes all 12 steps.
@@ -41,7 +41,7 @@ An original 3D online kart-battle arena game in the style of Smash Karts. It is 
 
 | ADR | Decision | Status | Accepting it depends on |
 |---|---|---|---|
-| [001](decisions/ADR-001-language-framework-and-layering.md) | C++20 + raylib 6.2; HillRush layering plus a headless server; our own render layer and audio mixer | Proposed | R1 real-GPU run: ⟨R1⟩ (off-screen passed) |
+| [001](decisions/ADR-001-language-framework-and-layering.md) | C++20 + raylib 6.2; HillRush layering plus a headless server; our own render layer and audio mixer | Accepted (2026-12-14) | R1 real-GPU run passed: 4.39 ms per frame, 3.75 ms GPU p95, under XWayland (off-screen passed) |
 | [002](decisions/ADR-002-physics-engine.md) | Jolt 5.6.0 as a deterministic **collision library** (no dynamic bodies); determinism rules with build checks | **Accepted** | S0 ✓ |
 | [003](decisions/ADR-003-kart-vehicle-model.md) | Karts on our own phase-major arcade integrator; scripted bumps and cosmetic wrecks | **Accepted** | S1 ✓; M1 ✓ (dense-deck step p95 82.9 µs against 100) |
 | [004](decisions/ADR-004-multiplayer-model.md) | Server-authoritative; clients predict everything and roll back; tick-tagged inputs; quantisation on both sides | **Accepted** | S1 ✓; budgets tested in M1 and M3, then M5 |
@@ -64,7 +64,7 @@ These are throwaway prototypes; none of their code is kept. They test the claims
 |---|---|---|
 | **S0: toolchain** (**PASSED 2026-10-26**) | Jolt, Recast/Detour, ENet master and raylib's 3D path build, and their tests pass, in the AlmaLinux 8 and MinGW cross containers | All four build and pass in both containers; the maths gate holds on Jolt; the host tools (ninja, glslangValidator, netem in Docker) are present |
 | **S1: kart physics** (correctness **PASSED**; cost passed except dense-deck step p95 113 µs vs 100, re-measured in M1 at 82.9 µs; 2026-10-26) | The integrator gives solid pushes and handling, rolls back exactly and fits the budget | ADR-003's scenarios pass (including ledge push, wall pin and 8-kart pile-up); rollback equivalence with quantisation; step ≤ 100 µs typical and ≤ 150 µs at the entity cap |
-| **R1: rendering** (off-screen build and checks **PASSED** 2026-10-26; real-GPU run: ⟨R1⟩, with the owner) | The hardware floor is reachable with raylib | ≤ 13 ms per frame at 1080p on the dev laptop; fullscreen works under XWayland and native Wayland on GNOME 46. **Run together with the owner** (it takes over the desktop). M2 ships X11 only (XWayland on GNOME), so native Wayland becomes M7 work if its run passes, and the GNOME 50 fullscreen check moved to M7's manual pre-release checks (ADR-001, ADR-005). |
+| **R1: rendering** (off-screen build and checks **PASSED** 2026-10-26; real-GPU run **PASSED** 2026-12-14, with the owner: 4.39 ms per frame and 3.75 ms GPU p95 under XWayland; 3.33 and 3.26 ms under native Wayland) | The hardware floor is reachable with raylib | ≤ 13 ms per frame at 1080p on the dev laptop; fullscreen works under XWayland and native Wayland on GNOME 46. **Run together with the owner** (it takes over the desktop). M2 ships X11 only (XWayland on GNOME), so native Wayland becomes M7 work if its run passes, and the GNOME 50 fullscreen check moved to M7's manual pre-release checks (ADR-001, ADR-005). |
 
 ## Shared numbers
 

@@ -1,9 +1,9 @@
 # ADR-001: C++20 + raylib, with HillRush's layering plus a headless server
 
 ## Status
-Proposed.
+Accepted on 2026-12-14, when R1's real-GPU run passed (results below).
 - **Render spike R1's build and off-screen checks passed** on 2026-10-26 (results below).
-- Acceptance waits on R1's real-GPU timing run and the GNOME 46 fullscreen check, which need the owner present: ⟨R1⟩.
+- **R1's real-GPU run and the GNOME 46 fullscreen check passed on 2026-12-14**, with the owner present. Both paths were fullscreen at the panel's native 1920 × 1080, with 0 GL errors and the owner confirming the fullscreen and the return to the desktop.
 - **Amended on 2026-11-26** (M2 close). D2, D8, D12, D21 and D22 are decisions of the [M2 plan](../superpowers/plans/2026-11-24-m2-first-playable.md):
   - **The GNOME 50 fullscreen check leaves R1.** It moves to M7's manual pre-release checks (D22), because M2 ships X11 only and GNOME 50 keeps XWayland.
   - **Native Wayland is not part of M2** (D2). If R1's native-Wayland run passes, ADR-005's dual-backend build becomes M7 work.
@@ -170,7 +170,7 @@ Every build and correctness item passed. Evidence: `spikes/r1/logs/`.
 
 | Run | Result |
 |---|---|
-| R1's real-GPU run (the spike) | ⟨R1⟩ |
+| R1's real-GPU run (the spike) | **PASSED 2026-12-14** on the Iris Xe (Mesa 25.2.8), at 1920 × 1080 with render scale 1.0, on AC. Medians of three runs: XWayland 4.39 ms frame p95 and 3.75 ms GPU p95; native Wayland 3.33 and 3.26 ms. None was refresh-limited, every run had 0 GL errors, and `gpu_ms.ui` was about 0.04 ms (a real reading). Caveat: the power profile was `performance`, not D21's `balanced`. With about 3× headroom the verdict stands. D12's default scale stays 1.0. The results are in `~/.cache/kartrush-sdd/r1/real-20261214-155918`. |
 | M2's exit check (the game: `kartrush --fullscreen --no-vsync --autodrive --seconds 25 --render-scale S --frame-report FILE`, three runs; pass: the medians of the frame p95 and the GPU p95 are both ≤ 13 ms) | ⟨M2 exit⟩ |
 | M3's exit check (the same command with `--armed-karts`, so the frames include combat; three runs, the same pass rule) | ⟨M3 exit⟩ |
 

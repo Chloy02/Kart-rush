@@ -102,7 +102,7 @@ Every item has a numeric pass/fail threshold.
 - Fullscreen is driven through GLFW directly, using HillRush's GNOME workaround.
 - **Known v1 limitation:** at fractional scaling, GNOME 46 (the dev desktop) shows X11 windows blurry. Only mutter 47+ lets XWayland clients scale themselves.
 
-**Native Wayland through GLFW: deferred to spike R1, not rejected.** M2 ships X11 only (D2). If R1's native-Wayland run passes (⟨R1⟩), the dual-backend build is M7 work.
+**Native Wayland through GLFW: deferred to spike R1, not rejected.** M2 ships X11 only (D2). R1's native-Wayland run passed on 2026-12-14 (median p95 3.33 ms per frame, 3.26 ms on the GPU), so the dual-backend build is M7 work.
 - AlmaLinux 8 AppStream has `wayland-devel` 1.21.0, `libxkbcommon-devel` 0.9.1 and `wayland-protocols-devel` 1.25. GLFW 3.5.1 bundles its protocol files and loads libdecor at runtime.
 - **R1 tests fullscreen on GNOME 46** (the dev desktop). **The GNOME 50 check moved to M7's manual pre-release checks (D22),** from a live image or VM: GNOME 50 keeps XWayland, so the X11 path stays usable. The VM only checks fullscreen behaviour; its GPU says nothing about performance. If native Wayland works on both, we ship GLFW with both backends (it tries Wayland first).
 - R1 takes over the desktop in fullscreen and needs a fixed power profile, so it's **run together with the user, not unattended.**
