@@ -27,7 +27,7 @@ struct NavConfig { // D6's defaults
     float maxSimplificationError = 1.3f;         // cells
     int minRegionSide = 8, mergeRegionSide = 20; // cells; Recast gets their squares
     int maxVertsPerPoly = 6;
-    float areaCell = 24.0f;      // m: the area-id checkerboard's square (B1); bounds every polygon
+    float areaCell = 24.0f;      // m: the area-id checkerboard's square (B1); bounds every polygon. 0: no cells
     int maxNodes = kMaxNavNodes; // the cap; a test lowers it to prove the throw (review I6)
 };
 
@@ -39,7 +39,8 @@ struct NavBuildStats {
 
 class NavGraph {
   public:
-    // Holds core::ScopedSimFpState. Throws std::runtime_error when Recast fails or there are more than maxNodes nodes.
+    // Holds core::ScopedSimFpState. Throws std::runtime_error when Recast fails (an arena with no parts, or nothing
+    // walkable, included) or there are more than maxNodes nodes. Nodes are numbered as Detour numbers its polygons.
     NavGraph(const sim::ArenaDef& arena, const sim::HandlingDef& handling, const NavConfig& config = {});
     ~NavGraph();
     NavGraph(const NavGraph&) = delete;
@@ -47,9 +48,10 @@ class NavGraph {
 
     [[nodiscard]] int nodeCount() const;
     [[nodiscard]] core::Vec3 centroid(uint16_t node) const;
-    [[nodiscard]] uint16_t nextHop(uint16_t from, uint16_t to) const;  // `to` when equal; kNoNode when unreachable
-    [[nodiscard]] float distance(uint16_t from, uint16_t to) const;    // 0 when equal; +inf when unreachable
-    [[nodiscard]] core::Vec3 portal(uint16_t from, uint16_t to) const; // the midpoint of the edge two neighbours share
+    [[nodiscard]] uint16_t nextHop(uint16_t from, uint16_t to) const; // `to` when equal; kNoNode when unreachable
+    [[nodiscard]] float distance(uint16_t from, uint16_t to) const;   // 0 when equal; +inf when unreachable
+    // The midpoint of the edge two neighbours share; centroid(to) when they are not neighbours.
+    [[nodiscard]] core::Vec3 portal(uint16_t from, uint16_t to) const;
     // D7's point to point: |p - q| when np == nq, else |p - c(np)| + distance(np, nq) + |c(nq) - q|; +inf when
     // unreachable or either node is kNoNode.
     [[nodiscard]] float pathDistance(core::Vec3 p, uint16_t np, core::Vec3 q, uint16_t nq) const;
@@ -62,7 +64,8 @@ class NavGraph {
     std::unique_ptr<Impl> impl_;
 };
 
-// One per bot, used by one thread (Detour's query object is not thread-safe; D14's threading).
+// One per bot, used by one thread (Detour's query object is not thread-safe; D14's threading). The queries run in
+// the caller's floating-point state: think holds core::ScopedSimFpState. "Within 2 m vertically" holds for all four.
 class NavQuery {
   public:
     explicit NavQuery(std::shared_ptr<const NavGraph> graph);
@@ -71,7 +74,9 @@ class NavQuery {
     [[nodiscard]] const NavGraph& graph() const;
     [[nodiscard]] uint16_t nodeAt(core::Vec3 p); // the polygon under p (within 2 m vertically)
     [[nodiscard]] uint16_t nearestNode(core::Vec3 p, float radius, core::Vec3* onMesh = nullptr); // horizontal radius
-    [[nodiscard]] bool clearLine(core::Vec3 a, core::Vec3 b);     // both snapped within kSnapRadius; Detour raycast
+    // Both ends snapped within kSnapRadius; Detour's raycast (2D) reaches b and ends on b's own polygon, so a line from
+    // the floor to the bridge deck above it is not clear.
+    [[nodiscard]] bool clearLine(core::Vec3 a, core::Vec3 b);
     [[nodiscard]] float edgeDistance(core::Vec3 p, float radius); // to the nearest mesh edge, capped; 0 off the mesh
 
   private:
