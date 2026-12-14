@@ -12,7 +12,7 @@ Kart Rush (a working title) is an original 3D kart-battle arena game for native 
 
 It is written in C++20 on [raylib](https://www.raylib.com), [Jolt Physics](https://github.com/jrouwe/JoltPhysics), [ENet](https://github.com/lsalzman/enet) and [Recast/Detour](https://github.com/recastnavigation/recastnavigation). Every dependency is vendored in `third_party/` and builds offline.
 
-**Status: milestones M0 (foundations) and M1 (the headless simulation and netcode skeleton, version 0.2.0) are complete. M2 (the first playable build, version 0.3.0) is built, and is complete when the owner's exit check passes: the frame budget on the dev laptop's real GPU, ⟨M2 exit⟩. M3 (combat, version 0.4.0) is built, and is complete when the owner's exit check passes: a full match against the idle karts, and the frame budget with combat, ⟨M3 exit⟩.** The game (`kartrush`) opens a window and plays a 3-minute combat match in Proving Grounds, with you and 7 scripted karts: four weapons from loot boxes, wrecks, respawns, scores and a results screen, with a full HUD, particles and the first sound effects. It has no bots that fight back, menus or music yet; M4 adds the bots. It also runs four headless tools (`--handling-test`, `--sim-match`, `--bench-sim` and `--compare-images`). The dedicated server (`kartrush-server`) is still a stub that answers `--version` and `--help`.
+**Status: milestones M0 (foundations) and M1 (the headless simulation and netcode skeleton, version 0.2.0) are complete. M2 (the first playable build, version 0.3.0) is built, and is complete when the owner's exit check passes: the frame budget on the dev laptop's real GPU, ⟨M2 exit⟩. M3 (combat, version 0.4.0) is built, and is complete when the owner's exit check passes: a full match against the idle karts, and the frame budget with combat, ⟨M3 exit⟩. M4 (bots, version 0.5.0) is built, and is complete when the owner's exit check passes: a full 3-minute match against 7 bots, with the soak metrics within budget, ⟨M4 exit⟩.** The game (`kartrush`) opens a window and plays a 3-minute combat match in Proving Grounds, with you and 7 bots at three difficulty levels: four weapons from loot boxes, wrecks, respawns, scores and a results screen, with a full HUD, particles and the first sound effects. It has no menus or music yet. It also runs four headless tools (`--handling-test`, `--sim-match`, `--bench-sim` and `--compare-images`). The dedicated server (`kartrush-server`) is still a stub that answers `--version` and `--help`.
 
 ## Build, test and run
 
@@ -39,16 +39,17 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 ./scripts/check-all.sh                     # the quality gate: format, REUSE, dev/asan/ci builds and tests,
                                            # layering, determinism, init order, shaders, and both pipelines below
 ./scripts/check-all.sh --quick             # the same without the two container pipelines and the real-time tests
-./scripts/test-offscreen.sh                # the game under a private Xvfb: boot, drive, combat and play-again smokes, goldens, fullscreen, window guard
+./scripts/test-offscreen.sh                # the game under a private Xvfb: boot, drive, combat, bots and play-again smokes, goldens, fullscreen, window guard
 ./scripts/test-gates.sh                    # self-test of the gates; run it after editing any check script
 ./scripts/build-linux.sh                   # AlmaLinux 8 container: portable release build (glibc ≤ 2.28) + tests
 ./scripts/build-windows.sh && ./scripts/test-windows.sh   # MinGW cross-build, then the tests under Wine
 ./build/dev/bin/kartrush --handling-test   # the handling numbers as JSON (pinned by tests/fixtures/handling-test.json)
 ./build/dev/bin/kartrush --sim-match --seconds 180   # headless match over the loopback transport: JSON stats
 ./build/dev/bin/kartrush --sim-match --combat --clients 8 --seconds 180 --fire-every 30   # the same with combat: the soak
+./build/dev/bin/kartrush --sim-match --combat --bots 8 --bot-skill normal --seconds 180   # the bot soak (easy, normal or hard)
 ./build/dev/bin/kartrush --script FILE --telemetry FILE   # an automated play-test (run it through scripts/offscreen.sh)
 ./build/dev/bin/kartrush --compare-images A.png B.png [--region x,y,w,h] [--exact]   # compare two screenshots: JSON
-./scripts/bench-sim.sh                     # the step-cost gate: release build, pinned to a core; needs a quiet machine
+./scripts/bench-sim.sh                     # the step-cost and bot-think gates: release build, pinned to a core; needs a quiet machine
 ```
 
 **Planned (see the milestone table in the spec):**
@@ -71,8 +72,9 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 ## How to play
 
 ```sh
-./run.sh                    # build if needed, then play a 3-minute match: you and 7 scripted karts in Proving Grounds
-./run.sh --armed-karts      # the same, with karts that fire back
+./run.sh                    # build if needed, then play a 3-minute match: you and 7 bots (normal) in Proving Grounds
+./run.sh --bot-skill easy   # easier bots; --bot-skill hard for dangerous ones
+./run.sh --scripted-karts   # M3's idle scripted karts instead of bots; --armed-karts makes them fire
 ./run.sh --fullscreen       # fullscreen
 ./run.sh --help             # every option
 ```
@@ -101,7 +103,9 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 - **Health and respawn:** every kart has 100 HP. A wrecked kart comes back after 3 s with a 2 s shield (the ring under it) that stops damage and rams. While you are wrecked, the camera follows the kart that wrecked you.
 - **Scoring:** a fall out of the arena scores for whoever last hit or bumped you within 3 s; with nobody, it costs you a point (never below 0). Two karts that wreck each other in the same tick both score.
 - **The end:** a winner banner, then the results, by score and then by fewer deaths. Press **Enter** to play again, or **Q** to quit.
-- The scripted karts pick up weapons but never fire, unless you start with `--armed-karts`.
+- **The opponents** are 7 bots. They fetch crystals, chase the nearest enemy (you or another bot) and use every weapon.
+  - **Normal** is the default. `--bot-skill easy` gives slower, less accurate bots that leave you alone while another bot is still in play; `--bot-skill hard` gives quick, accurate ones.
+  - `--scripted-karts` brings back M3's scripted karts, which pick up weapons but never fire; `--armed-karts` makes them fire every 1.5 s.
 
 **Also:**
 - The pause overlay stops your input, not the match: the other karts keep driving, as they would online.
@@ -116,7 +120,8 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 | `--size WxH` | play in a window of W x H pixels (default: 80% of the monitor at 16:9) |
 | `--fullscreen` | play fullscreen; F11 or Alt + Enter switch at any time |
 | `--render-scale S` | draw the 3D scene at S times the window's resolution, 0.25 to 1.0 (default 1.0) |
-| `--karts N` | you and N - 1 scripted karts, 1 to 8 (default 8) |
+| `--karts N` | you and N - 1 opponents, 1 to 8 (default 8) |
+| `--bot-skill LEVEL` | the opponents' level: easy, normal or hard (default normal) |
 | `--match-seconds N` | the match's length in seconds, 10 to 600 (default 180) |
 | `--no-audio` | play without sound |
 | `--no-vsync` | do not wait for the display's refresh, and set no frame-rate target |
@@ -130,7 +135,8 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 | `--frames N` | quit after N frames |
 | `--seconds N` | quit after N seconds (N x 60 frames with `--fixed-step`); N may be a decimal |
 | `--autodrive` | a scripted driver steers your kart |
-| `--armed-karts` | the scripted karts tap fire every 90 ticks |
+| `--scripted-karts` | M3's idle scripted karts as the opponents, instead of bots |
+| `--armed-karts` | scripted karts (as `--scripted-karts`) that tap fire every 90 ticks |
 | `--script FILE` | run an automation script, one command to a line: `wait N`, `wait-synced N`, `press KEY`, `release KEY`, `tap KEY [N]`, `screenshot NAME`, `log TEXT`, `quit` |
 | `--telemetry FILE` | write one JSON line per frame, then a summary line |
 | `--screenshot-dir DIR` | where screenshots go (default: `screenshots/` in the data directory) |

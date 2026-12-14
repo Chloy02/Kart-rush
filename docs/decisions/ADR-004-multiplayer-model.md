@@ -10,6 +10,7 @@
   - every snapshot is a complete world state;
   - the packet limit is enforced by mechanism;
   - the gate assumes one projectile per 15 ticks per seat.
+- **M4 bots (2026-12-14):** bot inputs travel as relayed inputs, like any remote kart's, within the budgets. The bot net gate measured a down peak of 126.3 kbps. See "M4 bot values".
 - **M3 combat (2026-12-08):** protocol 2, two-phase damage, ties by PCG draw, and the spawn carried in state, not in the kill event (D9). The combat gate holds the budgets: down peak 120.6 kbps. See "M3 combat values".
 - **M2 presentation (2026-11-26):** the game draws one tick behind the newest prediction (D10), and orientation smoothing waits for M5 (D9). See "M2 presentation values".
 - **M1 budgets tested (2026-11-24).** M1's loopback gates pass (virtual time, seed 1):
@@ -297,6 +298,16 @@ D-numbers and rulings (R) are the [M3 plan](../superpowers/plans/2026-11-26-m3-c
 **False wrecks: reported, for M5.** Predicted wrecks that the server overturned were 14.7% in the gate and 32.4% in the soak, both at 150 ± 20 ms with 2% loss, against the provisional ≤ 1% budget. M3 does not gate them (D16): loopback practice rarely corrects. M5's netem gate judges them, with orientation smoothing and the cancel horizon.
 
 **Still open:** the damage list's dropped count is not surfaced in the step's diagnostics, so no gate checks it (waiting on the owner).
+
+### M4 bot values (2026-12-14)
+
+D-numbers are the [M4 plan](../superpowers/plans/2026-12-09-m4-bots.md)'s; ADR-006's "M4 as built" has the rest.
+- **Bot inputs are relayed inputs.** A bot is a seat brain on the server (D1). Each tick S it plans tick S + 12 from the state at S, and its `InputCmd` goes out in the input relay and the snapshot's applied inputs like any other seat's. Clients predict bots like any remote kart and never run one, so nothing on the wire changed: the protocol is still 2.
+- **Coarse, held inputs (D9).** Steer on 9 levels with hysteresis, throttle −127, 0 or 127, fire as edges only. `cmdSeq` codes a repeated input in 1 bit and a change in about 20, so held inputs keep the relay small and give a late relay less to guess. In the bot soaks about 0.89–0.90 of a bot's consecutive inputs were equal (D9's target: 0.70).
+- **The bot net gate (D18, `net/bot-gate`):** one scripted client firing every 15 ticks and 7 normal bots, combat, 150 ± 20 ms RTT with 2% loss, seed 1, a 45 s match in a 60 s run.
+  - `budgetsOk()` holds, including ADR-006's bot budgets and the agreement of every confirmed event and the standings.
+  - Down peak 126.3 kbps (≤ 256). Predicted wrecks that the server overturned: 0 of 12.
+  - Bot guesses are reported, not gated, as in M1.
 
 ### Host loss and cheating
 

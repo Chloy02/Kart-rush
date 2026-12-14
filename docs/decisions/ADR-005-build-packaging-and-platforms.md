@@ -7,9 +7,10 @@
   - the **`offscreen` gate** is a step of `check-all.sh`;
   - the game ships **X11 only** for now (D2), with the Wayland backend and the GNOME 50 check in M7 (D22).
 - **Amended on 2026-12-08** (M3 close): **rule P9**, silence for agent and off-screen runs, joins P8 (see "Off-screen test safety"). It is a rule of the [M3 plan](../superpowers/plans/2026-11-26-m3-combat.md).
+- **Amended on 2026-12-14** (M4 close): **rule P10**, bots read the world and never step it, joins P1–P9 (see "Maths and boundary checks" under Release gate). The maths gate now covers `kr_bots`, and the sim benchmark gates the bots' think time. These are rules of the [M4 plan](../superpowers/plans/2026-12-09-m4-bots.md).
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26 and 2026-12-08)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26, 2026-12-08 and 2026-12-14)
 
 ## Context
 
@@ -75,7 +76,7 @@ Every item has a numeric pass/fail threshold.
 | Gate | Where it runs | Pass criterion |
 |---|---|---|
 | Unit and sim tests: determinism hash, **rollback equivalence with quantisation**, handling numbers | Both containers | All pass |
-| **Maths and boundary checks:** `nm -u` finds no libm or C-runtime transcendental functions in our `core` and `sim` objects, and only ADR-002's allowlisted symbols in Jolt objects. No Jolt include outside `sim/*.cpp`, no ENet include outside `net/*.cpp`. (ADR-001, ADR-002) | Build | Zero unlisted hits |
+| **Maths and boundary checks:** `nm -u` finds no libm or C-runtime transcendental functions in our `core`, `sim` and `bots` objects, and only ADR-002's allowlisted symbols in Jolt objects. No Jolt include outside `sim/*.cpp`, no ENet include outside `net/*.cpp`, and no Recast or Detour include outside `bots/*.cpp`. **Rule P10 (M4): bots read the world and never step it.** `scripts/check-boundaries.sh` fails when a file in `src/bots/` includes `sim/Simulation.hpp`, `sim/Step.hpp`, `sim/Phases.hpp`, `sim/world/PhysicsWorld.hpp`, `sim/match/MatchPhases.hpp` or anything under `net/` or `game/`, or when a file in `src/sim/` or `src/net/` includes anything under `bots/`. `src/game` may include `bots/BotFactory.hpp`. (ADR-001, ADR-002, ADR-006) | Build | Zero unlisted hits |
 | **Shader validation:** `glslangValidator` (glslang-tools 15.1.0) as strict `#version 330 core`, **run in the Ubuntu container**, because AlmaLinux 8 has no glslang package in any repository. Warnings count as failures, and a grep rejects `gl_FragColor`, `texture2D`, `attribute` and `varying`, which glslang lets through silently or only warns about. | Ubuntu container | Zero errors, zero warnings, zero banned tokens |
 | `build-all.sh`: every package, `SHA256SUMS`, licence manifest check | Containers | Complete |
 | `test-packages.sh`: install, run and render in distro containers | Containers | 7 distros pass |
@@ -83,7 +84,7 @@ Every item has a numeric pass/fail threshold.
 | **`test-server.sh`:** `kartrush-server` plays a full bot match in a minimal container with no X11 or GL | Container | Match completes; symbol checks pass |
 | **`test-netem.sh`:** runs in Docker with `--cap-add NET_ADMIN`; the host needs the `sch_netem` module.<br>• **Profiles are round-trip times:** 150 ± 20 ms with 2% loss, and 250 ms. netem delays only outgoing packets, so each side's egress gets half the round trip.<br>• `tc` must run as **root** inside the container (S0: a non-root user gets no capabilities, even with `NET_ADMIN`). The script configures as root, then drops privileges for the game processes.<br>• Headless bot clients play against `kartrush-server`. | Container | Confirmed events agree across clients. Correction rate, false wreck rate and worst-case bandwidth are within ADR-004's budgets. |
 | `test-online.sh`: several instances under Xvfb, inherited from HillRush | Host | Race completes |
-| **Sim benchmark** | Dev laptop | Step ≤ 100 µs typical and ≤ 150 µs at the entity cap; worst-case correction ≤ 3 ms (ADR-004) |
+| **Sim benchmark** | Dev laptop | Step ≤ 100 µs typical and ≤ 150 µs at the entity cap; worst-case correction ≤ 3 ms (ADR-004). **M4:** the 7 bots' thinks, summed per tick, ≤ 100 µs at p95 (`open/bots7`, ADR-006) |
 | **Render benchmark:** scripted worst-case arena at 1080p, fixed power profile | Dev laptop (real Iris Xe) | p95 frame time ≤ 13 ms and p95 GPU time ≤ 13 ms (ADR-001) |
 | **Off-screen gate** (M2): `scripts/test-offscreen.sh`, `check-all.sh`'s `offscreen` step. The game runs under a private Xvfb with llvmpipe (`scripts/offscreen.sh`). | Host | A boot run, an 8-kart drive smoke, the goldens in `tests/fixtures/render/`, a fullscreen run with the frame report, and the window guard all pass with 0 GL errors and 0 owner-thread violations. The full gate adds a real-time smoke. The goldens must match exactly when this run's renderer is the one that recorded them, and within a tolerance on another (0.5% of pixels over 24, mean at most 2.0 per colour channel). |
 | Linux-vs-Wine replay hash | Container | **Tracked metric**, not a blocker (ADR-002) |

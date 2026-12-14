@@ -153,7 +153,7 @@ Deferred to v1.1: a multi-level fort with a moat.
 | **M1 Headless sim + netcode skeleton** (done 2026-11-24) | `sim-world`, `sim-kart` (from S1), `net-model`, the loopback transport, `net-server`, `net-client` | **8 scripted karts play through `MatchServer` and predicted clients over loopback with injected 150 ms latency and loss.** Determinism and rollback-with-quantisation tests pass; `--handling-test` output is pinned. **Step p95 ≤ 100 µs on S1's dense-deck scenario** (S1 measured 113 µs; M1 measured 82.9 µs). |
 | **M2 First playable** (done 2026-11-26) | Window, arena and kart rendering, camera, input, minimal HUD; practice through the local server thread + loopback | **You drive around Proving Grounds;** R1's frame budget holds on your laptop (R1 passed on 2026-12-14: median p95 4.39 ms per frame and 3.75 ms on the GPU under XWayland; the exit check measured ⟨M2 exit⟩) |
 | **M3 Combat** (built 2026-12-08) | `sim-match`: HP, loot boxes, Stinger, Tri-Rockets, Pocket Mines, Spike Ring; respawn, scoring, 3-min FFA; event ledger; full HUD; particles; first sound effects | A full match against idle karts; event and confirmation tests (the exit check: ⟨M3 exit⟩) |
-| **M4 Bots** | Navmesh, driving, combat, difficulty levels | **A full 3-minute FFA against 7 bots;** soak metrics within budget |
+| **M4 Bots** (built 2026-12-14) | Navmesh, driving, combat, difficulty levels | **A full 3-minute FFA against 7 bots;** soak metrics within budget (the exit check: ⟨M4 exit⟩) |
 | **M5 Online** | ENet transport, lobby, LAN discovery, `kartrush-server`, netem gate | Linux host + Wine client + dedicated server play together; netem budgets pass |
 | **M6 Content and polish** | Boomer, Frost Blaster, Overdrive, Sentry; Lava Isle, Sky Docks; full audio and music; menus, garage, progression and save; settings | All v1 content playable; save tests |
 | **M7 Release** | Packages, licence manifest, every gate, real-GPU render benchmark, manual real-Windows check, release notes | §9 passes, giving **v1.0** |
@@ -182,17 +182,17 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
                                            # Linux + MinGW container builds, Wine tests, server and netem tests
 ./scripts/build-all.sh                     # AppImage, .deb, tarball, Windows zip, SHA256SUMS
 ./build/dev/bin/kartrush --handling-test   # handling numbers as JSON
-./build/dev/bin/kartrush --sim-match --bots 8 --seconds 180   # headless soak, JSON stats
+./build/dev/bin/kartrush --sim-match --combat --bots 8 --bot-skill normal --seconds 180   # headless bot soak (easy, normal or hard), JSON stats
 ./build/dev/bin/kartrush --script FILE --telemetry FILE       # automated play-tests (HillRush style)
 ./scripts/test-offscreen.sh                # the game under a private Xvfb: smoke runs and goldens (never on your display)
 ./build/dev/bin/kartrush --fullscreen --no-vsync --autodrive --seconds 25 --render-scale S --frame-report FILE   # the frame budget
 ./build/dev/bin/kartrush-server --port 47831 --arenas lava-isle,sky-docks --bots fill
 ```
 
-**The game's options** (M2 and M3; `--help` has the exact text):
+**The game's options** (M2 to M4; `--help` has the exact text):
 - `--size WxH`, `--fullscreen`, `--render-scale S` (0.25 to 1.0) and `--no-vsync`: the window and the renderer;
-- `--karts N` (1 to 8): you and N − 1 scripted karts;
-- `--match-seconds N` (10 to 600, default 180), `--no-audio` and `--armed-karts` (the scripted karts fire every 90 ticks): M3's match;
+- `--karts N` (1 to 8): you and N − 1 opponents, which are bots at `--bot-skill easy|normal|hard` (default normal), or M3's scripted karts with `--scripted-karts`;
+- `--match-seconds N` (10 to 600, default 180), `--no-audio` and `--armed-karts` (scripted karts that fire every 90 ticks; it implies `--scripted-karts`): M3's match;
 - `--gl-debug`: log the OpenGL driver's debug messages;
 - `--seconds N`, `--autodrive` and `--frame-report FILE`: the frame-budget run;
 - `--frames N`, `--fixed-step`, `--script FILE`, `--telemetry FILE` and `--screenshot-dir DIR`: play-tests.

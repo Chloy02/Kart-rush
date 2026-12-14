@@ -10,6 +10,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+Milestone M4, bots.
+
+### Added
+
+- **Bots:** the 7 other karts in practice are now bots that fight back.
+  - **Pathfinding:** they find their way round Proving Grounds on a navigation mesh, built by Recast/Detour when the match starts, kept back from walls and drops, and reduced to a graph of 395 areas with every route worked out in advance.
+  - **Driving:** they follow their route, slow for turns and near edges, reverse or turn round for a point behind them, and back out when they are stuck.
+  - **Combat decisions:**
+    - with no weapon (or a spent one), a bot fetches the nearest loot crystal that no other unarmed kart is closer to;
+    - armed, it chases the nearest enemy and uses all four weapons: the Stinger within range and straight ahead, Tri-Rockets aimed where the target will be, Pocket Mines dropped near an enemy, and the Spike Ring to ram;
+    - it never fires at a kart whose shield will outlast the shot, and it drives past a target that is too close to hit, then turns on it from range.
+  - **Three difficulty levels:** easy, normal (the default) and hard. They differ in reaction time, aim, how well they use each weapon, how hard they take turns, and target choice: easy bots leave you alone while another bot is still in play.
+  - **They run on the match server,** as the online server will run them, and send the same inputs as a player, so practice still goes through the same prediction and rollback code as online play.
+- **Game options:** `--bot-skill easy|normal|hard` sets the bots' level, and `--scripted-karts` brings back M3's idle scripted karts instead of bots.
+- **The bot gates:**
+  - **the bot soak:** `kartrush --sim-match --combat --bots 8 --bot-skill L --seconds 180`, a headless match of 8 bots. It fails when a bot stays within 5 m of one spot for more than 5 s, or within 12 m for more than 15 s; when bots fall out of the arena on their own more than once; when they score fewer than 2.5 kills a minute; or when any bot takes no box. `check-all.sh`'s `soak` step runs it at all three levels;
+  - **the difficulty test:** 4 hard bots against 4 easy ones, where hard must score at least 1.5 times as many kills;
+  - **the bot net gate:** one client and 7 bots at 150 ± 20 ms with 2% loss, held to the bandwidth budgets;
+  - a run-twice test: the same match gives the same bot inputs, tick for tick;
+  - an off-screen bots smoke in `scripts/test-offscreen.sh`: a 30 s match against 7 bots that ends in the results.
+- **`kartrush --bench-sim --bots`:** the `open/bots7` row, which times the 7 bots' thinking separately from the step. `scripts/bench-sim.sh` holds it to 100 µs a tick, at p95.
+- **Rule P10:** bots read the world and never step it. `scripts/check-boundaries.sh` enforces it, and the maths gate now covers the bots' code too.
+
+### Changed
+
+- **Practice opponents are bots by default,** at normal. `--karts N` means you and N − 1 opponents.
+- **`--armed-karts` implies `--scripted-karts`:** only the scripted karts are armed.
+- The off-screen goldens and the drive smoke run with `--scripted-karts`, so the goldens are not re-recorded. The real-time smoke now plays against bots.
+
+### Fixed
+
+Found by M4's reviews, before this release:
+- a bot no longer circles a point beside it, or a target, for ever: it slows to what its steering can turn, backs up for a point inside its turning circle, and drives past a target that is too close;
+- the bot soak now also catches a bot that circles in one patch of the arena, which the 5 m stuck rule missed;
+- the bot soak's input figures no longer count the empty inputs after the match's end, and the bench's think gate fails when the bots stand idle;
+- a bot charging with the Spike Ring keeps to the turning speed limit when it turns round.
+
 ## [0.4.0] - 2026-12-08
 
 Milestone M3, combat.

@@ -38,7 +38,7 @@ namespace kr::game {
 
 namespace {
 
-// The player's seat: the client takes the lowest free one, and the scripted karts hold the rest (LocalMatch).
+// The player's seat: the client takes the lowest free one, and the bots (or scripted karts) hold the rest (LocalMatch).
 constexpr uint8_t kOwnSeat = 0;
 
 // A number for the telemetry, in fixed notation through to_chars, never printf's %f (the same digits on Linux and
