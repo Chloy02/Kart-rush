@@ -1,0 +1,8 @@
+# The bots smoke of scripts/test-offscreen.sh (--fixed-step --autodrive --match-seconds 30 --karts 8): a 30 s match
+# (1,800 ticks) against 7 normal bots, the default opponents (M4 D13), the winner for 3 s, then the results overlay
+# for about 2 s. The screenshot is a mid-match frame for the review.
+wait-synced 300
+wait 600
+screenshot bots
+wait 1500
+quit

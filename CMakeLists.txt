@@ -169,7 +169,8 @@ add_custom_command(
     COMMENT "Embedding the HUD font"
     VERBATIM)
 add_library(kr_game STATIC ${KR_GAME_SOURCES} "${KR_EMBEDDED_SHADERS}" "${KR_EMBEDDED_FONT}")
-target_link_libraries(kr_game PUBLIC kr_net PRIVATE raylib)
+# kr_bots: practice's opponents (M4 D13).
+target_link_libraries(kr_game PUBLIC kr_net PRIVATE kr_bots raylib)
 target_include_directories(kr_game SYSTEM PRIVATE "${KR_THIRD_PARTY}/raylib/src/external/glfw/include")
 kr_target_warnings(kr_game)
 

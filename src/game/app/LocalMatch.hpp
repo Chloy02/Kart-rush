@@ -20,6 +20,7 @@
 #include "net/transport/Transport.hpp"
 #include "sim/SimTypes.hpp"
 #include "sim/WorldState.hpp"
+#include "sim/tools/BotHook.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -32,7 +33,7 @@ class MatchServerThread;
 namespace kr::game {
 
 struct LocalMatchConfig {
-    int karts = 8;            // seat 0 is the player's; seats 1 .. karts - 1 are server-side scripted karts (D4)
+    int karts = 8;            // seat 0 is the player's; seats 1 .. karts - 1 are server-side bots or scripted karts
     bool virtualTime = false; // --fixed-step: a ManualClock moved on one frame per pump, the server pumped inline
     uint64_t matchSeed = 1;
     bool autodrive = false;  // --autodrive: seat 0 is driven by sim::mixedDriverFor, tapping fire every 60 ticks,
@@ -40,6 +41,10 @@ struct LocalMatchConfig {
     bool combat = true;      // M3: the combat match; false is M1's test range (D1)
     int matchSeconds = 180;  // --match-seconds: the combat match's length (D3)
     bool armedKarts = false; // --armed-karts: the scripted karts tap fire every 90 ticks (D14); else they never fire
+
+    // M4 D13: the opponents in seats 1 .. karts - 1 are bots at botLevel, or with scriptedKarts M3's scripted karts.
+    bool scriptedKarts = false;
+    sim::BotLevel botLevel = sim::BotLevel::Normal;
 };
 
 // matchNumber: 1 for the game's first match, then 2, 3, ... for each play again (D13). It is the match's seed, so each

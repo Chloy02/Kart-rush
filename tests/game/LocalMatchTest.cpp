@@ -32,6 +32,7 @@
 #include "sim/match/MatchState.hpp"
 #include "sim/match/Standings.hpp"
 #include "sim/match/Weapons.hpp"
+#include "sim/tools/BotHook.hpp"
 #include "sim/world/ArenaDef.hpp"
 #include "sim/world/ProvingGrounds.hpp"
 
@@ -109,7 +110,7 @@ class MxcsrRestorer {
 
 TEST_SUITE("game/local-match") {
 TEST_CASE("virtual time, 2 karts: W from the keyboard drives seat 0 at least 5 m along its spawn's heading in 180 "
-          "pumps; seat 1 is a server-side scripted kart")
+          "pumps; seat 1 is a server-side bot")
 {
     LocalMatch match(virtualMatch(2));
     const InputCmd w = kr::game::mapDrive(holding({Key::W}));
@@ -443,14 +444,15 @@ TEST_CASE("each match has a seed of its own (review M4): 1 for the first, then 2
     CHECK(match.client().predicted().rngState == kr::sim::emptyWorld(2).rngState);
 }
 
-TEST_CASE("combat, virtual time: a 20 s match with armed karts ends with matchOver on the client, its confirmed "
-          "standings equal the server's, and wrecks and respawns are confirmed")
+// What the client confirmed while playToTheEnd ran.
+struct Confirmed {
+    int frames = 0, wrecks = 0, pickups = 0, respawns = 0;
+};
+
+// Pumps `match` until the client sees it over (at most 1,500 frames) and 2 s more, then holds the client's confirmed
+// standings against the server's.
+Confirmed playToTheEnd(LocalMatch& match)
 {
-    LocalMatchConfig cfg = virtualMatch(8);
-    cfg.matchSeconds = 20;
-    cfg.armedKarts = true;
-    cfg.autodrive = true; // seat 0 taps fire every 60 ticks
-    LocalMatch match(cfg);
     const kr::net::PredictedClient& client = match.client();
     kr::game::MatchFeed feed;
     int frames = 0, wrecks = 0, pickups = 0, respawns = 0;
@@ -490,11 +492,107 @@ TEST_CASE("combat, virtual time: a 20 s match with armed karts ends with matchOv
         CHECK(ours[i].score == theirs[i].score);
         CHECK(ours[i].deaths == theirs[i].deaths);
     }
-    // Deterministic: 2 wrecks, 8 pickups and 2 respawns in 1,317 frames (dev, 2026-12-07). Gated at 1 each.
     MESSAGE("confirmed wrecks ", wrecks, ", pickups ", pickups, ", respawns ", respawns, " in ", frames, " frames");
-    CHECK(pickups >= 1);
-    CHECK(wrecks >= 1);
-    CHECK(respawns >= 1);
+    return {frames, wrecks, pickups, respawns};
+}
+
+TEST_CASE("combat, virtual time: a 20 s match with armed karts ends with matchOver on the client, its confirmed "
+          "standings equal the server's, and wrecks and respawns are confirmed")
+{
+    LocalMatchConfig cfg = virtualMatch(8);
+    cfg.matchSeconds = 20;
+    cfg.armedKarts = true;
+    cfg.scriptedKarts = true; // M3's armed scripted karts: --armed-karts implies --scripted-karts (M4 D13)
+    cfg.autodrive = true;     // seat 0 taps fire every 60 ticks
+    LocalMatch match(cfg);
+    const Confirmed confirmed = playToTheEnd(match);
+    // Deterministic: 2 wrecks, 8 pickups and 2 respawns in 1,317 frames (dev, 2026-12-07). Gated at 1 each.
+    CHECK(confirmed.pickups >= 1);
+    CHECK(confirmed.wrecks >= 1);
+    CHECK(confirmed.respawns >= 1);
+}
+
+TEST_CASE("M4 D13: --bot-skill and --scripted-karts reach the match's config; bots at normal by default")
+{
+    kr::game::LaunchOptions options;
+    LocalMatchConfig cfg = kr::game::matchConfigFrom(options);
+    CHECK(cfg.botLevel == kr::sim::BotLevel::Normal);
+    CHECK_FALSE(cfg.scriptedKarts);
+    CHECK(LocalMatchConfig{}.botLevel == kr::sim::BotLevel::Normal);
+    CHECK_FALSE(LocalMatchConfig{}.scriptedKarts);
+    options.botLevel = kr::sim::BotLevel::Hard;
+    options.scriptedKarts = true;
+    cfg = kr::game::matchConfigFrom(options);
+    CHECK(cfg.botLevel == kr::sim::BotLevel::Hard);
+    CHECK(cfg.scriptedKarts);
+}
+
+// Seats 1 to 7 of `cfg`'s match in virtual time, as the server has them, over `frames` pumps: the fastest planar speed
+// each reached, and where each ended.
+struct Opponents {
+    std::array<float, kr::sim::kMaxKarts> topSpeed{};
+    std::array<kr::core::Vec3, kr::sim::kMaxKarts> end{};
+};
+
+Opponents opponents(const LocalMatchConfig& cfg, int frames)
+{
+    LocalMatch match(cfg);
+    Opponents o;
+    for (int i = 0; i < frames; ++i) {
+        match.pump();
+        const kr::sim::WorldState* server = match.serverState();
+        REQUIRE(server != nullptr);
+        for (size_t seat = 1; seat < o.end.size(); ++seat) {
+            const kr::sim::KartState& k = server->karts[seat];
+            o.topSpeed[seat] = std::max(o.topSpeed[seat], std::hypot(k.velocity.x, k.velocity.z));
+            o.end[seat] = k.position;
+        }
+    }
+    return o;
+}
+
+TEST_CASE("M4 D13, virtual time: seats 1 to 7 are bots by default, each driving (above 1 m/s on the server) within "
+          "5 s; --scripted-karts gives M3's karts instead, from the same seed, which end elsewhere")
+{
+    const LocalMatchConfig bots = virtualMatch(8);
+    LocalMatchConfig scripted = bots;
+    scripted.scriptedKarts = true;
+    const Opponents b = opponents(bots, 300);
+    const Opponents s = opponents(scripted, 300);
+    for (size_t seat = 1; seat < kr::sim::kMaxKarts; ++seat) {
+        CAPTURE(seat);
+        CHECK(b.topSpeed[seat] > 1.0f);
+        CHECK(length(b.end[seat] - s.end[seat]) > 0.5f);
+    }
+}
+
+TEST_CASE("M4 D13, virtual time: the level reaches the bots: easy and hard bots from the same seed drive differently")
+{
+    LocalMatchConfig easy = virtualMatch(8);
+    easy.botLevel = kr::sim::BotLevel::Easy;
+    LocalMatchConfig hard = easy;
+    hard.botLevel = kr::sim::BotLevel::Hard;
+    const Opponents e = opponents(easy, 600);
+    const Opponents h = opponents(hard, 600);
+    float apart = 0.0f;
+    for (size_t seat = 1; seat < kr::sim::kMaxKarts; ++seat) {
+        apart = std::max(apart, length(e.end[seat] - h.end[seat]));
+    }
+    MESSAGE("easy and hard bots end up to ", apart, " m apart after 600 frames");
+    CHECK(apart > 1.0f);
+}
+
+TEST_CASE("M4 D13, virtual time: a 20 s match against 7 bots ends with matchOver on the client, its confirmed "
+          "standings equal the server's, and no owner-thread violation")
+{
+    LocalMatchConfig cfg = virtualMatch(8);
+    cfg.matchSeconds = 20;
+    cfg.autodrive = true; // seat 0 taps fire every 60 ticks
+    LocalMatch match(cfg);
+    playToTheEnd(match); // structural only: the bots' behaviour is gated in tests/bots (M4 Task 6)
+    match.stop();
+    CHECK(match.serverOwnerThreadViolations() == 0);
+    CHECK(match.clientOwnerThreadViolations() == 0);
 }
 } // TEST_SUITE("game/local-match")
 

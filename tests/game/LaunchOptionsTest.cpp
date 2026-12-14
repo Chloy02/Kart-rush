@@ -3,6 +3,7 @@
 #include "game/app/LaunchOptions.hpp"
 
 #include "game/render/Renderer.hpp"
+#include "sim/tools/BotHook.hpp"
 
 #include <doctest/doctest.h>
 #include <initializer_list>
@@ -260,6 +261,45 @@ TEST_CASE("M3: --no-audio, --armed-karts and --match-seconds N, 10 to 600 (defau
 
     const std::string_view help = kr::game::launchOptionsHelp();
     for (const std::string_view option : {"--no-audio", "--armed-karts", "--match-seconds"}) {
+        CAPTURE(option);
+        CHECK(help.find(option) != std::string_view::npos);
+    }
+}
+
+TEST_CASE("M4 D13: bots by default at normal; --bot-skill easy|normal|hard; --scripted-karts, which --armed-karts "
+          "implies")
+{
+    using kr::sim::BotLevel;
+    const Parsed defaults = parse({});
+    REQUIRE(defaults.status == ParseStatus::Run);
+    CHECK(defaults.options.botLevel == BotLevel::Normal);
+    CHECK_FALSE(defaults.options.scriptedKarts);
+
+    CHECK(parse({"--bot-skill", "easy"}).options.botLevel == BotLevel::Easy);
+    CHECK(parse({"--bot-skill", "normal"}).options.botLevel == BotLevel::Normal);
+    CHECK(parse({"--bot-skill", "hard"}).options.botLevel == BotLevel::Hard);
+    for (const std::string_view bad : {"medium", "Hard", "EASY", " easy", "1", ""}) {
+        CAPTURE(bad);
+        const Parsed e = parse({"--bot-skill", bad});
+        CHECK(e.status == ParseStatus::Error);
+        CHECK(names(e.error, "--bot-skill"));
+    }
+    const Parsed missing = parse({"--bot-skill"});
+    CHECK(missing.status == ParseStatus::Error);
+    CHECK(names(missing.error, "--bot-skill"));
+
+    const Parsed scripted = parse({"--scripted-karts"});
+    REQUIRE(scripted.status == ParseStatus::Run);
+    CHECK(scripted.options.scriptedKarts);
+    CHECK_FALSE(scripted.options.armedKarts); // idle scripted karts: M3's default
+
+    const Parsed armed = parse({"--armed-karts"});
+    REQUIRE(armed.status == ParseStatus::Run);
+    CHECK(armed.options.armedKarts);
+    CHECK(armed.options.scriptedKarts);
+
+    const std::string_view help = kr::game::launchOptionsHelp();
+    for (const std::string_view option : {"--bot-skill", "--scripted-karts"}) {
         CAPTURE(option);
         CHECK(help.find(option) != std::string_view::npos);
     }

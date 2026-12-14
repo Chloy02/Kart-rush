@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 #include <system_error>
 
 namespace kr::game {
@@ -75,6 +76,12 @@ bool parseValue(std::string_view option, std::string_view value, LaunchOptions& 
             return false;
         }
         out.matchSeconds = seconds;
+    } else if (option == "--bot-skill") {
+        const std::optional<sim::BotLevel> level = sim::parseBotLevel(value);
+        if (!level) {
+            return false;
+        }
+        out.botLevel = *level;
     } else if (option == "--script") {
         out.script = value;
     } else if (option == "--telemetry") {
@@ -110,9 +117,12 @@ ParseStatus parseLaunchOptions(std::span<const std::string_view> args, LaunchOpt
             out.noAudio = true;
         } else if (arg == "--armed-karts") {
             out.armedKarts = true;
+            out.scriptedKarts = true; // only the scripted karts are armed (M4 D13)
+        } else if (arg == "--scripted-karts") {
+            out.scriptedKarts = true;
         } else if (arg == "--size" || arg == "--render-scale" || arg == "--karts" || arg == "--frames" ||
                    arg == "--seconds" || arg == "--script" || arg == "--telemetry" || arg == "--screenshot-dir" ||
-                   arg == "--frame-report" || arg == "--match-seconds") {
+                   arg == "--frame-report" || arg == "--match-seconds" || arg == "--bot-skill") {
             if (i + 1 == args.size()) {
                 error = std::string(arg) + " needs a value";
                 return ParseStatus::Error;
@@ -153,7 +163,8 @@ std::string_view launchOptionsHelp()
            "  --size WxH            play in a window of W x H pixels (default: 80% of the monitor at 16:9)\n"
            "  --fullscreen          play fullscreen; F11 or Alt + Enter switch at any time\n"
            "  --render-scale S      draw the 3D scene at S times the window's resolution, 0.25 to 1.0 (default 1.0)\n"
-           "  --karts N             you and N - 1 scripted karts, 1 to 8 (default 8)\n"
+           "  --karts N             you and N - 1 opponents, 1 to 8 (default 8)\n"
+           "  --bot-skill LEVEL     the opponents' level: easy, normal or hard (default normal)\n"
            "  --match-seconds N     the match's length in seconds, 10 to 600 (default 180)\n"
            "  --no-audio            play without sound\n"
            "  --no-vsync            do not wait for the display's refresh, and set no frame-rate target\n"
@@ -164,7 +175,8 @@ std::string_view launchOptionsHelp()
            "  --frames N            quit after N frames\n"
            "  --seconds N           quit after N seconds (N x 60 frames with --fixed-step); N may be a decimal\n"
            "  --autodrive           a scripted driver steers your kart\n"
-           "  --armed-karts         the scripted karts tap fire every 90 ticks\n"
+           "  --scripted-karts      M3's idle scripted karts as the opponents, instead of bots\n"
+           "  --armed-karts         scripted karts (as --scripted-karts) that tap fire every 90 ticks\n"
            "  --script FILE         run an automation script, one command to a line: wait N, wait-synced N, press "
            "KEY,\n"
            "                        release KEY, tap KEY [N], screenshot NAME, log TEXT, quit\n"

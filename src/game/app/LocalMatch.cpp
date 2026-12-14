@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "game/app/LocalMatch.hpp"
 
+#include "bots/BotFactory.hpp"
 #include "core/FpEnv.hpp"
 #include "net/server/MatchServer.hpp"
 #include "net/server/MatchServerThread.hpp"
@@ -56,6 +57,34 @@ template <typename Server> void addScriptedKarts(Server& server, int karts, bool
     }
 }
 
+// Seats 1 .. karts - 1: a bot each (M4 D13), made here, on the thread that sets the match up and before the server's
+// first pump or its thread's start (D1). The first bot builds the arena's graph, which every later match reuses (D20).
+template <typename Server> void addBots(Server& server, const net::MatchConfig& cfg, int karts, sim::BotLevel level)
+{
+    const sim::BotFactory factory = bots::botFactory();
+    const auto botMask = static_cast<uint8_t>(((1u << karts) - 1u) & ~1u); // every seat but the player's
+    for (int seat = 1; seat < karts; ++seat) {
+        const auto s = static_cast<uint8_t>(seat);
+        server.setSeatBrain(s, factory({.arena = &cfg.arena,
+                                        .handling = cfg.handling,
+                                        .rules = cfg.rules,
+                                        .matchSeed = cfg.matchSeed,
+                                        .seat = s,
+                                        .botMask = botMask,
+                                        .level = level}));
+    }
+}
+
+// The opponents: M3's scripted karts with --scripted-karts (or --armed-karts), else bots.
+template <typename Server> void addOpponents(Server& server, const LocalMatchConfig& cfg)
+{
+    if (cfg.scriptedKarts) {
+        addScriptedKarts(server, cfg.karts, cfg.armedKarts);
+    } else {
+        addBots(server, serverConfig(cfg), cfg.karts, cfg.botLevel);
+    }
+}
+
 } // namespace
 
 LocalMatchConfig matchConfigFrom(const LaunchOptions& o, uint64_t matchNumber)
@@ -67,6 +96,8 @@ LocalMatchConfig matchConfigFrom(const LaunchOptions& o, uint64_t matchNumber)
     cfg.autodrive = o.autodrive;
     cfg.matchSeconds = o.matchSeconds;
     cfg.armedKarts = o.armedKarts;
+    cfg.scriptedKarts = o.scriptedKarts;
+    cfg.botLevel = o.botLevel;
     return cfg;
 }
 
@@ -79,10 +110,10 @@ LocalMatch::LocalMatch(LocalMatchConfig cfg)
     const core::ScopedSimFpState fpState;
     if (cfg_.virtualTime) {
         server_ = std::make_unique<net::MatchServer>(serverConfig(cfg_), *serverEnd_, clock_);
-        addScriptedKarts(*server_, cfg_.karts, cfg_.armedKarts);
+        addOpponents(*server_, cfg_);
     } else {
         serverThread_ = std::make_unique<net::MatchServerThread>(serverConfig(cfg_), *serverEnd_, clock_);
-        addScriptedKarts(*serverThread_, cfg_.karts, cfg_.armedKarts);
+        addOpponents(*serverThread_, cfg_); // the thread moves the bots' brains onto itself at start()
         serverThread_->start();
     }
     // Built here, on the thread that pumps it (M1's contract notes). It takes seat 0, the lowest free one. With

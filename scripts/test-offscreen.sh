@@ -9,8 +9,9 @@
 #          screenshot boot, wait 59, quit) and --frames 120: exit status 0; every line
 #          of the telemetry is JSON, one for each of frames 1 to 120 and then the summary;
 #          the summary says 120 frames and 0 GL errors; and boot.png exists.
-#   smoke  the 8-kart drive smoke: --fixed-step --karts 8 --size 640x360 --frames 900 with
-#          tests/fixtures/game/drive-smoke.txt (wait-synced 300, press w, wait 450, quit).
+#   smoke  the 8-kart drive smoke: --fixed-step --scripted-karts --karts 8 --size 640x360
+#          --frames 900 with tests/fixtures/game/drive-smoke.txt (wait-synced 300, press w,
+#          wait 450, quit), M3's karts so that the bots (M4 D13) cannot change seat 0's drive.
 #          Exit status 0; synced by frame 300; on the last frame 8 karts active, seat 0
 #          among them; seat 0 reached 8 m/s and ends at least 15 m from its spawn (the
 #          summary's spawn: [x, z, yaw]), measured from the spawn rather than along its
@@ -18,8 +19,9 @@
 #          aside; after sync no frame-to-frame jump of seat 0's rendered position over 2 m
 #          (one tick per frame, so any such jump is real); the summary says 0 GL errors and
 #          0 owner-thread violations on the client and on the server.
-#   smoke-realtime  not with --quick: the same run without --fixed-step, so through the
-#          server thread on the wall clock (with combat on, the game's default). Gated: exit
+#   smoke-realtime  not with --quick: the same run with neither --fixed-step nor
+#          --scripted-karts, so through the server thread on the wall clock with the game's
+#          defaults: combat on, and 7 bots thinking on that thread (M4 D13). Gated: exit
 #          0, synced by frame 300, 8 karts active, seat 0 reached 8 m/s, 0 GL errors, 0
 #          owner-thread violations. Reported only: resyncs, corrections and frame times.
 #   combat the combat smoke (M3): --fixed-step --autodrive --armed-karts --match-seconds 30
@@ -31,6 +33,13 @@
 #          errors and 0 owner-thread violations; combat.png (mid-match, for the review)
 #          exists. Reported: the counts, and the frames seat 0 spent wrecked (the death
 #          camera).
+#   bots   the bots smoke (M4 D13): the combat smoke's run without --armed-karts, so against
+#          7 normal bots, the default opponents, with tests/fixtures/game/bots-smoke.txt (the
+#          same waits, screenshot bots). Structural only, as the bots' behaviour is gated in
+#          tests/bots: exit 0; synced by frame 300; on the last frame 8 karts active,
+#          match_over and the results overlay; cancel_then_play 0; 0 GL errors and 0
+#          owner-thread violations; bots.png (mid-match, for the review) exists. Reported:
+#          the combat smoke's counts. Both runs are also gated on the sync and the 8 karts.
 #   again  D13's play again (review M1, M3): --fixed-step --karts 2 --match-seconds 10
 #          --size 640x360 with tests/fixtures/game/play-again.txt: at the results, Alt + Enter
 #          with Alt let go first, then Enter 60 frames later. Exit status 0; the log says
@@ -39,8 +48,10 @@
 #          first show (so not on Alt + Enter); the telemetry's match goes from 1 to 2 there (a
 #          new seed, review M4); on the last frame the new match is synced, not over, with
 #          no results and a tick under 100; the summary says 0 GL errors and 0
-#          owner-thread violations.
-#   golden the goldens (D14): --fixed-step --karts 8 --size 640x360 --render-scale 1.0 with
+#          owner-thread violations. Its opponent is a bot, so play again reuses the cached
+#          navigation graph (M4 D20).
+#   golden the goldens (D14): --fixed-step --scripted-karts (M3's karts, so that M4's bots
+#          change no golden) --karts 8 --size 640x360 --render-scale 1.0 with
 #          tests/fixtures/game/golden.txt, whose spawn.png and drive.png must match
 #          tests/fixtures/render/ (kartrush --compare-images) exactly when this run's renderer
 #          is the one in goldens.json, under D14's tolerance otherwise; and the
@@ -253,19 +264,25 @@ EOF
     fi
 }
 
-smoke smoke fixed --fixed-step
+smoke smoke fixed --fixed-step --scripted-karts
 ((quick)) || smoke smoke-realtime realtime
 
-# --- combat -----------------------------------------------------------------------------------
+# --- combat and bots --------------------------------------------------------------------------
 
-offscreen "$out/combat.log" --size 640x360 "$kartrush" --fixed-step --autodrive --armed-karts --match-seconds 30 \
-    --karts 8 --size 640x360 --frames 2400 --script tests/fixtures/game/combat-smoke.txt \
-    --telemetry "$out/combat.jsonl" --screenshot-dir "$out/shots/combat"
-((status == 0)) || problems+=("combat: exit status $status, wanted 0 (see $out/combat.log)")
-[[ -f "$out/shots/combat/combat.png" ]] || problems+=("combat: no screenshot $out/shots/combat/combat.png")
-if [[ ! -f "$out/combat.jsonl" ]]; then
-    problems+=("combat: no telemetry in $out/combat.jsonl (see $out/combat.log)")
-elif why=$("$python" -I - "$out/combat.jsonl" <<'EOF'
+# match NAME [OPTION...]: a 30 s match with seat 0 on autodrive and the OPTIONs, scripted by
+# tests/fixtures/game/NAME-smoke.txt, its telemetry in NAME.jsonl and its screenshot NAME.png.
+# combat needs at least 1 of each count; bots only reports them (M4 Task 7).
+match() {
+    local name=$1 why
+    shift
+    offscreen "$out/$name.log" --size 640x360 "$kartrush" --fixed-step --autodrive "$@" --match-seconds 30 \
+        --karts 8 --size 640x360 --frames 2400 --script "tests/fixtures/game/$name-smoke.txt" \
+        --telemetry "$out/$name.jsonl" --screenshot-dir "$out/shots/$name"
+    ((status == 0)) || problems+=("$name: exit status $status, wanted 0 (see $out/$name.log)")
+    [[ -f "$out/shots/$name/$name.png" ]] || problems+=("$name: no screenshot $out/shots/$name/$name.png")
+    if [[ ! -f "$out/$name.jsonl" ]]; then
+        problems+=("$name: no telemetry in $out/$name.jsonl (see $out/$name.log)")
+    elif why=$("$python" -I - "$out/$name.jsonl" "$name" <<'EOF'
 import json, sys
 
 try:
@@ -280,10 +297,15 @@ if not frames or not isinstance(summary, dict):
     print("no frame lines, or no summary after them")
     sys.exit(1)
 problems = []
+synced = next((line.get("frame") for line in frames if line.get("synced") is True), None)
+if synced is None or synced > 300:
+    problems.append(f"not synced by frame 300 (synced at {synced})")
 last = frames[-1]
+if last.get("karts_active") != 8:
+    problems.append(f"{last.get('karts_active')} karts active on the last frame, wanted 8")
 counts = {key: last.get(key) for key in ("pickups", "entities", "wrecks", "respawns")}
 for key, value in counts.items():
-    if not (isinstance(value, int) and value >= 1):
+    if sys.argv[2] == "combat" and not (isinstance(value, int) and value >= 1):
         problems.append(f"{key} is {value} on the last frame, wanted at least 1")
 for key in ("match_over", "results"):
     if last.get(key) is not True:
@@ -303,11 +325,15 @@ print(", ".join(f"{value} {key}" for key, value in counts.items()) +
       f", {last.get('plays')} plays, {last.get('cancels')} cancels, seat 0 wrecked for {wrecked} frames, over at "
       f"frame {over}, results from frame {shown}")
 EOF
-); then
-    notes+=("combat: $why")
-else
-    problems+=("combat: ${why:-the telemetry check failed}")
-fi
+    ); then
+        notes+=("$name: $why")
+    else
+        problems+=("$name: ${why:-the telemetry check failed}")
+    fi
+}
+
+match combat --armed-karts # M3's armed scripted karts: every kart fires
+match bots                 # M4 D13: the default opponents, 7 normal bots
 
 # --- again ------------------------------------------------------------------------------------
 
@@ -376,7 +402,7 @@ fi
 golden() {
     local name=$1 scale=$2 why
     panel="" renderer=""
-    offscreen "$out/$name.log" --size 640x360 "$kartrush" --fixed-step --karts 8 --size 640x360 \
+    offscreen "$out/$name.log" --size 640x360 "$kartrush" --fixed-step --scripted-karts --karts 8 --size 640x360 \
         --render-scale "$scale" --script tests/fixtures/game/golden.txt --telemetry "$out/$name.jsonl" \
         --screenshot-dir "$out/shots/$name"
     ((status == 0)) || problems+=("$name: exit status $status, wanted 0 (see $out/$name.log)")

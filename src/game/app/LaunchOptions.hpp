@@ -4,6 +4,8 @@
 // The game's command line: everything after the program name when no headless mode was asked for.
 #pragma once
 
+#include "sim/tools/BotHook.hpp"
+
 #include <cstdint>
 #include <span>
 #include <string>
@@ -16,7 +18,7 @@ struct LaunchOptions {
     bool fullscreen = false;   // --fullscreen; F11 or Alt + Enter switch at any time
     float renderScale = 1.0f;  // --render-scale S, in [0.25, 1.0] (D12)
     bool vsync = true;         // --no-vsync clears it: no vsync hint and no frame-rate target, so nothing paces a frame
-    int karts = 8;             // --karts N, 1-8: you plus N - 1 scripted karts (D4)
+    int karts = 8;             // --karts N, 1-8: you plus N - 1 opponents (D4)
     bool autodrive = false;    // --autodrive: seat 0 is driven by a scripted driver, as the other karts are
     bool fixedStep = false;    // --fixed-step: virtual time, one tick per frame, the server inline (tests and goldens)
     bool glDebug = false;      // --gl-debug: the driver's debug messages in the log (Task 6 implements)
@@ -27,6 +29,8 @@ struct LaunchOptions {
     bool noAudio = false;                         // --no-audio: no audio device; the game runs silent (M3 P9)
     int matchSeconds = 180;                       // --match-seconds N, 10-600: the combat match's length (M3 D3)
     bool armedKarts = false;                      // --armed-karts: the scripted karts tap fire every 90 ticks (M3 D14)
+    bool scriptedKarts = false; // --scripted-karts, or --armed-karts: M3's scripted karts instead of bots (M4 D13)
+    sim::BotLevel botLevel = sim::BotLevel::Normal; // --bot-skill easy|normal|hard: the bots' level (M4 D13)
 };
 
 enum class ParseStatus : uint8_t { Run, Help, Error };
