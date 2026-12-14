@@ -225,6 +225,23 @@ test_boundaries() {
     bcase "std::this_thread in src/game passes" 0 src/game/app/Plant.cpp \
         'void f() { std::this_thread::yield(); }' 'check-boundaries: PASS'
 
+    # Rule P10 (M4): bots read the world and never step it, and the sim and the netcode never reach the bots.
+    for header in sim/Simulation.hpp sim/Step.hpp sim/Phases.hpp sim/world/PhysicsWorld.hpp sim/match/MatchPhases.hpp \
+        net/server/MatchServer.hpp game/app/LocalMatch.hpp; do
+        bcase "$header included from src/bots (P10)" 1 src/bots/Plant.cpp "#include \"$header\"" \
+            'src/bots/ may not include the step, the physics world, the netcode or the game' 'src/bots/Plant\.cpp:1: '
+    done
+    local bots='src/sim/ and src/net/ may not include anything under bots/'
+    bcase "bots/NavGraph.hpp included from src/net (P10)" 1 src/net/Plant.cpp '#include "bots/NavGraph.hpp"' "$bots" \
+        'src/net/Plant\.cpp:1: '
+    bcase "bots/BotFactory.hpp included from src/sim/tools (P10)" 1 src/sim/tools/Plant.cpp \
+        '#include <bots/BotFactory.hpp>' "$bots" 'src/sim/tools/Plant\.cpp:1: '
+    bcase "bots/BotFactory.hpp included from src/game passes (practice makes its bots there)" 0 src/game/app/Plant.cpp \
+        '#include "bots/BotFactory.hpp"' 'check-boundaries: PASS'
+    bcase "the world, the seam and the arena included from src/bots pass" 0 src/bots/Plant.cpp \
+        $'#include "sim/WorldState.hpp"\n#include "sim/tools/BotHook.hpp"\n#include "sim/world/ArenaDef.hpp"' \
+        'check-boundaries: PASS'
+
     # Jolt and ENet are allowed in the .cpp files of their tree at any depth (M1's src/sim/world/, src/net/tools/...),
     # never in a header wherever it is, and never in the other tree or in one that only starts with the same name.
     local jolt='#include <Jolt/Jolt.h>' enet='#include <enet/enet.h>'
@@ -350,9 +367,9 @@ compile_db() {
     mapfile -d '' -t sim_sources < <(find "$1/src/sim" -name '*.cpp' -print0 | sort -z)
     : >"$b/units.txt"
     for source in "$1"/src/core/*.cpp "${sim_sources[@]}" "$1"/third_party/jolt/Jolt/Fake/*.cpp \
-        "$1"/src/cpucheck/*.cpp "$1"/src/game/*.cpp; do
+        "$1"/src/bots/*.cpp "$1"/src/cpucheck/*.cpp "$1"/src/game/*.cpp; do
         case "$source" in
-        */src/core/*) flags=$core_flags ;;
+        */src/core/* | */src/bots/*) flags=$core_flags ;;
         */src/sim/*) flags=$sim_flags ;;
         */Jolt/*) flags=$jolt_flags ;;
         *) flags=$other_flags ;;
@@ -421,6 +438,7 @@ test_ci_template() {
     jolt_source "$d" Body 'a * b'
     put "$d/src/core/CoreClean.cpp" <<<'namespace kr::core { int coreClean(int x) { return x + 1; } }'
     put "$d/src/sim/SimClean.cpp" <<<'namespace kr::sim { int simClean(int x) { return x * 2; } }'
+    put "$d/src/bots/BotsClean.cpp" <<<'namespace kr::bots { int botsClean(int x) { return x - 1; } }'
     put "$d/src/game/main.cpp" <<<'namespace kr::cpucheck { void requireSupportedCpu(); }
 int main() { kr::cpucheck::requireSupportedCpu(); return 0; }'
     put "$d/src/game/Other.cpp" <<<'#include <cstdio>
@@ -428,16 +446,18 @@ namespace { struct Init { Init() { std::puts("a static initialiser, like Jolt'\'
     cpucheck_source '__attribute__((constructor(101)))' '' '    std::puts("cpu ok");' | put "$d/src/cpucheck/CpuCheck.cpp"
     archive "$d" "$d/src/core" "$d/build/ci/libkr_core.a" &&
         archive "$d" "$d/src/sim" "$d/build/ci/libkr_sim.a" recursive &&
+        archive "$d" "$d/src/bots" "$d/build/ci/libkr_bots.a" &&
         archive "$d" "$d/third_party/jolt/Jolt/Fake" "$d/build/ci/third_party/jolt/libJolt.a" && binaries "$d" ||
         die "cannot build the fake ci tree with g++"
     compile_db "$d"
     write_ninja "$d"
 }
 
-# rebuild_core: the archives of the case, from what src/core and src/sim hold now.
+# rebuild_core: the archives of the case, from what src/core, src/sim and src/bots hold now.
 rebuild_core() {
     archive "$case_dir" "$case_dir/src/core" "$case_dir/build/ci/libkr_core.a" &&
-        archive "$case_dir" "$case_dir/src/sim" "$case_dir/build/ci/libkr_sim.a" recursive || die "cannot compile the plant"
+        archive "$case_dir" "$case_dir/src/sim" "$case_dir/build/ci/libkr_sim.a" recursive &&
+        archive "$case_dir" "$case_dir/src/bots" "$case_dir/build/ci/libkr_bots.a" || die "cannot compile the plant"
     compile_db "$case_dir"
 }
 rebuild_binaries() { binaries "$case_dir" || die "cannot link the plant"; }
@@ -461,8 +481,9 @@ plant_case() {
 
 test_maths() {
     fresh ci
-    mcase "the fake ci build is clean (kr_core, kr_sim, Jolt's 8 allowlisted references, the flags)" 0 \
-        'check-maths: PASS' 'Jolt: 8 objects, 8 libm references' 'flags: 2 kr_core and kr_sim units end in'
+    # M4 re-pin: the gate covers kr_bots too (review I7), so the fake build's three units are counted, not two.
+    mcase "the fake ci build is clean (kr_core, kr_sim, kr_bots, Jolt's 8 allowlisted references, the flags)" 0 \
+        'check-maths: PASS' 'Jolt: 8 objects, 8 libm references' 'flags: 3 kr_core, kr_sim and kr_bots units end in'
 
     local sin='#include <cmath>'
     plant_case "a run-time std::sin is caught, by the objects and by the source rule" 1 PlantSin.cpp \
@@ -476,6 +497,13 @@ test_maths() {
     rebuild_core
     mcase "a run-time std::sin in a subdirectory, src/sim/world/, is caught by the objects and by the source rule" 1 \
         'libkr_sim\.a PlantSin\.cpp\.o sinf' 'src/sim/world/PlantSin\.cpp:2: .*std::sin\(' 'FAIL \(2 check'
+    # M4 (review I7): the bots' decisions feed gates that run on three platforms, so kr_bots is held to the same rule.
+    fresh ci
+    printf '%s\n' "$sin" 'namespace kr::bots { float f(float y, float x) { return std::atan2(y, x); } }' |
+        put "$case_dir/src/bots/PlantAtan2.cpp"
+    rebuild_core
+    mcase "a run-time std::atan2 in src/bots is caught, by the objects and by the source rule" 1 \
+        'libkr_bots\.a PlantAtan2\.cpp\.o atan2f' 'src/bots/PlantAtan2\.cpp:2: .*std::atan2\(' 'FAIL \(2 check'
     plant_case "a std::sin of a constant, folded away, is caught by the source rule alone" 1 PlantSin.cpp \
         "$sin"$'\nnamespace kr::core { float f(int a) { return std::sin(1.0f) + static_cast<float>(a); } }' \
         'src/core/PlantSin\.cpp:2: .*std::sin\(1\.0f\)' '!libkr_core\.a PlantSin' 'FAIL \(1 check'
@@ -604,6 +632,8 @@ no -ffp-contract on a kr_sim unit|/src\/sim\/SimClean/ s/ -ffp-contract=off//|sr
 -ffinite-math-only and -fassociative-math|/Fake\/Hair/ s/ -std=c++17/ -std=c++17 -ffinite-math-only -fassociative-math/|-ffinite-math-only -fassociative-math
 -mavx512f on a Jolt unit (Jolt's USE_AVX512 is off)|/Fake\/PathConstraint/ s/ -mpopcnt/ -mpopcnt -mavx512f/|Fake/PathConstraint\.cpp: -mavx512f
 no kr_core or kr_sim unit at all|/\/src\/core\//d;/\/src\/sim\//d|no translation unit of kr_core or kr_sim
+-ffp-contract=fast on a kr_bots unit|/src\/bots\/BotsClean/ s/-ffp-contract=off/-ffp-contract=fast/|src/bots/BotsClean\.cpp: its last -ffp-contract= must be off, but it is -ffp-contract=fast
+no kr_bots unit at all|/\/src\/bots\//d|no translation unit of kr_bots
 EOF
 
     fresh ci

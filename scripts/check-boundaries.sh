@@ -19,6 +19,10 @@
 #   - src/game/ names std::thread, std::jthread or std::async (rule P3: the main thread
 #     owns the window and every presentation object; the only other thread is the
 #     match server's, in src/net/),
+#   - src/bots/ includes sim/Simulation.hpp, sim/Step.hpp, sim/Phases.hpp,
+#     sim/world/PhysicsWorld.hpp, sim/match/MatchPhases.hpp or anything under net/ or
+#     game/, or src/sim/ or src/net/ includes anything under bots/ (rule P10, M4: bots
+#     read the world and never step it, and the tools only receive them),
 #   - or any type of ours is declared with the name of a global type that
 #     third_party/raylib/src/raylib.h declares.
 # The last rule exists because src/game/ sees both our headers and raylib's, where
@@ -119,6 +123,14 @@ check_rule "src/game/ may not include the simulation's insides, so practice cann
     "${include}"'([^>"]*/)?sim/(Simulation|Step|Phases|world/PhysicsWorld|match/MatchPhases)\.hpp[>"]' '' "$game"
 check_rule "src/game/ may not start a thread: the main thread owns every presentation object (rule P3)" \
     'std::(thread|jthread|async)([^[:alnum:]_]|$)' '' "$game"
+
+# Rule P10 (M4): bots read the world and never step it, and the tools below them only receive bots, through
+# sim/tools/BotHook.hpp.
+check_rule "src/bots/ may not include the step, the physics world, the netcode or the game (rule P10)" \
+    "${include}"'([^>"]*/)?(sim/(Simulation|Step|Phases|world/PhysicsWorld|match/MatchPhases)\.hpp[>"]|(net|game)/)' \
+    '' '^src/bots/'
+check_rule "src/sim/ and src/net/ may not include anything under bots/: tools receive bots via sim/tools/BotHook.hpp (rule P10)" \
+    "${include}"'([^>"]*/)?bots/' '' '^src/(sim|net)/'
 
 # Declarations of a banned name, in the forms C++ code uses (the brief's
 # \b(struct|class|enum( class)?|using|typedef)\s+NAME\b, but with a typedef's name

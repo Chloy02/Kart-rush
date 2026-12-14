@@ -4,20 +4,22 @@
 #
 # Determinism gate for the maths (ADR-002, simulation rule 3). Linux's libm and
 # mingw-w64's give different last bits for sin, exp and the like, so the simulation
-# may call none of them. This script checks the ci build (build/ci) and fails if
-#   1. an object of kr_core or kr_sim (libkr_core.a, libkr_sim.a) references one of
-#      the functions below. No exceptions;
+# may call none of them. Nor may the bots (M4, review I7): their decisions feed gates
+# that run on Linux, in the AlmaLinux container and under Wine, which must agree.
+# This script checks the ci build (build/ci) and fails if
+#   1. an object of kr_core, kr_sim or kr_bots (libkr_core.a, libkr_sim.a,
+#      libkr_bots.a) references one of the functions below. No exceptions;
 #   2. an object of Jolt (libJolt.a) references one, unless its (object, function)
 #      pair is in scripts/maths-allowlist.txt;
 #   3. kartrush, kartrush-server or kr_tests contain a JPH::Hair symbol. The
 #      allowlist excuses Hair.cpp.o only because we never link it (ruling R9);
-#   4. a source file in src/core or src/sim calls one of them as std::NAME(, ::NAMEf(
+#   4. a source file in src/core, src/sim or src/bots calls one of them as std::NAME(, ::NAMEf(
 #      or __builtin_NAME(. The objects cannot show a call that the compiler folded
 #      into a constant, as in std::sin(1.0f), so this backs the object check up
 #      (ADR-002);
 #   5. a compile or link flag is in use that changes floating-point results or asks
 #      for a newer CPU than the CPU check does: the last -ffp-contract= of every
-#      kr_core and kr_sim translation unit must be off, and no translation unit and
+#      kr_core, kr_sim and kr_bots translation unit must be off, and no translation unit and
 #      no link line may have -ffast-math, -Ofast, -funsafe-math-optimizations,
 #      -fassociative-math, -ffinite-math-only, -mfma, -mavx, -mavx2, -march=native
 #      or the other instruction sets that ADR-002's Jolt options turn off.
@@ -82,6 +84,7 @@ find_one() {
 }
 core_lib=$(find_one libkr_core.a)
 sim_lib=$(find_one libkr_sim.a)
+bots_lib=$(find_one libkr_bots.a)
 jolt_lib=$(find_one libJolt.a)
 for binary in "${binaries[@]}"; do
     [[ -x "$build/bin/$binary" ]] || die "$root/$build/bin/$binary was not built"
@@ -112,14 +115,14 @@ fail() {
 # 1. Our own objects: nothing allowed.
 : >"$scratch/ours.txt"
 our_objects=0
-for lib in "$core_lib" "$sim_lib"; do
+for lib in "$core_lib" "$sim_lib" "$bots_lib"; do
     count=$(object_count "$lib")
     ((count > 0)) || die "$lib holds no object files"
     our_objects=$((our_objects + count))
     libm_refs "$lib" | sed "s|^|$(basename "$lib") |" >>"$scratch/ours.txt" || die "nm failed on $lib"
 done
 if [[ -s "$scratch/ours.txt" ]]; then
-    fail "kr_core and kr_sim must not reference libm or C runtime maths (ADR-002); library, object, function:"
+    fail "kr_core, kr_sim and kr_bots must not reference libm or C runtime maths (ADR-002); library, object, function:"
     sed 's/^/    /' "$scratch/ours.txt" >&2
 fi
 
@@ -170,8 +173,8 @@ done
 # logging function kr::core::logf. A real unqualified call has a run-time argument and
 # shows in the objects (check 1); a folded one is a constant that is the same on every
 # platform.
-mapfile -d '' -t sources < <(find src/core src/sim -type f -print0 | sort -z)
-((${#sources[@]} > 0)) || die "found no files under src/core and src/sim"
+mapfile -d '' -t sources < <(find src/core src/sim src/bots -type f -print0 | sort -z)
+((${#sources[@]} > 0)) || die "found no files under src/core, src/sim and src/bots"
 w='[^[:alnum:]_]'
 call="(^|$w)std::($banned)[fl]?[[:space:]]*\\(|(^|[^[:alnum:]_:])::($banned)[fl][[:space:]]*\\("
 call+="|(^|$w)__builtin_($banned)[fl]?[[:space:]]*\\("
@@ -180,7 +183,7 @@ calls=$(CALL="$call" awk '
     { code = $0; sub(/\/\/.*$/, "", code); if (code ~ call) printf "%s:%d: %s\n", FILENAME, FNR, $0 }
 ' "${sources[@]}")
 if [[ -n "$calls" ]]; then
-    fail "src/core and src/sim must not call libm maths functions (ADR-002); only core's own deterministic maths is allowed:"
+    fail "src/core, src/sim and src/bots must not call libm maths functions (ADR-002); only core's own deterministic maths is allowed:"
     sed 's/^/    /' <<<"$calls" >&2
 fi
 
@@ -203,7 +206,9 @@ banned = re.compile(
     r"-(ffast-math|Ofast|funsafe-math-optimizations|fassociative-math|ffinite-math-only|march=native"
     r"|mfma|mf16c|mlzcnt|mbmi2?|mavx(2|512[a-z0-9]*)?)$"
 )
-ours = tuple(r + d for r in {root, os.path.realpath(root)} for d in ("/src/core/", "/src/sim/"))
+roots = {root, os.path.realpath(root)}
+ours = tuple(r + d for r in roots for d in ("/src/core/", "/src/sim/"))
+bots = tuple(r + "/src/bots/" for r in roots)
 problems = []
 
 
@@ -216,20 +221,23 @@ def words(text):
 
 with open(os.path.join(build, "compile_commands.json")) as handle:
     units = json.load(handle)
-mine = 0
+mine = bots_units = 0
 for unit in units:
     args = unit["arguments"] if "arguments" in unit else words(unit["command"])
     hits = [a for a in args if banned.match(a)]
     if hits:
         problems.append("%s: %s" % (unit["file"], " ".join(hits)))
-    if unit["file"].startswith(ours):
-        mine += 1
+    if unit["file"].startswith(ours + bots):
+        mine += unit["file"].startswith(ours)
+        bots_units += unit["file"].startswith(bots)
         # Of several -ffp-contract= flags the last one wins, so the last one is what counts.
         last = [a for a in args if a.startswith("-ffp-contract=")][-1:]
         if last != ["-ffp-contract=off"]:
             problems.append("%s: its last -ffp-contract= must be off, but it is %s" % (unit["file"], last[0] if last else "absent"))
 if mine == 0:
     problems.append("compile_commands.json has no translation unit of kr_core or kr_sim")
+if bots_units == 0:
+    problems.append("compile_commands.json has no translation unit of kr_bots")
 
 links = 0
 target = None
@@ -249,14 +257,14 @@ with open(os.path.join(build, "build.ninja")) as ninja:
 if links == 0:
     problems.append("build.ninja has no link statement: its format is not what this check reads")
 
-print("SUMMARY %d %d %d" % (mine, len(units), links))
+print("SUMMARY %d %d %d" % (mine + bots_units, len(units), links))
 print("\n".join(problems))
 PY
 ) || die "cannot read the compile flags in $build (compile_commands.json and build.ninja)"
 IFS=' ' read -r _ flag_units flag_commands flag_links <<<"$(head -n 1 <<<"$flag_report")"
 flag_problems=$(tail -n +2 <<<"$flag_report")
 if [[ -n "$flag_problems" ]]; then
-    fail "compile or link flags that ADR-002 forbids (kr_core and kr_sim need -ffp-contract=off last; no fast-math, FMA, AVX or -march=native anywhere):"
+    fail "compile or link flags that ADR-002 forbids (kr_core, kr_sim and kr_bots need -ffp-contract=off last; no fast-math, FMA, AVX or -march=native anywhere):"
     sed 's/^/    /' <<<"$flag_problems" >&2
 fi
 
@@ -265,9 +273,9 @@ if ((failures > 0)); then
     exit 1
 fi
 echo "check-maths: PASS"
-echo "    kr_core and kr_sim: $our_objects objects, no libm references"
+echo "    kr_core, kr_sim and kr_bots: $our_objects objects, no libm references"
 echo "    Jolt: $jolt_objects objects, $(wc -l <"$scratch/jolt.txt") libm references, all on the allowlist"
 echo "    ${binaries[*]}: no JPH::Hair symbol"
-echo "    src/core and src/sim: ${#sources[@]} files, no direct call of a libm maths function"
-echo "    flags: $flag_units kr_core and kr_sim units end in -ffp-contract=off; none of the $flag_commands compile" \
+echo "    src/core, src/sim and src/bots: ${#sources[@]} files, no direct call of a libm maths function"
+echo "    flags: $flag_units kr_core, kr_sim and kr_bots units end in -ffp-contract=off; none of the $flag_commands compile" \
     "commands and $flag_links link lines has fast-math, FMA, AVX or -march=native"
