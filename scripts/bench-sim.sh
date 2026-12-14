@@ -12,7 +12,9 @@
 #   - both cap rows end every run with all 64 entities live (R13), and every run
 #     exits 0;
 #   - open/bots7's think_p95_us is at most 100 us: the seven bots' thinks summed per
-#     tick (M4 D17), one more typical step on a server that has 16.7 ms per tick.
+#     tick (M4 D17), one more typical step on a server that has 16.7 ms per tick; and
+#     its bots_active is at least 0.5, so that bots doing nothing cannot pass it (M4
+#     Task 6, the wave-A review's M2).
 # The deck/64-stress row (S1's 64 bouncers, past the caps), the open/combat row
 # and open/bots7's step and replay are reported, not gated.
 #
@@ -90,6 +92,7 @@ out, runs = sys.argv[1], int(sys.argv[2])
 step_gate = {"open/20": 100.0, "deck/20": 100.0, "open/64": 150.0, "deck/64": 150.0}
 replay_gate = 3000.0
 think_gate = 100.0  # open/bots7: the seven thinks summed per tick (D17)
+active_floor = 0.5  # open/bots7: the share of the bots' inputs that are not neutral (review M2)
 
 rows = {}
 for run in range(1, runs + 1):
@@ -125,6 +128,10 @@ for config in ["open/20", "deck/20", "open/64", "deck/64", "deck/64-stress", "op
               + f"; the step p95 is reported against {step_gate['open/20']:g}")
         if think > think_gate:
             failures.append(f"{config}: think p95 {think:.2f} > {think_gate:g}")
+        active = statistics.median(r["bots_active"] for r in results)
+        print(f"    bots active (non-neutral inputs): {active:.4f}  >= {active_floor:g}")
+        if not active >= active_floor:
+            failures.append(f"{config}: bots_active {active:.4f} < {active_floor:g}")
     if not gated:
         continue
     if step > step_gate[config]:

@@ -142,10 +142,12 @@ struct ServerFigures {
 }
 
 // The share of the seats' applied inputs, tick after tick, that equal the previous tick's (D9's repeat); 0 for none.
-[[nodiscard]] double inputRepeat(std::span<const ServerTickRecord> ticks, uint8_t seats)
+// Only the match's ticks, before `end` (Task 6; wave-A review M1): after it every bot's input is neutral, and would
+// count as repeats.
+[[nodiscard]] double inputRepeat(std::span<const ServerTickRecord> ticks, uint8_t seats, sim::Tick end)
 {
     uint64_t pairs = 0, repeats = 0;
-    for (size_t i = 1; i < ticks.size(); ++i) {
+    for (size_t i = 1; i < ticks.size() && ticks[i].tick < end; ++i) {
         for (int seat = 0; seat < kMaxSeats; ++seat) {
             if (((seats >> seat) & 1u) != 0) {
                 ++pairs;
@@ -391,13 +393,15 @@ class MatchRig {
                 r.botKills += seats.kills[seat];
                 r.botEnvDeaths += seats.envDeaths[seat];
                 r.botMaxStuckSeconds = std::max(r.botMaxStuckSeconds, longestStuck_[seat] / double{sim::kTickHz});
+                r.botMaxLoiterSeconds = std::max(r.botMaxLoiterSeconds, longestLoiter_[seat] / double{sim::kTickHz});
             }
             // Per minute of match: the ticks run, and with combat no more than the match has.
             const sim::Tick matchTicks =
                 r.combat ? std::min<sim::Tick>(server.ticks, o_.rules.matchTicks) : server.ticks;
             r.botKillsPerMinute =
                 matchTicks == 0 ? 0.0 : r.botKills * 60.0 * sim::kTickHz / static_cast<double>(matchTicks);
-            r.botInputRepeat = inputRepeat(audit.serverTicks, botMask());
+            r.botInputRepeat =
+                inputRepeat(audit.serverTicks, botMask(), r.combat ? o_.rules.matchTicks : sim::Tick{0xFFFFFFFFu});
         }
 
         if (detail != nullptr) {
@@ -413,6 +417,7 @@ class MatchRig {
             detail->seatPickups = seats.pickups;
             for (size_t seat = 0; seat < longestStuck_.size(); ++seat) {
                 detail->seatMaxStuckSeconds[seat] = longestStuck_[seat] / double{sim::kTickHz};
+                detail->seatMaxLoiterSeconds[seat] = longestLoiter_[seat] / double{sim::kTickHz};
             }
         }
         return r;
@@ -426,25 +431,36 @@ class MatchRig {
     }
 
     // D15's stuck runs, every seat (review I5): Driving, match-not-over ticks within kBotStuckRadiusM of the run's
-    // start on the ground plane. Leaving the disc starts a new run there; anything else ends the run.
+    // start on the ground plane. Leaving the disc starts a new run there; anything else ends the run. The loiter runs
+    // (Task 6; wave-A review I1) are the same within kBotLoiterRadiusM, which a kart circling one spot never leaves.
     void noteStuckRuns(const sim::WorldState& w)
     {
         const bool over = sim::matchOver(w, o_.rules);
         for (size_t seat = 0; seat < stuckRuns_.size(); ++seat) {
             const sim::KartState& kart = w.karts[seat];
-            StuckRun& run = stuckRuns_[seat];
-            if (kart.active == 0 || kart.life != sim::LifeState::Driving || over) {
-                run.ticks = 0;
-                continue;
-            }
-            const float dx = kart.position.x - run.start.x;
-            const float dz = kart.position.z - run.start.z;
-            if (run.ticks == 0 || dx * dx + dz * dz > kBotStuckRadiusM * kBotStuckRadiusM) {
-                run = {kart.position, 0};
-            }
-            ++run.ticks;
-            longestStuck_[seat] = std::max(longestStuck_[seat], run.ticks);
+            const bool live = kart.active != 0 && kart.life == sim::LifeState::Driving && !over;
+            noteRun(stuckRuns_[seat], longestStuck_[seat], live, kart.position, kBotStuckRadiusM);
+            noteRun(loiterRuns_[seat], longestLoiter_[seat], live, kart.position, kBotLoiterRadiusM);
         }
+    }
+
+    struct StuckRun {
+        core::Vec3 start;
+        sim::Tick ticks = 0; // 0: no run
+    };
+    static void noteRun(StuckRun& run, sim::Tick& longest, bool live, core::Vec3 at, float radius)
+    {
+        if (!live) {
+            run.ticks = 0;
+            return;
+        }
+        const float dx = at.x - run.start.x;
+        const float dz = at.z - run.start.z;
+        if (run.ticks == 0 || dx * dx + dz * dz > radius * radius) {
+            run = {at, 0};
+        }
+        ++run.ticks;
+        longest = std::max(longest, run.ticks);
     }
 
     void noteDistancesFromCentre(const sim::WorldState& w)
@@ -472,12 +488,8 @@ class MatchRig {
     Capture capture_;
     float farthestFromCentreM_ = 0;
     uint8_t weaponsUsed_ = 0; // weaponsInUse of every tick of a virtual-mode server
-    struct StuckRun {
-        core::Vec3 start;
-        sim::Tick ticks = 0; // 0: no run
-    };
-    std::array<StuckRun, kMaxSeats> stuckRuns_{};
-    std::array<sim::Tick, kMaxSeats> longestStuck_{}; // in ticks, per seat
+    std::array<StuckRun, kMaxSeats> stuckRuns_{}, loiterRuns_{};
+    std::array<sim::Tick, kMaxSeats> longestStuck_{}, longestLoiter_{}; // in ticks, per seat
 };
 
 // Virtual time: this thread advances the clock and pumps the server and every client every kVirtualPumpStepUs.
@@ -665,7 +677,8 @@ bool MatchRunReport::budgetsOk() const
 bool MatchRunReport::botBudgetsOk() const
 {
     // The comparisons are written so that a NaN fails them.
-    return botMaxStuckSeconds <= kBotStuckGateSeconds && botEnvDeaths <= kBotEnvDeathsGate &&
+    return botMaxStuckSeconds <= kBotStuckGateSeconds && botMaxLoiterSeconds <= kBotLoiterGateSeconds &&
+           botEnvDeaths <= kBotEnvDeathsGate &&
            (!combat || (botKillsPerMinute >= kBotKillsPerMinuteGate && botMinPickups >= kBotPickupsGate));
 }
 
@@ -741,6 +754,7 @@ std::string MatchRunReport::toJson() const
         j.fixed("bot_kills_per_min", botKillsPerMinute, 3);
         j.integer("bot_env_deaths", botEnvDeaths);
         j.fixed("bot_max_stuck_s", botMaxStuckSeconds, 3);
+        j.fixed("bot_max_loiter_s", botMaxLoiterSeconds, 3);
         j.integer("bot_min_pickups", botMinPickups);
         j.fixed("bot_input_repeat", botInputRepeat, 4);
     }

@@ -27,8 +27,10 @@ struct DriveTarget {
 };
 
 // Pursue: pure pursuit forward. Reverse: back to an aim close behind. UTurn: full lock forward round to an aim far
-// behind, on the side chosen when it began, until the aim is within 60 degrees.
-enum class DriveMode : uint8_t { Pursue, Reverse, UTurn };
+// behind, on the side chosen when it began, until the aim is within 60 degrees. Back (Task 6; review C1): an aim
+// inside the circle that full lock drives at a standstill is out of reach going on, so a three-point turn: the other
+// way with the opposite lock, which swings the nose (or, reversing, the tail) towards it, until it is in reach.
+enum class DriveMode : uint8_t { Pursue, Reverse, UTurn, Back };
 
 struct DriveMemory {
     bool seen = false;
@@ -43,6 +45,10 @@ struct DriveMemory {
     uint8_t outputs = 0, nextSlot = 0;
     DriveMode mode = DriveMode::Pursue; // the hysteresis between pursuing, reversing and U-turning
     int8_t turnSteer = 0;               // the U-turn's lock
+    // Task 6's additions: Back's plan ticks left and its throttle, and the recovery's throttle, the opposite of the
+    // one that stuck.
+    uint8_t backTicks = 0;
+    int8_t backThrottle = 0, recoverThrottle = -127;
 };
 
 // Steer and throttle for the plan tick from `me` at state tick `tick` (12 ticks earlier); the buttons are 0. Call it

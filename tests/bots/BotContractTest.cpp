@@ -139,9 +139,10 @@ std::vector<Call> serverOrder(std::initializer_list<uint8_t> seats, int ticks)
 TEST_SUITE("bots/contract") {
 TEST_CASE("botSkill gives each level's row of the table exactly (D12)")
 {
-    checkRow(botSkill(BotLevel::Easy), {12, 0.17f, false, 0.93969262f, 20.0f, 15.0f, false, 8.0f, true, 0.55f});
-    checkRow(botSkill(BotLevel::Normal), {6, 0.087f, true, 0.98480775f, 10.0f, 22.0f, true, 12.0f, false, 0.70f});
-    checkRow(botSkill(BotLevel::Hard), {0, 0.026f, true, 0.99452190f, 6.0f, 28.0f, true, 15.0f, false, 0.85f});
+    // Task 6's retune (D12, D16: the levels differ in the soak; recorded in ADR-006 at the close).
+    checkRow(botSkill(BotLevel::Easy), {45, 0.35f, false, 0.93969262f, 20.0f, 15.0f, true, 25.0f, true, 0.50f});
+    checkRow(botSkill(BotLevel::Normal), {6, 0.087f, true, 0.98480775f, 10.0f, 22.0f, false, 12.0f, false, 0.70f});
+    checkRow(botSkill(BotLevel::Hard), {0, 0.026f, true, 0.99452190f, 6.0f, 28.0f, false, 9.0f, false, 0.85f});
 }
 
 TEST_CASE("parseBotLevel and botLevelName round-trip the three levels and reject anything else")

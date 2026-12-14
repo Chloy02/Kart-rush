@@ -180,6 +180,22 @@ TEST_CASE("--bots: the open/bots7 row, seat 0 scripted and seats 1-7 normal bots
         CHECK(r.rules.combat);
     }
     CHECK(bots.calls >= 7 * 30); // every timed tick asks the seven
+    // The bots drove (review M2): the share of their timed inputs that are not neutral, not a timing, so even --smoke.
+    const size_t at = out.json.find("\"bots_active\": ");
+    REQUIRE(at != std::string::npos);
+    CHECK(std::stod(out.json.substr(at + 15)) > 0.5);
+}
+
+TEST_CASE("open/bots7 reports idle bots as bots_active 0, so bench-sim.sh's floor fails a think gate they would pass "
+          "(review M2)")
+{
+    const BotFactory idle = [](const BotRequest&) {
+        return SeatDriver([](const WorldState&, uint8_t, Tick) { return InputCmd{}; });
+    };
+    const BenchOutput out = benchTo({"--bots", "--smoke"}, idle);
+    INFO(out.json);
+    CHECK(out.code == 0);
+    CHECK(out.json.find("\"bots_active\": 0.0000") != std::string::npos);
 }
 
 TEST_CASE("with a factory and no selection the bench runs the six rows and open/bots7; the six are unchanged")

@@ -377,6 +377,80 @@ TEST_CASE("Stuck: wedged on the long wall, it starts recovering within 1 s, is n
     CHECK(route->illegal == 0);
 }
 
+// Task 6 (the wave-A review's C1, and D15's stuck soak): the next two cases are its drive fixes.
+TEST_CASE("Near aims: every aim of a 3 m grid within 9 m, from 0, 8 and 15 m/s, is reached within 1.7 m in 15 s")
+{
+    // Review C1: the speed cap knew the grip but not the steering lock, so an aim beside the kart (60-120 degrees off
+    // the nose, 4-9 m away) was circled for ever, 34 of these 144. 1.7 m is the loot pickup's planar reach.
+    const Vec3 o{-120.0f, 0.0f, 0.0f};
+    int failed = 0, slowest = 0, total = 0;
+    for (const float speed : {0.0f, 8.0f, 15.0f}) {
+        for (float dx = -9.0f; dx <= 9.0f; dx += 3.0f) {
+            for (float dz = -9.0f; dz <= 9.0f; dz += 3.0f) {
+                if (dx == 0.0f && dz == 0.0f) {
+                    continue;
+                }
+                const Vec3 aim = o + Vec3{dx, 0.0f, dz};
+                const auto route = routeTo({aim});
+                test::BotRig rig;
+                rig.place(0, o, 0.0f, speed);
+                rig.setDriver(0, follow(route));
+                int reachedAt = -1;
+                for (int tick = 0; tick < 15 * 60 && reachedAt < 0; ++tick) {
+                    rig.run(1);
+                    reachedAt = planarDistance(rig.state().karts[0].position, aim) <= 1.7f ? tick : -1;
+                }
+                INFO("aim (" << dx << ", " << dz << ") from " << speed << " m/s");
+                CHECK(reachedAt >= 0);
+                CHECK(route->illegal == 0);
+                failed += reachedAt < 0 ? 1 : 0;
+                slowest = std::max(slowest, reachedAt);
+                ++total;
+            }
+        }
+    }
+    MESSAGE(failed << " of " << total << " aims not reached; the slowest reached at tick " << slowest);
+    CHECK(total == 144);
+}
+
+TEST_CASE("U-turn: an aim that moves inside the U-turn's own circle is reached, not circled for ever")
+{
+    // At 8 m/s, an aim 20 m behind starts a U-turn at full lock (about 4.7 m round). Half a second in, the brain's
+    // goal moves to the middle of that circle, where the aim never comes within the U-turn's 60 degrees.
+    const Vec3 start{-120.0f, 0.0f, 0.0f}, inside{-115.3f, 0.0f, 0.5f};
+    const auto route = routeTo({{-120.0f, 0.0f, -20.0f}});
+    test::BotRig rig;
+    rig.place(0, start, 0.0f, 8.0f);
+    rig.setDriver(0, follow(route));
+    rig.run(30);
+    route->points[0] = inside;
+    int reachedAt = -1;
+    for (int tick = 0; tick < 8 * 60 && reachedAt < 0; ++tick) {
+        rig.run(1);
+        reachedAt = planarDistance(rig.state().karts[0].position, inside) <= 1.7f ? tick : -1;
+    }
+    MESSAGE("reached at tick " << reachedAt << " after the move");
+    CHECK(reachedAt >= 0);
+    CHECK(route->illegal == 0);
+}
+
+TEST_CASE("Recovery: stuck reversing into the long wall, it recovers forward, away from the wall")
+{
+    // (60, 0, -156) facing north, the wall's face 3 m behind, the aim 6 m behind through the wall: reversed to.
+    const auto route = routeTo({{60.0f, 0.0f, -162.0f}});
+    const Trace t = runRoute(route, {60.0f, 0.0f, -156.0f}, 0.0f, 4 * 60);
+    const auto forward =
+        std::find_if(t.input.begin() + 60, t.input.end(), [](const sim::InputCmd& c) { return c.throttle > 0; });
+    float away = 0.0f;
+    for (const Vec3 p : t.position) {
+        away = std::max(away, p.z - -156.0f);
+    }
+    MESSAGE("forward again at tick " << (forward - t.input.begin()) << ", " << away << " m north of the start");
+    CHECK(forward != t.input.end());
+    CHECK(away >= 3.0f);
+    CHECK(route->illegal == 0);
+}
+
 TEST_CASE("Edge cap: with an edge 1 m away the speed stays at 10.5 m/s or under")
 {
     const auto route = routeTo({{-150.0f, 0.0f, 100.0f}});
@@ -404,6 +478,29 @@ TEST_CASE("Ram: full throttle even with the aim 90 degrees off, where a plain pu
     CHECK(drive(me, 0, h, botSkill(BotLevel::Normal), t, pursuer).throttle < 127);
 }
 
+TEST_CASE("Ram: a U-turn keeps its 8 m/s cap (review M3), so a rammer turns as tightly as a pursuer")
+{
+    // At 15 m/s with the target 12 m behind: uncapped, the ram's U-turn swung out to 27 m and took 248 ticks.
+    const Vec3 start{-120.0f, 0.0f, 0.0f}, target{-118.0f, 0.0f, -12.0f};
+    const auto route = routeTo({target});
+    route->ram = true;
+    test::BotRig rig;
+    rig.place(0, start, 0.0f, 15.0f);
+    rig.setDriver(0, follow(route));
+    int reachedAt = -1;
+    float strayed = 0.0f;
+    for (int tick = 0; tick < 10 * 60 && reachedAt < 0; ++tick) {
+        rig.run(1);
+        const Vec3 p = rig.state().karts[0].position;
+        strayed = std::max(strayed, planarDistance(p, start));
+        reachedAt = planarDistance(p, target) < 2.0f ? tick : -1;
+    }
+    MESSAGE("reached at tick " << reachedAt << ", strayed " << strayed << " m");
+    CHECK(reachedAt >= 0);
+    CHECK(reachedAt <= 220);
+    CHECK(strayed <= 18.0f);
+}
+
 TEST_CASE("Start-up: the 12 plans on the tick-0 state do not count toward stuck; stuck counts world ticks")
 {
     // A kart that cannot move: its state never changes but for the tick.
@@ -417,7 +514,8 @@ TEST_CASE("Start-up: the 12 plans on the tick-0 state do not count toward stuck;
         CHECK(drive(me, 0, h, botSkill(BotLevel::Normal), t, m).throttle == 127);
     }
     CHECK(m.slowTicks <= 1);
-    // Then one plan per world tick: 45 slow world ticks make it stuck, whatever the calls on tick 0 were.
+    // Then one plan per world tick: 30 slow world ticks make it stuck, whatever the calls on tick 0 were (Task 6 tuned
+    // D8's 45 to 30: a kart wedged on another for 0.75 s plus the plan delay broke D15's 5 s).
     int recoverAt = -1;
     for (Tick tick = 1; tick <= 60 && recoverAt < 0; ++tick) {
         if (drive(me, tick, h, botSkill(BotLevel::Normal), t, m).throttle < 0) {
@@ -425,8 +523,8 @@ TEST_CASE("Start-up: the 12 plans on the tick-0 state do not count toward stuck;
         }
     }
     MESSAGE("recovery planned at state tick " << recoverAt);
-    CHECK(recoverAt >= 44);
-    CHECK(recoverAt <= 46);
+    CHECK(recoverAt >= 29);
+    CHECK(recoverAt <= 31);
 }
 
 TEST_CASE("Legality: whatever the pose, aim, edge and ram, the buttons are 0 and each output is canonical and coarse")

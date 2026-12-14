@@ -399,14 +399,16 @@ TEST_CASE("Tri-Rockets: the aim within fireConeCos and 40 m, in clear line, with
     CHECK_FALSE(wantsFire(w, 0, 1, s, normal(), {0.0f, kY, 30.0f}));
 }
 
-TEST_CASE("Pocket Mines, normal: an enemy within 15 m, more than 120 degrees off the forward, closing at over 1 m/s")
+TEST_CASE("Pocket Mines, the pursuer rule: an enemy within 15 m, more than 120 degrees off, closing at over 1 m/s")
 {
     sim::WorldState w = world();
     sim::KartState& me = put(w, 0, 0.0f, 0.0f, 0.0f, 10.0f); // along +z at 10 m/s
     arm(me, WeaponKind::PocketMines);
     const Sight none = sight({});
-    const auto wants = [&] { return wantsFire(w, 0, sim::kNoSeat, none, normal(), {}); };
-    CHECK(normal().minesNeedPursuer);
+    // Task 6 retuned which level waits for a pursuer (D12, D16), so the rule is set here, not taken from a level.
+    BotSkillDef rule = normal();
+    rule.minesNeedPursuer = true;
+    const auto wants = [&] { return wantsFire(w, 0, sim::kNoSeat, none, rule, {}); };
     put(w, 1, 0.0f, -8.0f, 0.0f, 15.0f); // behind, gaining 5 m/s
     CHECK(wants());
     put(w, 1, 0.0f, -8.0f, 0.0f, 10.5f); // gaining 0.5 m/s
@@ -439,12 +441,14 @@ TEST_CASE("Pocket Mines, normal: an enemy within 15 m, more than 120 degrees off
     CHECK_FALSE(wants());
 }
 
-TEST_CASE("Pocket Mines, easy (the naive rule): any live enemy within 15 m")
+TEST_CASE("Pocket Mines, the naive rule: any live enemy within 15 m")
 {
     sim::WorldState w = world();
     arm(put(w, 0, 0.0f, 0.0f), WeaponKind::PocketMines);
-    const auto wants = [&] { return wantsFire(w, 0, sim::kNoSeat, sight({}), easy(), {}); };
-    CHECK_FALSE(easy().minesNeedPursuer);
+    // Task 6 retuned which level waits for a pursuer (D12, D16), so the rule is set here, not taken from a level.
+    BotSkillDef naive = easy();
+    naive.minesNeedPursuer = false;
+    const auto wants = [&] { return wantsFire(w, 0, sim::kNoSeat, sight({}), naive, {}); };
     CHECK_FALSE(wants());
     put(w, 2, 0.0f, 14.0f); // ahead and still
     CHECK(wants());
@@ -466,11 +470,13 @@ TEST_CASE("Spike Ring: the target within spikeRange and 30 degrees, in clear lin
     CHECK_FALSE(wantsFire(w, 0, 1, s, normal(), planned(w, 1)));
     put(w, 1, 0.0f, 14.0f);
     CHECK_FALSE(wantsFire(w, 0, 1, s, normal(), planned(w, 1))); // normal's 12 m
-    CHECK(wantsFire(w, 0, 1, s, hard(), planned(w, 1)));         // hard's 15 m
+    BotSkillDef wide = normal(); // Task 6 retuned the levels' ranges (D16), so a 15 m range is set here
+    wide.spikeRange = 15.0f;
+    CHECK(wantsFire(w, 0, 1, s, wide, planned(w, 1)));
     // The ring is on.
     me.ammo = 0;
     me.weaponCooldown = 300;
-    CHECK_FALSE(wantsFire(w, 0, 1, s, hard(), planned(w, 1)));
+    CHECK_FALSE(wantsFire(w, 0, 1, s, wide, planned(w, 1)));
 }
 
 TEST_CASE("wantsFire is false at a target shielded past the plan, a wrecked, inactive or missing one, and with an "
@@ -562,8 +568,9 @@ TEST_CASE("every fireButtons sequence is canonicalInput-clean: a press, then a r
         int presses = 0;
         int sincePress = 1000;
         for (sim::Tick call = 0; call < 5000; ++call) {
-            // Wants in runs of random length: a want holds while the hash's low bits stay under its threshold.
-            const bool want = (botHash(11, static_cast<uint8_t>(level), call / 4, 0) & 7) != 0;
+            // Wants in runs of random length: a want holds while the hash's low bits stay under its threshold. Task 6:
+            // runs long enough for easy's retuned 45-tick reaction to press (D16).
+            const bool want = (botHash(11, static_cast<uint8_t>(level), call / 4, 0) & 63) != 0;
             uint8_t charge = 0;
             const sim::InputCmd c{-64, 127, fireButtons(want, skill, m, charge), charge};
             REQUIRE(net::canonicalInput(c) == c);

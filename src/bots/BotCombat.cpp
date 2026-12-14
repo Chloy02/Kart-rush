@@ -203,8 +203,13 @@ bool wantsFire(const sim::WorldState& w, uint8_t me, uint8_t target, const Sight
     switch (kind) {
     case sim::WeaponKind::Stinger:
         return k.ammo == sim::kStingerRounds && inCone(pm, aimPoint, skill.stingerRange, kAheadCos);
-    case sim::WeaponKind::TriRockets:
-        return inCone(pm, aimPoint, kRocketRange, skill.fireConeCos);
+    case sim::WeaponKind::TriRockets: {
+        // The sim launches along the forward at the end of the wind-up, not at the press (review M4): a kart still
+        // swinging presses on the heading it will have then.
+        PlannedPose launch = pm;
+        launch.forward = plannedPose(k, kPlanAheadTicks + sim::weaponDef(kind).windupTicks).forward;
+        return inCone(launch, aimPoint, kRocketRange, skill.fireConeCos);
+    }
     case sim::WeaponKind::SpikeRing:
         return inCone(pm, aimPoint, skill.spikeRange, kAheadCos);
     default:

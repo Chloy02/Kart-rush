@@ -146,9 +146,10 @@ constexpr double kStuckFloorSeconds = kSanitized ? 10.0 : 50.0;
     return lines;
 }
 
-constexpr std::array<const char*, 8> kBotKeys{"bot_seats",         "bot_level",       "bot_kills",
+// Task 6 adds bot_max_loiter_s after bot_max_stuck_s (the wave-A review's I1; ruling R-M4-1).
+constexpr std::array<const char*, 9> kBotKeys{"bot_seats",         "bot_level",       "bot_kills",
                                               "bot_kills_per_min", "bot_env_deaths",  "bot_max_stuck_s",
-                                              "bot_min_pickups",   "bot_input_repeat"};
+                                              "bot_max_loiter_s",  "bot_min_pickups", "bot_input_repeat"};
 
 // A combat report with eight bot seats that passes every gate, each bot figure at its gate's boundary.
 [[nodiscard]] MatchRunReport goodBotReport()
@@ -165,6 +166,7 @@ constexpr std::array<const char*, 8> kBotKeys{"bot_seats",         "bot_level", 
     r.botKillsPerMinute = kBotKillsPerMinuteGate;
     r.botEnvDeaths = kBotEnvDeathsGate;
     r.botMaxStuckSeconds = kBotStuckGateSeconds;
+    r.botMaxLoiterSeconds = kBotLoiterGateSeconds;
     r.botMinPickups = kBotPickupsGate;
     r.botInputRepeat = 0.8;
     return r;
@@ -183,6 +185,8 @@ TEST_CASE("D15's gates: a hand-built report passes, and each bot figure flipped 
     CHECK(kBotEnvDeathsGate == 1u);
     CHECK(kBotKillsPerMinuteGate == 2.5);
     CHECK(kBotPickupsGate == 1u);
+    CHECK(kBotLoiterGateSeconds == 15.0);
+    CHECK(kBotLoiterRadiusM == 12.0f);
 
     struct Flip {
         const char* key;
@@ -190,6 +194,7 @@ TEST_CASE("D15's gates: a hand-built report passes, and each bot figure flipped 
     };
     const std::vector<Flip> flips{
         {"bot_max_stuck_s", [](MatchRunReport& r) { r.botMaxStuckSeconds = 5.1; }},
+        {"bot_max_loiter_s", [](MatchRunReport& r) { r.botMaxLoiterSeconds = 15.1; }},
         {"bot_env_deaths", [](MatchRunReport& r) { r.botEnvDeaths = 2; }},
         {"bot_kills_per_min", [](MatchRunReport& r) { r.botKillsPerMinute = 2.4; }},
         {"bot_min_pickups", [](MatchRunReport& r) { r.botMinPickups = 0; }},
@@ -240,9 +245,12 @@ TEST_CASE("the bot keys come after M3's keys and before budgets_ok, in Contracts
     const std::vector<std::string> keys = jsonKeys(json);
     const auto at = std::find(keys.begin(), keys.end(), "false_wreck_rate");
     REQUIRE(at != keys.end());
-    REQUIRE(keys.end() - at == 1 + 8 + 2);
-    CHECK(std::vector<std::string>(at + 1, at + 9) == std::vector<std::string>(kBotKeys.begin(), kBotKeys.end()));
-    CHECK(*(at + 9) == "budgets_ok");
+    REQUIRE(keys.end() - at == 1 + 9 + 2);
+    CHECK(std::vector<std::string>(at + 1, at + 10) == std::vector<std::string>(kBotKeys.begin(), kBotKeys.end()));
+    CHECK(*(at + 10) == "budgets_ok");
+    r.botMaxLoiterSeconds = 7.25;
+    const std::string withLoiter = r.toJson();
+    CHECK(withLoiter.find("\"bot_max_loiter_s\": 7.250") != std::string::npos);
     for (const char* line : {"\"bot_seats\": 8", "\"bot_level\": \"hard\"", "\"bot_kills\": 12",
                              "\"bot_kills_per_min\": 4.000", "\"bot_env_deaths\": 1", "\"bot_max_stuck_s\": 2.500",
                              "\"bot_min_pickups\": 1", "\"bot_input_repeat\": 0.7500"}) {
@@ -309,6 +317,46 @@ TEST_CASE("\"rocking\" bots, forward and back every 15 ticks, are stuck too: pro
     CHECK(r.botInputRepeat >= 14.0 / 15.0);
     CHECK(r.botInputRepeat < 1.0);
     CHECK_FALSE(r.botBudgetsOk());
+}
+
+TEST_CASE("\"circling\" bots, full lock at 8 m/s, leave the 5 m disc every lap but never the 12 m one: loitering "
+          "(review I1)")
+{
+    // Full lock at about 8 m/s drives a circle about 4.7 m across the middle (9.4 m wide): out of D15's 5 m disc on
+    // every lap, so the stuck rule never sees it, and inside the loiter rule's 12 m.
+    const BotFactory circling = [](const BotRequest&) {
+        return SeatDriver([](const WorldState& w, uint8_t seat, Tick) {
+            const kr::sim::KartState& k = w.karts[seat];
+            const float speed = kr::core::length({k.velocity.x, 0.0f, k.velocity.z});
+            return InputCmd{127, static_cast<int8_t>(speed < 8.0f ? 127 : 0), 0, 0};
+        });
+    };
+    // Judged on the loiter alone: without combat there is no kill or pickup floor, and the run is long enough, even
+    // under the sanitizers, for a circle to outlast the 15 s gate.
+    MatchRunOptions o = botSoak(circling);
+    o.rules.combat = false;
+    o.seconds = kSanitized ? 20.0 : kRunSeconds;
+    const MatchRunReport r = runLoopbackMatch(o);
+    MESSAGE("stuck at most " << r.botMaxStuckSeconds << " s, loitering " << r.botMaxLoiterSeconds << " s");
+    CHECK(r.botMaxStuckSeconds < kBotStuckGateSeconds);
+    CHECK(r.botMaxLoiterSeconds > kBotLoiterGateSeconds);
+    CHECK(r.botEnvDeaths == 0);
+    CHECK_FALSE(r.botBudgetsOk());
+}
+
+TEST_CASE("bot_input_repeat counts the match only: a bot's neutral input after the end is not a repeat (review M1)")
+{
+    // A steer that changes on every tick of the match, then the neutral input every bot gives after the end.
+    MatchRunOptions o = botSoak(factoryOf(&parked));
+    const Tick end = o.rules.matchTicks;
+    o.bots = [end](const BotRequest&) {
+        return SeatDriver([end](const WorldState&, uint8_t, Tick planTick) {
+            return planTick >= end ? InputCmd{} : InputCmd{static_cast<int8_t>(planTick % 2 == 0 ? 64 : -64), 0, 0, 0};
+        });
+    };
+    const MatchRunReport r = runLoopbackMatch(o);
+    CHECK(r.serverTicks > end + 60); // the run went on past the end
+    CHECK(r.botInputRepeat == 0.0);
 }
 
 TEST_CASE("bots that never fire kill nobody")

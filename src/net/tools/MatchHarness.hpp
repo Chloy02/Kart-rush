@@ -77,6 +77,10 @@ inline constexpr float kReplayTicksP95Gate = 19.0f;
 // restarts where the kart leaves that disc (review I5: progress, not speed). The longest of any bot seat is gated.
 inline constexpr double kBotStuckGateSeconds = 5.0;
 inline constexpr float kBotStuckRadiusM = 5.0f;
+// Task 6 (wave-A review I1; coordinator ruling R-M4-1, a stricter D15 budget): the loiter run, the same rule within a
+// 12 m disc, catches a kart circling one spot, which leaves the 5 m disc on every lap. Gated at 15 s.
+inline constexpr double kBotLoiterGateSeconds = 15.0;
+inline constexpr float kBotLoiterRadiusM = 12.0f;
 inline constexpr uint32_t kBotEnvDeathsGate = 1; // the bot seats' uncredited Void wrecks, summed
 // With combat: the bot seats' kills per minute of match, and the fewest pickups of any bot seat.
 inline constexpr double kBotKillsPerMinuteGate = 2.5;
@@ -115,6 +119,7 @@ struct MatchRunReport {
     sim::BotLevel botLevel = sim::BotLevel::Normal;
     uint32_t botKills = 0, botEnvDeaths = 0, botMinPickups = 0;
     double botKillsPerMinute = 0, botMaxStuckSeconds = 0, botInputRepeat = 0;
+    double botMaxLoiterSeconds = 0; // the longest loiter run of any bot seat, s (kBotLoiterRadiusM)
 
     // The run's own bookkeeping, beyond the JSON: the number of clients, so that "every client synced" has a count to
     // meet, and the client-direction pairs whose link carried no packet, which a mis-mapped peer id gives and which
@@ -128,7 +133,8 @@ struct MatchRunReport {
     // at least one wreck and one pickup (standings agree trivially when nobody scores: review M2); with bot seats,
     // botBudgetsOk(). Drives --sim-match's exit code.
     [[nodiscard]] bool budgetsOk() const;
-    // D15: the longest stuck run within kBotStuckGateSeconds and the environment deaths within kBotEnvDeathsGate; with
+    // D15: the longest stuck run within kBotStuckGateSeconds, the longest loiter run within kBotLoiterGateSeconds
+    // (Task 6) and the environment deaths within kBotEnvDeathsGate; with
     // combat, the kills per minute at least kBotKillsPerMinuteGate and every bot seat at least kBotPickupsGate pickups.
     [[nodiscard]] bool botBudgetsOk() const;
     // correctionP95Meters < 0.5 and visibleJumpsPer10s <= 1: reported, never gated (finding 23).
@@ -170,7 +176,7 @@ struct MatchRunDetail {
     // M4, per seat, every seat: the server's events tallied (tallySeats), and the longest stuck run in seconds (D15's
     // rule; virtual mode only).
     std::array<uint32_t, sim::kMaxKarts> seatKills{}, seatDeaths{}, seatPickups{};
-    std::array<double, sim::kMaxKarts> seatMaxStuckSeconds{};
+    std::array<double, sim::kMaxKarts> seatMaxStuckSeconds{}, seatMaxLoiterSeconds{}; // loiter: Task 6
 };
 
 // What the server's events show per seat: a KartWrecked is seatA's death and, credited, seatB's kill; one with cause

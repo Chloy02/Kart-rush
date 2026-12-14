@@ -16,7 +16,8 @@
 // boxes and tapping fire every 15 ticks, with the Stinger's line-of-sight casts); and, when the caller gives a
 // BotFactory (the kartrush binary always does), a seventh, open/bots7 (M4 D17: open/combat's scene with seat 0
 // scripted and seats 1-7 normal bots, the seven thinks of each timed tick summed and timed apart from the step, as
-// think_p50_us, think_p95_us and think_p99_us; scripts/bench-sim.sh gates the p95 at 100 us). --site and --entities
+// think_p50_us, think_p95_us and think_p99_us; scripts/bench-sim.sh gates the p95 at 100 us, and, so that idle bots
+// cannot pass it, bots_active, the share of the bots' timed inputs that are not neutral, at 0.5). --site and --entities
 // select among the first four, --stress selects the stress row alone, --combat the combat row alone and --bots the bots
 // row alone (a usage error with no factory). --smoke runs 30 ticks and 3 replays with the timings suppressed; --phases
 // adds each phase's share, which needs a build with the CMake option KR_SIM_PHASE_TIMERS.
@@ -295,6 +296,7 @@ struct RowResult {
     uint32_t liveEntitiesEnd = 0;
     int refills = 0;
     Stats step, replay, think; // think: the bots row's seven thinks per timed tick, summed
+    double botsActive = 0;     // the bots row: the share of the bots' timed inputs that are not neutral (review M2)
     std::vector<Stats> phases; // with --phases: kPhaseNames, then the rest of advance (the quantisation)
 };
 
@@ -339,6 +341,7 @@ using SeatInputs = std::array<InputCmd, kMaxKarts>;
     SeatInputs inputs{};
     // Every seat's input for planTick. In the bots row, one span times the seven bots, seats 1-7, into `botTimes`.
     const uint8_t firstBot = row.bots ? 1 : kMaxKarts;
+    int botInputs = 0, activeBotInputs = 0; // timed ticks only: an idle brain would pass the think gate (review M2)
     const auto think = [&](SeatInputs& out, Tick planTick, std::vector<double>* botTimes = nullptr) {
         Clock::time_point start;
         for (uint8_t seat = 0; seat < kMaxKarts; ++seat) {
@@ -349,6 +352,10 @@ using SeatInputs = std::array<InputCmd, kMaxKarts>;
         }
         if (botTimes != nullptr && row.bots) {
             botTimes->push_back(microseconds(Clock::now() - start));
+            for (uint8_t seat = firstBot; seat < kMaxKarts; ++seat) {
+                ++botInputs;
+                activeBotInputs += out[seat] == InputCmd{} ? 0 : 1;
+            }
         }
     };
     const auto untimedAdvance = [&] {
@@ -424,6 +431,7 @@ using SeatInputs = std::array<InputCmd, kMaxKarts>;
     result.step = summarise(std::move(step));
     result.replay = summarise(std::move(replay));
     result.think = summarise(std::move(thinkTimes));
+    result.botsActive = botInputs == 0 ? 0.0 : static_cast<double>(activeBotInputs) / botInputs;
 #ifdef KR_SIM_PHASE_TIMERS
     if (phases) {
         for (std::vector<double>& times : phaseTimes) {
@@ -533,6 +541,10 @@ void appendPhases(std::string& out, const std::vector<Stats>& phases, bool timed
                     out += "null";
                 }
             }
+            char active[16];
+            std::snprintf(active, sizeof active, "%.4f", result.botsActive);
+            out += ", \"bots_active\": ";
+            out += active;
         }
 #ifdef KR_SIM_PHASE_TIMERS
         if (!result.phases.empty()) {

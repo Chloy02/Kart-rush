@@ -24,9 +24,11 @@ struct BotSkillDef {
 };
 
 //         reaction aimError leads fireConeCos         stingerRange minesNeedPursuer spikeRange sparesHumans cornerGrip
-// Easy    12       0.17     no    0.93969262 (20 deg)  15           no               8          yes          0.55
-// Normal  6        0.087    yes   0.98480775 (10 deg)  22           yes              12         no           0.70
-// Hard    0        0.026    yes   0.99452190 (6 deg)   28           yes              15         no           0.85
+// Easy    45       0.35     no    0.93969262 (20 deg)  15           yes              25         yes          0.50
+// Normal  6        0.087    yes   0.98480775 (10 deg)  22           no               12         no           0.70
+// Hard    0        0.026    yes   0.99452190 (6 deg)   28           no               9          no           0.85
+// Task 6's retune (D16): measured, the naive mine rule and a ring set off close in kill more, so the better levels
+// have them; easy reacts 750 ms later, aims wider, and waits for a pursuer.
 // Throws std::out_of_range for a value that names no level.
 [[nodiscard]] const BotSkillDef& botSkill(sim::BotLevel level);
 

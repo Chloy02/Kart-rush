@@ -32,8 +32,16 @@ constexpr float kReverseSpeed = 5.0f;  // m/s
 constexpr float kUTurnDoneCos = 0.5f;  // a U-turn ends with the aim within 60 degrees
 constexpr float kUTurnSpeed = 8.0f;    // m/s: D8's "throttle <= 64", as a speed (D9 has no throttle 64)
 constexpr float kStuckSpeed = 1.0f;    // m/s, planar
-constexpr uint16_t kStuckTicks = 45, kRecoverTicks = 40; // world ticks slow, then plan ticks of reversing with lock
+// World ticks slow (Task 6: D8 said 45; wedged on a kart, 0.75 s plus the plan delay broke D15's 5 s), then plan
+// ticks of recovery.
+constexpr uint16_t kStuckTicks = 30, kRecoverTicks = 40;
 constexpr uint16_t kAgainWithin = 180, kAgainTicks = 60; // a second stuck this soon reverses straight, this long
+// Task 6 (review C1). The speed control also keeps the kart slow enough for its steering lock to drive the turn it
+// needs, down to kLockFloor (above the stuck detector's 1 m/s). An aim inside the circle full lock drives at that
+// floor gets Back, until it is in reach by kReachMargin, or for kBackTicks plan ticks.
+constexpr float kLockFloor = 2.0f; // m/s
+constexpr float kReachMargin = 1.3f;
+constexpr uint8_t kBackTicks = 45;
 
 // D9: the steer levels and their hysteresis.
 constexpr std::array<int8_t, 9> kSteerLevels = {-127, -96, -64, -32, 0, 32, 64, 96, 127};
@@ -110,6 +118,23 @@ constexpr float kInf = std::numeric_limits<float>::infinity();
         }
     }
     return ys.back();
+}
+
+// The inverse (Task 6): the fastest |speed| at which full lock still drives a turn of `radius`; above it the kart
+// cannot turn that tight at all, whatever the grip. +inf beyond the table.
+[[nodiscard]] float lockSpeed(const sim::HandlingDef& h, float radius)
+{
+    const auto& xs = h.steerSpeeds;
+    const auto& ys = h.steerRadius;
+    if (radius <= ys.front()) {
+        return xs.front();
+    }
+    for (std::size_t i = 1; i < ys.size(); ++i) {
+        if (radius <= ys[i]) {
+            return core::lerp(xs[i - 1], xs[i], (radius - ys[i - 1]) / (ys[i] - ys[i - 1]));
+        }
+    }
+    return kInf;
 }
 
 // The throttle that holds speed v under cap: 127, 0 or -127, held inside the band.
@@ -198,28 +223,47 @@ sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::Handlin
     if (toAim < reach && legLength > 1e-3f) {
         goal = t.aim + leg * (std::min(reach - toAim, legLength) / legLength);
     }
+    // The modes judge that point; the steering pursues it from no farther than the lookahead, on the clear line to it
+    // (Task 6): pursued from afar, an aim off to the side asks for an arc as wide as half the distance to it.
     const Vec3 rel{goal.x - p.position.x, 0.0f, goal.z - p.position.z};
     const float d = core::length(rel);
     const float ahead = core::dot(rel, p.forward), side = core::dot(rel, p.right);
     const float cosine = d > 1e-3f ? ahead / d : 1.0f;
+    const float pursuitScale = d > reach ? reach / d : 1.0f;
     // Pure pursuit: the arc through the pursuit point has curvature 2 side / d^2, and a steer s drives curvature s /
     // lockRadius. The same sign holds reversing: a positive steer then swings the tail, and the path, to the right.
-    const float curvature = d > 1e-3f ? 2.0f * side / (d * d) : 0.0f;
+    const float curvature = d > 1e-3f ? 2.0f * side * pursuitScale / (d * d * pursuitScale * pursuitScale) : 0.0f;
     const float wanted = core::clamp(curvature * lockRadius(h, std::fabs(v)), -1.0f, 1.0f);
 
     if (m.recoverTicks == 0 && m.slowTicks >= kStuckTicks) {
         const bool again = m.sinceRecover < kAgainWithin;
         m.recoverTicks = again ? kAgainTicks : kRecoverTicks;
-        // The opposite lock turns the nose towards the aim while backing.
-        m.recoverSteer = again ? int8_t{0} : (wanted > 0.0f ? int8_t{-127} : int8_t{127});
+        // Away from what stopped it: forward when it stuck reversing (Task 6), else backwards. Backing, the opposite
+        // lock turns the nose towards the aim; going forward, the lock towards it does.
+        const bool forward = m.last.throttle < 0;
+        m.recoverThrottle = forward ? int8_t{127} : int8_t{-127};
+        m.recoverSteer = again ? int8_t{0} : ((wanted > 0.0f) == forward ? int8_t{127} : int8_t{-127});
         m.sinceRecover = 0;
         m.slowTicks = 0;
         m.mode = DriveMode::Pursue;
     }
 
     const bool behind = cosine < kAimBehindCos;
+    // The radius of the arc through the aim, tangent to the heading, forward or back alike: d^2 / (2 |side|). Full
+    // lock drives it only up to lockSpeed, and not at all below the circle it drives at kLockFloor: the lock cap and
+    // Back take the aim's arc (a far aim moves off as the kart turns, so it cannot be circled), the grip cap the
+    // pursuit's own.
+    const float need = std::fabs(side) > 1e-6f ? d * d / (2.0f * std::fabs(side)) : kInf;
+    const float pursuitNeed = std::fabs(curvature) > 1e-6f ? 1.0f / std::fabs(curvature) : kInf;
+    const float lockCap = std::max(kLockFloor, lockSpeed(h, need));
+    const float tightest = lockRadius(h, kLockFloor);
     switch (m.mode) {
     case DriveMode::Pursue:
+        break;
+    case DriveMode::Back:
+        if (t.ram || need >= kReachMargin * tightest || m.backTicks == 0) {
+            m.mode = DriveMode::Pursue;
+        }
         break;
     case DriveMode::Reverse:
         if (t.ram || cosine > 0.0f || d > kReverseLeave) {
@@ -227,12 +271,22 @@ sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::Handlin
         }
         break;
     case DriveMode::UTurn:
-        if (cosine > kUTurnDoneCos) {
+        // Done once the aim is ahead; and an aim that has come near (the brain's goal moved inside the circle) is the
+        // near modes' (Task 6): the U-turn would circle it for ever.
+        if (cosine > kUTurnDoneCos || d < kReverseRange) {
             m.mode = DriveMode::Pursue;
         }
         break;
     }
-    if (m.mode == DriveMode::Pursue && behind) {
+    if ((m.mode == DriveMode::Pursue || m.mode == DriveMode::Reverse) && !t.ram && need < tightest &&
+        d < kReverseRange) {
+        // The other way from the way it was going; the opposite lock swings the nose (backing) or the tail (going on)
+        // towards the aim.
+        m.backThrottle = m.mode == DriveMode::Reverse ? int8_t{127} : int8_t{-127};
+        m.mode = DriveMode::Back;
+        m.turnSteer = side < 0.0f ? int8_t{127} : int8_t{-127};
+        m.backTicks = kBackTicks;
+    } else if (m.mode == DriveMode::Pursue && behind) {
         if (d < kReverseRange && !t.ram) {
             m.mode = DriveMode::Reverse;
         } else {
@@ -246,10 +300,17 @@ sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::Handlin
     if (m.recoverTicks > 0) {
         --m.recoverTicks;
         out.steer = m.recoverSteer;
-        out.throttle = -127;
+        out.throttle = m.recoverThrottle;
+    } else if (m.mode == DriveMode::Back) {
+        --m.backTicks;
+        const int8_t s = m.backThrottle < 0 ? int8_t{-1} : int8_t{1};
+        out.steer = m.turnSteer;
+        out.throttle = static_cast<int8_t>(
+            s * speedThrottle(static_cast<float>(s) * v, kReverseSpeed, static_cast<int8_t>(s * m.last.throttle)));
     } else if (m.mode == DriveMode::Reverse) {
         out.steer = coarseSteer(wanted, m.last.steer);
-        out.throttle = static_cast<int8_t>(-speedThrottle(-v, kReverseSpeed, static_cast<int8_t>(-m.last.throttle)));
+        out.throttle = static_cast<int8_t>(
+            -speedThrottle(-v, std::min(kReverseSpeed, lockCap), static_cast<int8_t>(-m.last.throttle)));
     } else {
         float cap = edgeCap;
         if (m.mode == DriveMode::UTurn) {
@@ -257,12 +318,14 @@ sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::Handlin
             cap = std::min(cap, kUTurnSpeed);
         } else {
             out.steer = coarseSteer(wanted, m.last.steer);
-            const float radius = std::min(std::fabs(curvature) > 1e-6f ? 1.0f / std::fabs(curvature) : kInf,
-                                          cornerRadius(p.position, t.aim, t.then));
+            const float radius = std::min(pursuitNeed, cornerRadius(p.position, t.aim, t.then));
             cap = std::min(cap, std::max(kMinSpeed, std::sqrt(skill.cornerGrip * h.maxLateralAccel * radius)));
+            cap = std::min(cap, lockCap); // a kart too fast for its lock circles its aim (review C1)
         }
-        // A ram brakes for nothing but an edge.
-        out.throttle = speedThrottle(v, t.ram ? edgeCap : cap, m.last.throttle);
+        // A ram brakes for nothing but an edge, the U-turn's cap (review M3), and, close in, its lock: too fast for
+        // that, it circles its target and never hits it.
+        const float ramCap = d < kReverseRange ? std::min(edgeCap, lockCap) : edgeCap;
+        out.throttle = speedThrottle(v, t.ram && m.mode != DriveMode::UTurn ? ramCap : cap, m.last.throttle);
     }
 
     m.throttles[m.nextSlot] = out.throttle;
