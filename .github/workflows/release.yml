@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 Kart Rush contributors
+# SPDX-License-Identifier: CC0-1.0
+#
+# Release: push a tag like v0.5.0 and this builds and tests Linux and Windows in their containers,
+# packages them, and publishes a GitHub Release with the packages attached:
+#   git tag v0.5.0 && git push origin v0.5.0
+# The tag must match project(kartrush VERSION ...) in CMakeLists.txt (checked below).
+# A manual run (workflow_dispatch) builds the packages and uploads them as a workflow artifact only.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version from CMakeLists.txt
+        id: ver
+        run: |
+          version=$(sed -n 's/^project(kartrush VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt | head -1)
+          [ -n "$version" ] || { echo "::error::cannot read project(kartrush VERSION ...) from CMakeLists.txt"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Project version: $version"
+
+      - name: Check the tag matches the project version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          if [ "${GITHUB_REF_NAME}" != "v${{ steps.ver.outputs.version }}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match CMakeLists.txt VERSION ${{ steps.ver.outputs.version }}. Bump the VERSION first."
+            exit 1
+          fi
+
+      # Each script compiles in its container and runs the unit tests there before anything is packaged.
+      - name: Build and test Linux (AlmaLinux 8, glibc <= 2.28)
+        run: scripts/build-linux.sh
+
+      - name: Build Windows (MinGW) and test it under Wine
+        run: scripts/build-windows.sh && scripts/test-windows.sh
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          v=${{ steps.ver.outputs.version }}
+          docs=(README.md CHANGELOG.md COPYING LICENSES)
+          mkdir -p dist
+          lin=kart-rush-$v-linux-x86_64
+          mkdir -p "dist/$lin"
+          cp build/linux-release/bin/kartrush build/linux-release/bin/kartrush-server "dist/$lin/"
+          cp -r "${docs[@]}" "dist/$lin/"
+          tar -C dist -czf "dist/$lin.tar.gz" "$lin"
+          win=kart-rush-$v-windows-x86_64
+          mkdir -p "dist/$win"
+          cp build/mingw-release/bin/kartrush.exe build/mingw-release/bin/kartrush-server.exe "dist/$win/"
+          cp -r "${docs[@]}" "dist/$win/"
+          (cd dist && zip -qr "$win.zip" "$win")
+          (cd dist && sha256sum ./*.tar.gz ./*.zip > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Upload the packages as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kart-rush-${{ steps.ver.outputs.version }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS
+
+      - name: Publish the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Kart Rush ${{ steps.ver.outputs.version }}" \
+            --generate-notes \
+            dist/*.tar.gz dist/*.zip dist/SHA256SUMS

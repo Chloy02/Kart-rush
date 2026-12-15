@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: 2026 Kart Rush contributors
+# SPDX-License-Identifier: CC0-1.0
+#
+# CI: every push to main and every pull request.
+#   checks   the project's own gate, check-all.sh --quick (format, REUSE, dev build + tests, soak,
+#            off-screen game under Xvfb, ASan/UBSan, warnings-as-errors, boundaries, maths, init order,
+#            shaders)
+#   linux    portable release build + tests in the AlmaLinux 8 container (glibc <= 2.28)
+#   windows  MinGW cross-build, then the tests and both exes under Wine
+# The Linux and Windows binaries are uploaded as workflow artifacts.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3-venv rsync binutils xvfb xauth \
+            libgl1-mesa-dri libgl-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libasound2-dev
+
+      - name: Cache the pinned tools
+        uses: actions/cache@v4
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('scripts/bootstrap-tools.sh') }}
+
+      - name: check-all --quick
+        run: scripts/check-all.sh --quick
+
+      - name: Upload the gate logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-all-logs
+          path: |
+            build/check/*.log
+            build/offscreen/**/*.log
+            build/offscreen/**/*.png
+          if-no-files-found: ignore
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and test in AlmaLinux 8
+        run: scripts/build-linux.sh
+
+      - name: Upload the Linux binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: kartrush-linux-x86_64
+          path: |
+            build/linux-release/bin/kartrush
+            build/linux-release/bin/kartrush-server
+
+  windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cross-build with MinGW
+        run: scripts/build-windows.sh
+
+      - name: Test under Wine
+        run: scripts/test-windows.sh
+
+      - name: Upload the Windows binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: kartrush-windows-x86_64
+          path: |
+            build/mingw-release/bin/kartrush.exe
+            build/mingw-release/bin/kartrush-server.exe
+            build/mingw-release/wine-results.txt
