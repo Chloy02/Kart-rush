@@ -72,15 +72,16 @@ void spikeOn(sim::KartState& k)
     k.weaponCooldown = 200;
 }
 
+// botMask: bit s for a bot in seat s; every other seat is a player (D10).
 std::unique_ptr<BotBrain> brain(uint8_t seat, BotLevel level = BotLevel::Normal,
-                                const sim::MatchRules& rules = test::botCombatRules())
+                                const sim::MatchRules& rules = test::botCombatRules(), uint8_t botMask = 0xFF)
 {
     const sim::ArenaDef arena = sim::provingGrounds();
     sim::BotRequest r;
     r.arena = &arena;
     r.rules = rules;
     r.seat = seat;
-    r.botMask = 0xFF;
+    r.botMask = botMask;
     r.level = level;
     return std::make_unique<BotBrain>(test::provingGroundsNav(), r);
 }
@@ -94,6 +95,26 @@ InputCmd planFrom(BotBrain& b, const sim::WorldState& w, uint8_t seat)
     }
     return last;
 }
+
+// The world tick of the brain's first fire press from `w`, asked as the server asks (the 12 start-up plans, then one
+// plan a tick) with the karts standing still and the tick moving on; -1 if none within `ticks`.
+int firstPress(BotBrain& b, sim::WorldState w, uint8_t seat, int ticks)
+{
+    const Tick start = w.tick;
+    for (int ahead = 0; ahead < kPlanAheadTicks; ++ahead) {
+        if ((b.think(w, seat, w.tick + static_cast<Tick>(ahead)).buttons & sim::kFirePressed) != 0) {
+            return static_cast<int>(w.tick);
+        }
+    }
+    for (; w.tick < start + static_cast<Tick>(ticks); ++w.tick) {
+        if ((b.think(w, seat, w.tick + kPlanAheadTicks).buttons & sim::kFirePressed) != 0) {
+            return static_cast<int>(w.tick);
+        }
+    }
+    return -1;
+}
+
+constexpr uint8_t kPlayerInSeat0 = 0xFE; // botMask: seat 0 is the player, seats 1-7 bots (practice's)
 
 Vec3 ground(Vec3 p)
 {
@@ -346,5 +367,58 @@ TEST_CASE("600 ticks of eight bots' inputs are legal: canonical, coarse, and eac
     CHECK(orphanReleases == 0);
     CHECK(presses > 0); // not vacuous: the bots fought
     CHECK(moving > 600 * sim::kMaxKarts / 2);
+}
+
+TEST_CASE("easy targets a bot over the player who is nearer, and normal takes the player (D10; botMask 0xFE)")
+{
+    sim::WorldState w = sim::emptyWorld(1);
+    w.tick = 600;
+    arm(put(w, 1, {-120.0f, 0.0f, 0.0f}), WeaponKind::TriRockets);
+    put(w, 0, {-120.0f, 0.0f, 20.0f}, kPi); // the player, 20 m ahead
+    put(w, 2, {-120.0f, 0.0f, 45.0f}, kPi); // a bot, 45 m ahead
+    std::unique_ptr<BotBrain> e = brain(1, BotLevel::Easy, test::botCombatRules(), kPlayerInSeat0);
+    static_cast<void>(planFrom(*e, w, 1));
+    CHECK(e->target() == 2);
+    std::unique_ptr<BotBrain> n = brain(1, BotLevel::Normal, test::botCombatRules(), kPlayerInSeat0);
+    static_cast<void>(planFrom(*n, w, 1));
+    CHECK(n->target() == 0);
+}
+
+TEST_CASE("easy spares the player with Pocket Mines too, the 10 s drop rule included, while a bot enemy is live; "
+          "normal does not (D10, D11; M4 FX1)")
+{
+    // Seat 1 is a bot with mines, along +z at 10 m/s. Seat 2 is a bot 85 m off: an enemy, live or wrecked as set below.
+    constexpr int kTicks = 12 * 60; // past the 10 s drop rule, and easy's reaction after it
+    const auto scene = [](Vec3 player, float playerSpeed, bool botEnemyLive) {
+        sim::WorldState w = sim::emptyWorld(1);
+        w.tick = 600;
+        arm(put(w, 1, {-120.0f, 0.0f, 0.0f}, 0.0f, 10.0f), WeaponKind::PocketMines);
+        put(w, 0, player, 0.0f, playerSpeed);
+        put(w, 2, {-60.0f, 0.0f, 60.0f});
+        w.karts[2].life = botEnemyLive ? sim::LifeState::Driving : sim::LifeState::Wrecked;
+        return w;
+    };
+    const auto press = [](BotLevel level, const sim::WorldState& w) {
+        std::unique_ptr<BotBrain> b = brain(1, level, test::botCombatRules(), kPlayerInSeat0);
+        return firstPress(*b, w, 1, kTicks);
+    };
+    // The player 8 m behind and gaining 5 m/s: a pursuer within 15 m, easy's mine rule.
+    const Vec3 behind{-120.0f, 0.0f, -8.0f};
+    CHECK(press(BotLevel::Easy, scene(behind, 15.0f, true)) == -1);
+    // Not vacuous: with no bot enemy live easy takes the player (D10), and normal never spares one.
+    const int easyAlone = press(BotLevel::Easy, scene(behind, 15.0f, false));
+    CHECK(easyAlone >= 600);
+    CHECK(easyAlone < 600 + 60);
+    const int normal = press(BotLevel::Normal, scene(behind, 15.0f, true));
+    CHECK(normal >= 600);
+    CHECK(normal < 600 + 60);
+
+    // The player standing 10 m ahead: no pursuer, so only the 10 s drop rule (any enemy within 15 m) could press.
+    const Vec3 ahead{-120.0f, 0.0f, 10.0f};
+    CHECK(press(BotLevel::Easy, scene(ahead, 0.0f, true)) == -1);
+    const int lever = press(BotLevel::Easy, scene(ahead, 0.0f, false));
+    MESSAGE("easy alone with the player: a pursuer's mine at tick " << easyAlone << ", the drop rule's at " << lever);
+    CHECK(lever >= 600 + 600);
+    CHECK(lever < 600 + kTicks);
 }
 } // TEST_SUITE("bots/brain")

@@ -47,10 +47,11 @@ struct Sight {
 // D11's rule for the weapon `me` holds, before the debounce. aimPoint: rocketAim for Tri-Rockets, else the target's
 // planned position. Ranges and cones are planar, from me's planned pose to aimPoint. False with an empty or spent
 // hand, and while the weapon's cooldown outlasts the plan (> kPlanAheadTicks): the sim would ignore that press. Pocket
-// Mines ignore `target` and `s`: they look at every live enemy (with minesNeedPursuer false, the naive rule, which is
-// also what D11's mine-drop lever asks with a copy of the skill).
+// Mines ignore `target` and `s`: they look at every live enemy but the `spared` seats (bit s: seat s; easy's players,
+// M4 FX1), with minesNeedPursuer false the naive rule, which is also what D11's mine-drop lever asks with a copy of
+// the skill.
 [[nodiscard]] bool wantsFire(const sim::WorldState& w, uint8_t me, uint8_t target, const Sight& s,
-                             const BotSkillDef& skill, core::Vec3 aimPoint);
+                             const BotSkillDef& skill, core::Vec3 aimPoint, uint8_t spared = 0);
 
 struct FireMemory {
     uint8_t heldPlans = 0;

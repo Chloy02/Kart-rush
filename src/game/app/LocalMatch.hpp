@@ -45,6 +45,7 @@ struct LocalMatchConfig {
     // M4 D13: the opponents in seats 1 .. karts - 1 are bots at botLevel, or with scriptedKarts M3's scripted karts.
     bool scriptedKarts = false;
     sim::BotLevel botLevel = sim::BotLevel::Normal;
+    sim::BotFactory botFactory; // empty: bots::botFactory(); a test may wrap it to see the requests (M4 FX1)
 };
 
 // matchNumber: 1 for the game's first match, then 2, 3, ... for each play again (D13). It is the match's seed, so each

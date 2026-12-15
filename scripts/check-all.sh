@@ -19,9 +19,10 @@
 #   reuse            REUSE licence compliance                     check-reuse.sh
 #   dev              dev preset: build, then every test
 #   soak             kartrush --sim-match, 8 clients for 60 s of virtual time, then M3's 180 s
-#                    combat soak (--combat --fire-every 30), then M4's three 180 s bot soaks
-#                    (--bots 8 --bot-skill easy|normal|hard): exit status 0 from all five,
-#                    and each bot soak's report shows its 8 bot seats
+#                    combat soak (--combat --fire-every 30), then M4's 180 s bot soaks
+#                    (--bots 8 --bot-skill easy|normal|hard) at seeds 1, 2 and 3: exit status
+#                    0 from the first two; and at each level, at most 1 of the 3 bot soaks
+#                    misses a budget (ruling R-M4-2), and every report shows its 8 bot seats
 #   offscreen        the game under a private Xvfb (offscreen.sh) test-offscreen.sh
 #   asan             asan preset (ASan and UBSan): build, then every test
 #   ci               ci preset: build with warnings as errors
@@ -79,7 +80,7 @@ what[bootstrap-tools]="pinned tools in .tools/venv"
 what[format]="clang-format over src/ and tests/"
 what[reuse]="REUSE licence compliance"
 what[dev]="dev preset: build and ctest"
-what[soak]="8 clients, 60 s of virtual time: kartrush --sim-match; then 180 s of combat; then 8 bots per level"
+what[soak]="8 clients, 60 s of virtual time: kartrush --sim-match; then 180 s of combat; then 8 bots per level, 3 seeds"
 what[offscreen]="game under Xvfb: drive smoke and goldens"
 what[asan]="asan preset (ASan, UBSan): build and ctest"
 what[ci]="ci preset: build, warnings are errors"
@@ -126,19 +127,44 @@ step_soak() {
         build/dev/bin/kartrush --sim-match --combat --clients 8 --seconds 180 --fire-every 30 &&
         bot_soak easy && bot_soak normal && bot_soak hard
 }
-# M4's bot soak at one level (D15): eight bots, server-only, whose report gates the soak budgets (stuck, loiter,
-# environment deaths, kills, pickups). The report must show its 8 bot seats (review minor 10): a parse regression could
-# otherwise make it a scripted soak, which passes.
+# M4's bot soak at one level (D15), at seeds 1, 2 and 3 (ruling R-M4-2): eight bots, server-only, whose reports gate
+# the soak budgets (stuck, loiter, environment deaths, kills, pickups). The budgets sit on the tail of a chaotic
+# distribution (about 2% of seeds miss one), so a level fails when 2 or more of its 3 runs miss a budget. Anything else
+# fails it at once: a report that does not show its 8 bot seats (review minor 10: a parse regression could otherwise
+# make it a scripted soak, which passes), a usage error or a crash.
 bot_soak() {
-    local report
-    report=$(build/dev/bin/kartrush --sim-match --combat --bots 8 --bot-skill "$1" --seconds 180)
-    local status=$?
-    printf '%s\n' "$report"
-    ((status == 0)) || return "$status"
-    grep -q '"bot_seats": 8,' <<<"$report" || {
-        echo "soak: the $1 bot soak's report does not show its 8 bot seats" >&2
+    local seed missed=0
+    for seed in 1 2 3; do
+        bot_soak_run "$1" "$seed"
+        case $? in
+        0) ;;
+        1) missed=$((missed + 1)) ;;
+        *) return 1 ;;
+        esac
+    done
+    if ((missed >= 2)); then
+        echo "soak: the $1 bot soak missed a budget at $missed of 3 seeds: the level fails (R-M4-2)" >&2
         return 1
-    }
+    fi
+    echo "soak: the $1 bot soak passed at $((3 - missed)) of 3 seeds"
+}
+# bot_soak_run LEVEL SEED: one bot soak, its report in the step's log. 0: it passed; 1: its report, with its 8 bot seats,
+# missed a budget; 2: anything else.
+bot_soak_run() {
+    local report status
+    report=$(build/dev/bin/kartrush --sim-match --combat --bots 8 --bot-skill "$1" --seconds 180 --seed "$2")
+    status=$?
+    echo "soak: the $1 bot soak at seed $2 exited with status $status"
+    printf '%s\n' "$report"
+    if ((status > 1)); then
+        echo "soak: the $1 bot soak at seed $2 ended with status $status, not a verdict on its budgets" >&2
+        return 2
+    fi
+    if ! grep -q '"bot_seats": 8,' <<<"$report"; then
+        echo "soak: the $1 bot soak's report at seed $2 does not show its 8 bot seats" >&2
+        return 2
+    fi
+    return "$status"
 }
 # The dev build's game, run only through scripts/offscreen.sh. --quick leaves out its runs in real time.
 step_offscreen() { scripts/test-offscreen.sh $( ((quick)) && echo --quick ); }

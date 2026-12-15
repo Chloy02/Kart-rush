@@ -395,6 +395,15 @@ TEST_CASE("the build is deterministic, under a hostile MXCSR too, and the digest
     CHECK(widerGraph.digest() != nav().digest());
 }
 
+TEST_CASE("Proving Grounds' graph has the pinned digest, on every platform kr_tests runs on (M4 FX1)")
+{
+    // The bot gates' figures agree across dev Linux, the AlmaLinux container and Wine only if Recast builds the same
+    // mesh there, and Recast is outside kr_core's -ffp-contract=off and the maths gate. Generated on dev Linux; a
+    // change to NavConfig, the arena or the handling re-pins it, with the reason.
+    constexpr uint64_t kPinned = 0xa71db7ac3934c067;
+    CHECK(nav().digest() == kPinned);
+}
+
 TEST_CASE("more polygons than NavConfig::maxNodes throws (review I6), and so does an arena with nothing to stand on")
 {
     NavConfig small;

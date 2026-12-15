@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Practice (spec §3): you and the scripted karts in a local match (LocalMatch), seen from behind your kart. Each frame
-// it hands the match your input, pumps it once, and then, between pumps (rule P5), reads where the karts are. With
-// combat (M3, the default) it also turns the ledger into the match feed's cues (particles, sounds, fades), fills the
-// match HUD, follows your killer while you are wrecked, and ends with the winner and the results (D13): Enter plays a
-// new match, Q quits.
+// Practice (spec §3): you and the bots (M4; or M3's scripted karts) in a local match (LocalMatch), seen from behind
+// your kart. Each frame it hands the match your input, pumps it once, and then, between pumps (rule P5), reads where
+// the karts are. With combat (M3, the default) it also turns the ledger into the match feed's cues (particles, sounds,
+// fades), fills the match HUD, follows your killer while you are wrecked, and ends with the winner and the results
+// (D13): Enter plays a new match, Q quits.
 #pragma once
 
 #include "game/app/ChaseCamera.hpp"

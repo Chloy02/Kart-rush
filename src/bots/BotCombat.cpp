@@ -66,14 +66,15 @@ constexpr float kMineClosingSpeed = 1.0f; // m/s: a pursuer behind "closes" fast
     return best;
 }
 
-// D11's mine rule: a live, unshielded enemy within kMineRange at the plan tick; with minesNeedPursuer, one more than
-// 120 degrees off the forward and closing.
-[[nodiscard]] bool minesWanted(const sim::WorldState& w, uint8_t me, const PlannedPose& pm, const BotSkillDef& skill)
+// D11's mine rule: a live, unshielded enemy within kMineRange at the plan tick, not one of the spared seats; with
+// minesNeedPursuer, one more than 120 degrees off the forward and closing.
+[[nodiscard]] bool minesWanted(const sim::WorldState& w, uint8_t me, const PlannedPose& pm, const BotSkillDef& skill,
+                               uint8_t spared)
 {
     const sim::KartState& k = w.karts[me];
     for (std::size_t e = 0; e < w.karts.size(); ++e) {
         const sim::KartState& enemy = w.karts[e];
-        if (e == me || !live(enemy) || shielded(enemy)) {
+        if (e == me || ((spared >> e) & 1u) != 0 || !live(enemy) || shielded(enemy)) {
             continue;
         }
         const core::Vec3 d = planar(plannedPose(enemy).position - pm.position);
@@ -185,7 +186,7 @@ core::Vec3 rocketAim(const sim::KartState& me, const sim::KartState& target, con
 }
 
 bool wantsFire(const sim::WorldState& w, uint8_t me, uint8_t target, const Sight& s, const BotSkillDef& skill,
-               core::Vec3 aimPoint)
+               core::Vec3 aimPoint, uint8_t spared)
 {
     const sim::KartState& k = w.karts[me];
     if (k.ammo == 0 || k.weaponCooldown > kPlanAheadTicks) {
@@ -194,7 +195,7 @@ bool wantsFire(const sim::WorldState& w, uint8_t me, uint8_t target, const Sight
     const PlannedPose pm = plannedPose(k);
     const auto kind = static_cast<sim::WeaponKind>(k.weapon);
     if (kind == sim::WeaponKind::PocketMines) {
-        return minesWanted(w, me, pm, skill);
+        return minesWanted(w, me, pm, skill, spared);
     }
     if (target >= w.karts.size() || target == me || !live(w.karts[target]) || shielded(w.karts[target]) ||
         ((s.clear >> target) & 1u) == 0) {

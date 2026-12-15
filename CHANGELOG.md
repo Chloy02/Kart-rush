@@ -23,11 +23,11 @@ Milestone M4, bots.
     - with no weapon (or a spent one), a bot fetches the nearest loot crystal that no other unarmed kart is closer to;
     - armed, it chases the nearest enemy and uses all four weapons: the Stinger within range and straight ahead, Tri-Rockets aimed where the target will be, Pocket Mines dropped near an enemy, and the Spike Ring to ram;
     - it never fires at a kart whose shield will outlast the shot, and it drives past a target that is too close to hit, then turns on it from range.
-  - **Three difficulty levels:** easy, normal (the default) and hard. They differ in reaction time, aim, how well they use each weapon, how hard they take turns, and target choice: easy bots leave you alone while another bot is still in play.
+  - **Three difficulty levels:** easy, normal (the default) and hard. They differ in reaction time, aim, how well they use each weapon, how hard they take turns, and target choice: easy bots leave you alone while another bot is still in play, neither chasing you nor dropping mines for you.
   - **They run on the match server,** as the online server will run them, and send the same inputs as a player, so practice still goes through the same prediction and rollback code as online play.
 - **Game options:** `--bot-skill easy|normal|hard` sets the bots' level, and `--scripted-karts` brings back M3's idle scripted karts instead of bots.
 - **The bot gates:**
-  - **the bot soak:** `kartrush --sim-match --combat --bots 8 --bot-skill L --seconds 180`, a headless match of 8 bots. It fails when a bot stays within 5 m of one spot for more than 5 s, or within 12 m for more than 15 s; when bots fall out of the arena on their own more than once; when they score fewer than 2.5 kills a minute; or when any bot takes no box. `check-all.sh`'s `soak` step runs it at all three levels;
+  - **the bot soak:** `kartrush --sim-match --combat --bots 8 --bot-skill L --seconds 180`, a headless match of 8 bots. It fails when a bot stays within 5 m of one spot for more than 5 s, or within 12 m for more than 15 s; when bots fall out of the arena on their own more than once; when they score fewer than 2.5 kills a minute; or when any bot takes no box. `check-all.sh`'s `soak` step runs it at all three levels, each at seeds 1, 2 and 3, and fails a level when 2 or more of its 3 runs miss a budget: about 1 seed in 50 misses one by chance, so one run alone could fail the gate after a harmless change;
   - **the difficulty test:** 4 hard bots against 4 easy ones, where hard must score at least 1.5 times as many kills;
   - **the bot net gate:** one client and 7 bots at 150 ± 20 ms with 2% loss, held to the bandwidth budgets;
   - a run-twice test: the same match gives the same bot inputs, tick for tick;
@@ -47,7 +47,8 @@ Found by M4's reviews, before this release:
 - a bot no longer circles a point beside it, or a target, for ever: it slows to what its steering can turn, backs up for a point inside its turning circle, and drives past a target that is too close;
 - the bot soak now also catches a bot that circles in one patch of the arena, which the 5 m stuck rule missed;
 - the bot soak's input figures no longer count the empty inputs after the match's end, and the bench's think gate fails when the bots stand idle;
-- a bot charging with the Spike Ring keeps to the turning speed limit when it turns round.
+- a bot charging with the Spike Ring keeps to the turning speed limit when it turns round;
+- easy bots no longer drop Pocket Mines for you while another bot is still in play: they already never chose you as a target.
 
 ## [0.4.0] - 2026-12-08
 

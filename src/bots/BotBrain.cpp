@@ -326,7 +326,13 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
     if (kind == sim::WeaponKind::PocketMines && w.tick - weaponTick_ >= kMineDropTicks) {
         rule.minesNeedPursuer = false;
     }
-    const bool want = wantsFire(w, seat, target_, sight, rule, firePoint);
+    // Easy spares the players with its mines too, the lever's included, while a bot enemy is live (D10; M4 FX1).
+    bool botEnemyLive = false;
+    for (std::size_t e = 0; e < w.karts.size(); ++e) {
+        botEnemyLive = botEnemyLive || (e != seat && (botMask_ & bit(e)) != 0 && live(w.karts[e]));
+    }
+    const auto spared = static_cast<uint8_t>(skill_->sparesHumans && botEnemyLive ? ~botMask_ : 0);
+    const bool want = wantsFire(w, seat, target_, sight, rule, firePoint, spared);
     uint8_t charge = 0;
     out.buttons = fireButtons(want, *skill_, fire_, charge);
     out.charge = charge;

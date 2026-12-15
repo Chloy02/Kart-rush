@@ -32,7 +32,7 @@ constexpr uint16_t kAutodriveFireTicks = 60; // --autodrive's own taps
     return rules;
 }
 
-// The server's half: every seat offered, and the clock starting once the player and the scripted karts are all in.
+// The server's half: every seat offered, and the clock starting once the player and the opponents are all in.
 [[nodiscard]] net::MatchConfig serverConfig(const LocalMatchConfig& cfg)
 {
     net::MatchConfig server;
@@ -59,9 +59,12 @@ template <typename Server> void addScriptedKarts(Server& server, int karts, bool
 
 // Seats 1 .. karts - 1: a bot each (M4 D13), made here, on the thread that sets the match up and before the server's
 // first pump or its thread's start (D1). The first bot builds the arena's graph, which every later match reuses (D20).
-template <typename Server> void addBots(Server& server, const net::MatchConfig& cfg, int karts, sim::BotLevel level)
+template <typename Server>
+void addBots(Server& server, const net::MatchConfig& cfg, int karts, sim::BotLevel level, sim::BotFactory factory)
 {
-    const sim::BotFactory factory = bots::botFactory();
+    if (!factory) {
+        factory = bots::botFactory();
+    }
     const auto botMask = static_cast<uint8_t>(((1u << karts) - 1u) & ~1u); // every seat but the player's
     for (int seat = 1; seat < karts; ++seat) {
         const auto s = static_cast<uint8_t>(seat);
@@ -75,13 +78,13 @@ template <typename Server> void addBots(Server& server, const net::MatchConfig& 
     }
 }
 
-// The opponents: M3's scripted karts with --scripted-karts (or --armed-karts), else bots.
+// The opponents: M3's scripted karts with --scripted-karts or --armed-karts (only scripted karts are armed), else bots.
 template <typename Server> void addOpponents(Server& server, const LocalMatchConfig& cfg)
 {
-    if (cfg.scriptedKarts) {
+    if (cfg.scriptedKarts || cfg.armedKarts) {
         addScriptedKarts(server, cfg.karts, cfg.armedKarts);
     } else {
-        addBots(server, serverConfig(cfg), cfg.karts, cfg.botLevel);
+        addBots(server, serverConfig(cfg), cfg.karts, cfg.botLevel, cfg.botFactory);
     }
 }
 

@@ -9,6 +9,7 @@
 // the match HUD's model.
 #include "game/app/LocalMatch.hpp"
 
+#include "bots/BotFactory.hpp"
 #include "core/FpEnv.hpp"
 #include "core/Pose.hpp"
 #include "core/Vec3.hpp"
@@ -563,6 +564,49 @@ TEST_CASE("M4 D13, virtual time: seats 1 to 7 are bots by default, each driving 
         CAPTURE(seat);
         CHECK(b.topSpeed[seat] > 1.0f);
         CHECK(length(b.end[seat] - s.end[seat]) > 0.5f);
+    }
+}
+
+TEST_CASE("M4 FX1: one bot request for each of seats 1 .. karts - 1, at the level, marks every seat a bot but the "
+          "player's seat 0")
+{
+    struct Seen {
+        uint8_t seat, botMask;
+        kr::sim::BotLevel level;
+    };
+    for (const auto& [karts, mask] : {std::pair{8, 0xFE}, std::pair{3, 0x06}}) {
+        CAPTURE(karts);
+        std::vector<Seen> seen;
+        LocalMatchConfig cfg = virtualMatch(karts);
+        cfg.botLevel = kr::sim::BotLevel::Easy;
+        cfg.botFactory = [&seen, real = kr::bots::botFactory()](const kr::sim::BotRequest& r) {
+            seen.push_back({r.seat, r.botMask, r.level});
+            return real(r);
+        };
+        const LocalMatch match(cfg);
+        REQUIRE(seen.size() == static_cast<size_t>(karts - 1));
+        for (size_t i = 0; i < seen.size(); ++i) {
+            CAPTURE(i);
+            CHECK(seen[i].seat == i + 1);
+            CHECK(seen[i].botMask == mask);
+            CHECK(seen[i].level == kr::sim::BotLevel::Easy);
+        }
+    }
+}
+
+TEST_CASE("M4 FX1, virtual time: armedKarts alone gives M3's armed scripted karts, as with scriptedKarts, never bots")
+{
+    // LaunchOptions couples --armed-karts to --scripted-karts; a config built directly must still get armed karts.
+    LocalMatchConfig armed = virtualMatch(8);
+    armed.armedKarts = true;
+    LocalMatchConfig scripted = armed;
+    scripted.scriptedKarts = true;
+    const Opponents a = opponents(armed, 300);
+    const Opponents s = opponents(scripted, 300);
+    for (size_t seat = 1; seat < kr::sim::kMaxKarts; ++seat) {
+        CAPTURE(seat);
+        CHECK(a.topSpeed[seat] > 1.0f);
+        CHECK(a.end[seat] == s.end[seat]);
     }
 }
 

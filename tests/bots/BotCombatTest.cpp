@@ -456,6 +456,27 @@ TEST_CASE("Pocket Mines, the naive rule: any live enemy within 15 m")
     CHECK_FALSE(wants());
 }
 
+TEST_CASE("Pocket Mines skip the spared seats under either rule; an enemy that is not spared still sets them off (M4 "
+          "FX1: easy spares humans with mines too)")
+{
+    sim::WorldState w = world();
+    sim::KartState& me = put(w, 0, 0.0f, 0.0f, 0.0f, 10.0f); // along +z at 10 m/s
+    arm(me, WeaponKind::PocketMines);
+    put(w, 1, 0.0f, -8.0f, 0.0f, 15.0f); // seat 1: 8 m behind, gaining 5 m/s, a pursuer for either rule
+    for (const bool pursuer : {true, false}) {
+        CAPTURE(pursuer);
+        BotSkillDef rule = normal();
+        rule.minesNeedPursuer = pursuer;
+        const auto wants = [&](uint8_t spared) { return wantsFire(w, 0, sim::kNoSeat, sight({}), rule, {}, spared); };
+        CHECK(wants(0));
+        CHECK_FALSE(wants(0b0000'0010)); // seat 1 spared
+        CHECK(wants(0b0000'0100));       // another seat spared
+    }
+    // Seat 1 spared, and seat 2, not spared, as near: the mines are for seat 2.
+    put(w, 2, 0.0f, -6.0f, 0.0f, 16.0f);
+    CHECK(wantsFire(w, 0, sim::kNoSeat, sight({}), normal(), {}, 0b0000'0010));
+}
+
 TEST_CASE("Spike Ring: the target within spikeRange and 30 degrees, in clear line; never while it is on")
 {
     sim::WorldState w = world();

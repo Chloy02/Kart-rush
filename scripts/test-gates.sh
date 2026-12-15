@@ -738,8 +738,10 @@ EOF
         chmod +x "$d/scripts/$step.sh"
     done
     # The soak step runs the dev build's kartrush: a stub that notes its arguments in the project, and fails when the
-    # project holds a file "fail-soak", or, for the combat soak only, "fail-combat-soak", or, for the bot soaks only
-    # (M4), "fail-bot-soak". A bot soak prints its report's "bot_seats": 8 line, which "no-bot-seats" leaves out.
+    # project holds a file "fail-soak", or, for the combat soak only, "fail-combat-soak". A bot soak (M4) prints a report
+    # with its "bot_seats": 8 line, which "no-bot-seats" leaves out; it misses a budget (the report, then exit status 1)
+    # with "fail-bot-soak" at every level and seed, or "fail-bot-soak-LEVEL-SEED" at that one (R-M4-2); and it ends with
+    # status 3 and no report, which is no verdict on its budgets, with "crash-bot-soak-LEVEL-SEED".
     put "$d/build/dev/bin/kartrush" <<'EOF2'
 #!/bin/sh
 here="$(dirname "$0")/../../.."
@@ -750,11 +752,23 @@ if [ -e "$here/fail-soak" ]; then
 fi
 case " $* " in
 *" --bot-skill "*)
-    if [ -e "$here/fail-bot-soak" ]; then
-        echo "stub kartrush: the bot soak fails on purpose" >&2
+    level="" seed="" previous=""
+    for argument in "$@"; do
+        [ "$previous" = --bot-skill ] && level=$argument
+        [ "$previous" = --seed ] && seed=$argument
+        previous=$argument
+    done
+    if [ -e "$here/crash-bot-soak-$level-$seed" ]; then
+        echo "stub kartrush: the $level bot soak at seed $seed crashes on purpose" >&2
+        exit 3
+    fi
+    [ -e "$here/no-bot-seats" ] && exit 0
+    if [ -e "$here/fail-bot-soak" ] || [ -e "$here/fail-bot-soak-$level-$seed" ]; then
+        printf '{\n  "bot_seats": 8,\n  "budgets_ok": false\n}\n'
+        echo "stub kartrush: the $level bot soak at seed $seed misses a budget on purpose" >&2
         exit 1
     fi
-    [ -e "$here/no-bot-seats" ] || printf '{\n  "bot_seats": 8,\n  "budgets_ok": true\n}\n'
+    printf '{\n  "bot_seats": 8,\n  "budgets_ok": true\n}\n'
     ;;
 *" --combat "*)
     if [ -e "$here/fail-combat-soak" ]; then
@@ -772,11 +786,13 @@ EOF2
     printf '#!/bin/sh\necho "ctest $*" >>"$(dirname "$0")/../../../ctest-args.txt"\n' >"$d/.tools/venv/bin/ctest"
     chmod +x "$d/.tools/venv/bin/ctest"
 
-    acase() { # NAME STATUS MARKER OPTION REGEX...: check-all.sh OPTION in a project with the file MARKER
-        local name=$1 want=$2 marker=$3 option=$4
+    acase() { # NAME STATUS MARKERS OPTION REGEX...: check-all.sh OPTION in a project with the files MARKERS (spaced)
+        local name=$1 want=$2 markers=$3 option=$4 marker
         shift 4
         fresh all
-        [[ -z "$marker" ]] || touch "$case_dir/$marker"
+        for marker in $markers; do
+            touch "$case_dir/$marker"
+        done
         run "$case_dir" ./scripts/check-all.sh $option
         verdict "check-all: $name" "$want" "$@"
     }
@@ -793,11 +809,31 @@ EOF2
         'stub kartrush: failing on purpose' 'check-all: FAIL: 1 of 12 steps failed \(soak\)'
     acase "a failing combat soak alone is a failing soak step (M3)" 1 fail-combat-soak --quick ' 5  soak +FAIL' \
         'stub kartrush: the combat soak fails on purpose' 'check-all: FAIL: 1 of 12 steps failed \(soak\)'
-    acase "a failing bot soak alone is a failing soak step (M4 D15)" 1 fail-bot-soak --quick ' 5  soak +FAIL' \
-        'stub kartrush: the bot soak fails on purpose' 'check-all: FAIL: 1 of 12 steps failed \(soak\)'
-    acase "a bot soak whose report shows no 8 bot seats fails the soak step (M4, review minor 10)" 1 no-bot-seats \
-        --quick ' 5  soak +FAIL' "the easy bot soak's report does not show its 8 bot seats" \
+    acase "a bot soak that misses a budget at all 3 seeds fails the soak step (M4 D15, R-M4-2)" 1 fail-bot-soak --quick \
+        ' 5  soak +FAIL' 'stub kartrush: the easy bot soak at seed 3 misses a budget on purpose' \
+        'soak: the easy bot soak missed a budget at 3 of 3 seeds' 'check-all: FAIL: 1 of 12 steps failed \(soak\)'
+    local level
+    for level in easy normal hard; do
+        acase "the $level bot soak alone missing a budget at 2 of its 3 seeds fails the soak step (R-M4-2)" 1 \
+            "fail-bot-soak-$level-1 fail-bot-soak-$level-3" --quick ' 5  soak +FAIL' \
+            "soak: the $level bot soak missed a budget at 2 of 3 seeds" 'check-all: FAIL: 1 of 12 steps failed \(soak\)'
+    done
+    acase "a bot soak run with no verdict on its budgets fails the soak step, though it is 1 of 3 (R-M4-2)" 1 \
+        crash-bot-soak-normal-2 --quick ' 5  soak +FAIL' 'the normal bot soak at seed 2 ended with status 3' \
         'check-all: FAIL: 1 of 12 steps failed \(soak\)'
+    acase "a bot soak whose report shows no 8 bot seats fails the soak step (M4, review minor 10)" 1 no-bot-seats \
+        --quick ' 5  soak +FAIL' "the easy bot soak's report at seed 1 does not show its 8 bot seats" \
+        'check-all: FAIL: 1 of 12 steps failed \(soak\)'
+    # R-M4-2: one run of three that misses a budget is tolerated, and the step's log keeps every run's report.
+    fresh all
+    touch "$case_dir/fail-bot-soak-hard-2"
+    run "$case_dir" ./scripts/check-all.sh --quick
+    ((status != 0)) || output="$(cat "$case_dir/build/check/soak.log" 2>&1)
+reports: $(grep -c '"bot_seats": 8,' "$case_dir/build/check/soak.log" 2>&1)"
+    verdict "check-all: a bot soak run of three that misses a budget is tolerated (R-M4-2); the log has every report" 0 \
+        'soak: the hard bot soak at seed 2 exited with status 1' \
+        'stub kartrush: the hard bot soak at seed 2 misses a budget on purpose' \
+        'soak: the hard bot soak passed at 2 of 3 seeds' 'soak: the easy bot soak passed at 3 of 3 seeds' 'reports: 9$'
     acase "a failing off-screen gate is FAIL, its log is shown, and the steps after it still run" 1 \
         fail-test-offscreen --quick ' 6  offscreen +FAIL' ' 7  asan +PASS' '---- offscreen failed' \
         'stub test-offscreen: failing on purpose' 'check-all: FAIL: 1 of 12 steps failed \(offscreen\)'
@@ -827,21 +863,23 @@ EOF2
     ccase "the full run gives ctest no filter, so the real-time tests run too" "" \
         'ctest --preset dev' 'ctest --preset asan' '!-E' '!Realtime'
 
-    # The soak is the 8-client, 60 s virtual-time match of the dev build, then M3's 180 s combat soak, then M4's three
-    # 180 s bot soaks, one per level (D15; review I3), in --quick too.
+    # The soak is the 8-client, 60 s virtual-time match of the dev build, then M3's 180 s combat soak, then M4's 180 s
+    # bot soaks at each level (D15; review I3), each at seeds 1, 2 and 3 (R-M4-2), in --quick too.
     scase() { # NAME OPTION: check-all.sh OPTION passes, and the soak ran with exactly the plans' arguments
-        local name=$1 option=$2
+        local name=$1 option=$2 level seed
         fresh all
         run "$case_dir" ./scripts/check-all.sh $option
         ((status != 0)) || output=$(cat "$case_dir/soak-args.txt" 2>&1)
         local want=$'^kartrush --sim-match --clients 8 --seconds 60\n'
-        want+=$'kartrush --sim-match --combat --clients 8 --seconds 180 --fire-every 30\n'
-        want+=$'kartrush --sim-match --combat --bots 8 --bot-skill easy --seconds 180\n'
-        want+=$'kartrush --sim-match --combat --bots 8 --bot-skill normal --seconds 180\n'
-        want+='kartrush --sim-match --combat --bots 8 --bot-skill hard --seconds 180$'
-        verdict "check-all: $name" 0 "$want"
+        want+='kartrush --sim-match --combat --clients 8 --seconds 180 --fire-every 30'
+        for level in easy normal hard; do
+            for seed in 1 2 3; do
+                want+=$'\n'"kartrush --sim-match --combat --bots 8 --bot-skill $level --seconds 180 --seed $seed"
+            done
+        done
+        verdict "check-all: $name" 0 "$want\$"
     }
-    scase "--quick runs the soaks: M1's, M3's --combat one, then the bot soaks at easy, normal and hard" --quick
+    scase "--quick runs the soaks: M1's, M3's --combat one, then the bot soaks at easy, normal and hard, seeds 1-3" --quick
     scase "the full run runs the soaks too" ""
 
     # The off-screen gate gets check-all's mode: --quick leaves out its runs in real time.

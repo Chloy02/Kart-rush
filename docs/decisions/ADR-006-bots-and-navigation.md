@@ -105,7 +105,7 @@ Recorded per arena and checked against budgets:
 
 ### M4 as built (2026-12-14)
 
-D-numbers are the [M4 plan](../superpowers/plans/2026-12-09-m4-bots.md)'s, and R-M4-1 is its coordinator's ruling, all approved under the owner's delegation; the owner can overrule any of them at the close. Measured values are in virtual time at seed 1 unless stated. **What M4 covers:** Proving Grounds and M3's four weapons (the Stinger, Tri-Rockets, Pocket Mines and the Spike Ring). Kill volumes (`RC_NULL_AREA`) and off-mesh links come in M6 with Lava Isle and Sky Docks, which need them: Proving Grounds has neither, because its void edges are eroded borders. Bots for the Boomer (with the lob correction), the Frost Blaster, Overdrive and the Sentry come in M6 too.
+D-numbers are the [M4 plan](../superpowers/plans/2026-12-09-m4-bots.md)'s, and R-M4-1 and R-M4-2 are its coordinator's rulings, all approved under the owner's delegation; the owner can overrule any of them at the close. Measured values are in virtual time at seed 1 unless stated. **What M4 covers:** Proving Grounds and M3's four weapons (the Stinger, Tri-Rockets, Pocket Mines and the Spike Ring). Kill volumes (`RC_NULL_AREA`) and off-mesh links come in M6 with Lava Isle and Sky Docks, which need them: Proving Grounds has neither, because its void edges are eroded borders. Bots for the Boomer (with the lob correction), the Frost Blaster, Overdrive and the Sentry come in M6 too.
 
 **Where bots run (D1).** Each bot is a seat brain on the `MatchServer`, through M1's `setSeatBrain` hook, on the server's thread: `MatchServerThread` in real time, the inline server under `--fixed-step`.
 - Each tick S, the server asks every brain for the input of tick S + 12, from the state at S. Plan ticks 0–11 are planned from the tick-0 state.
@@ -124,7 +124,7 @@ It never touches `PhysicsWorld`, `Simulation`, a client's state, the wall clock 
 
 **Randomness (D3).** `botHash(matchSeed, seat, tick, salt)` is SplitMix64's finaliser over the four values, widened before the shifts. It holds no state and is never the simulation's PCG stream. It is used only for the Tri-Rocket aim error: one draw per rocket, keyed on the rockets in hand rather than the plan tick (Task 4's advice: a stable key). Every tie goes to the lower seat or the lower box index.
 
-**Determinism and replay (D4).** `think` and the graph build hold `core::ScopedSimFpState`. `src/bots` uses `core::det` and + − × ÷ √ only, with no libm transcendental, and the maths gate covers `kr_bots` (ADR-005), so the bot gates give the same figures on dev Linux, in the AlmaLinux container and under Wine. Recast's one `cosf` is in `librecast.a`; it decides only triangles at exactly 40°, and Proving Grounds has none. Bot memory is not simulation state: it is never hashed, snapshotted or restored. No replay runs a brain: a client re-runs recorded inputs. The same seed and the same client inputs give identical bot inputs and per-tick hashes, run after run (`bots/match`). There is no cross-platform bot golden, because a match's bots run on one machine.
+**Determinism and replay (D4).** `think` and the graph build hold `core::ScopedSimFpState`. `src/bots` uses `core::det` and + − × ÷ √ only, with no libm transcendental, and the maths gate covers `kr_bots` (ADR-005), so the bot gates give the same figures on dev Linux, in the AlmaLinux container and under Wine. Recast's one `cosf` is in `librecast.a`; it decides only triangles at exactly 40°, and Proving Grounds has none. Bot memory is not simulation state: it is never hashed, snapshotted or restored. No replay runs a brain: a client re-runs recorded inputs. The same seed and the same client inputs give identical bot inputs and per-tick hashes, run after run (`bots/match`). There is no cross-platform bot golden, because a match's bots run on one machine. But Recast is outside `-ffp-contract=off` and the maths gate, so `NavGraphTest` pins Proving Grounds' graph digest (`0xa71db7ac3934c067`); `kr_tests` runs it on dev Linux, in the container and under Wine, so a platform that builds another mesh shows it there (FX1).
 
 **The navmesh (D6).** Recast over a triangle soup of the arena's parts, with these `NavConfig` defaults:
 
@@ -158,7 +158,7 @@ It never touches `PhysicsWorld`, `Simulation`, a client's state, the wall clock 
 
 **Goals and targets (D10, with Task 6's additions).**
 - **Box:** unarmed (no weapon, or a spent one), the nearest ready box by point-to-point distance, skipping one that another live unarmed kart is nearer to (straight line); ties go to the straight line, then the lower index.
-- **Target:** armed, the live enemy with the least sight distance (the straight line when clear, else the graph's), kept unless another is at least 25% nearer. Easy spares humans while any bot enemy is live.
+- **Target:** armed, the live enemy with the least sight distance (the straight line when clear, else the graph's), kept unless another is at least 25% nearer. Easy spares humans while any bot enemy is live: it neither targets them nor drops mines for them, the mine-drop lever included (FX1, from the wave-B/C review's M1).
 - **Ram:** the Spike Ring is on.
 - **None:** with no box and no target, it visits the loot points in turn, 10 s each.
 - **Sight within the query budget:** Detour lines go only to the current target, to one other kart in turn and to a new target; the rest get graph distances. A think makes at most 12 Detour queries (D17's cap is 16).
@@ -172,7 +172,7 @@ It never touches `PhysicsWorld`, `Simulation`, a client's state, the wall clock 
 |---|---|
 | Stinger | the magazine is full, and the target is within `stingerRange`, within 30° of the forward and in a clear line |
 | Tri-Rockets | the aim is within `fireConeCos` of the forward, 40 m at most, in a clear line. The aim is the quadratic intercept (the 6-tick wind-up at the muzzle, then 35 m/s plus the kart's velocity), or the target's planned position when the level doesn't lead or the target is receding faster; then the aim error sideways |
-| Pocket Mines | with `minesNeedPursuer`, an enemy within 15 m, more than 120° off the forward and closing at over 1 m/s; otherwise any live enemy within 15 m. No line of sight needed (Task 4). |
+| Pocket Mines | with `minesNeedPursuer`, an enemy within 15 m, more than 120° off the forward and closing at over 1 m/s; otherwise any live enemy within 15 m. No line of sight needed (Task 4). Easy skips the humans while a bot enemy is live (FX1). |
 | Spike Ring | the target is within `spikeRange`, within 30° and in a clear line; then the bot rams |
 
 - **Never** while the weapon's cooldown is over 12 ticks, nor at a target whose shield lasts more than 12 ticks, nor with no weapon (Task 4).
@@ -197,7 +197,27 @@ It never touches `PhysicsWorld`, `Simulation`, a client's state, the wall clock 
   - **loiter (R-M4-1, stricter than the plan's D15):** the same rule within 12 m, at most **15 s**. The wave-A review found the 5 m rule blind to a kart circling in one patch;
   - **environment deaths** (a bot seat's Void wreck with no credit), summed: at most **1**;
   - **with combat:** at least **2.5 bot kills per minute**, and every bot seat at least **1 pickup**. These floors only prove the loop (fetch, chase, kill) closes; they are not tuning targets.
-- **`check-all.sh`'s `soak` step** runs `kartrush --sim-match --combat --bots 8 --bot-skill L --seconds 180` for L = easy, normal and hard, and each report must show `"bot_seats": 8`.
+- **`check-all.sh`'s `soak` step (ruling R-M4-2)** runs `kartrush --sim-match --combat --bots 8 --bot-skill L --seconds 180 --seed S` for L = easy, normal and hard and S = 1, 2 and 3, and keeps every report in its log. **A level fails when 2 or more of its 3 runs miss a budget.** Anything else fails the step at once: a report that does not show `"bot_seats": 8`, a usage error or a crash.
+  - **Why (the wave-B/C review's I1):** the budgets sit on the tail of a chaotic distribution. Over seeds 1–100 at each level (300 runs of 180 s on the integrated tree), 6 missed a budget, each by one figure: stuck 5.15 s (easy, seed 10), 5.08 s (easy, 13), 5.82 s (normal, 45), 5.28 s (normal, 63) and 5.48 s (hard, 50), and loiter 16.23 s (easy, 71). No run had an environment death, fell under the kill floor (easy's fewest: 4.4 a minute) or left a bot without a pickup (the fewest: 3).
+
+    | Over seeds 1–100 | Easy | Normal | Hard |
+    |---|---|---|---|
+    | Longest stuck run, median / p90 / p98 / max | 3.47 / 4.50 / 4.87 / 5.15 s | 3.53 / 4.32 / 4.68 / 5.82 s | 3.53 / 4.30 / 4.72 / 5.48 s |
+    | Longest loiter run, median / p90 / max | 10.48 / 12.77 / 16.23 s | 8.98 / 12.20 / 13.82 s | 8.73 / 11.28 / 13.12 s |
+    | Runs that missed a budget | 3 | 2 | 1 |
+
+    So a gate on one seed passes or fails by chance: any change that moves a kart at all (the simulation, the server or the bots) gives a new draw, and about 1 in 50 misses at each level. With 3 seeds and 2 needed to fail, a level fails by chance about once in 800 changes (3 × 0.02², about 0.12%). The review also tried matching the brain's watchdog discs to the gates' (5 m and 12 m, with a leave that lasts until the gate's disc is left): 5 of 300 still missed, at other seeds, so the misses come from the tuning's tail, not from one bug.
+  - **Seeds 1–3, all within budget:**
+
+    | 180 s, 8 bots | Easy, seeds 1 / 2 / 3 | Normal | Hard |
+    |---|---|---|---|
+    | Kills per minute | 10.17 / 8.47 / 7.12 | 18.31 / 19.32 / 20.34 | 22.71 / 20.68 / 21.36 |
+    | Longest stuck run | 4.10 / 3.25 / 3.32 s | 4.50 / 4.50 / 3.83 s | 3.67 / 4.47 / 3.08 s |
+    | Longest loiter run | 10.30 / 9.45 / 12.67 s | 9.62 / 10.10 / 9.52 s | 11.18 / 7.05 / 7.12 s |
+    | Fewest pickups of a bot | 7 / 6 / 7 | 15 / 15 / 16 | 15 / 15 / 17 |
+    | Environment deaths | 0 | 0 | 0 |
+
+  The seed-1 figures, in detail:
 
   | Seed 1, 180 s, 8 bots | Easy | Normal | Hard | Budget |
   |---|---|---|---|---|
@@ -214,7 +234,7 @@ It never touches `PhysicsWorld`, `Simulation`, a client's state, the wall clock 
 - **Bots on the wire (D18):** one scripted client firing every 15 ticks and 7 normal bots, combat, 150 ± 20 ms RTT with 2% loss, seed 1, a 45 s match in a 60 s run. `budgetsOk()` holds: down peak 126.3 kbps against 256, and 0 of 12 predicted wrecks false. See ADR-004's "M4 bot values".
 
 **Risks carried forward.**
-- **The stuck margin is thin:** the worst stuck run over seeds 1–8 is 4.87 s against 5 s. The soak figures are chaotic: a change to a bot lever, the handling or the arena can move any one run a long way, and a soak that fails after such a change needs its distribution measured over several seeds, not a single rerun.
+- **The stuck margin is thin:** about 1 seed in 50 misses a soak budget at each level (R-M4-2 above), and a change to a bot lever, the handling or the arena can move any one run a long way. R-M4-2's 2-of-3 rule absorbs a single miss. A level that fails 2 of 3 after a change needs its distribution measured over seeds 1–100 and compared with the figures above, not a rerun.
 - **The think budget** is measured only on a loaded dev build until the quiet-machine run (⟨M4 bench⟩). One Detour query costs 0.2–1.55 µs at -O2 (Task 2), so a brain that drops the sight and lookahead limits above could break it.
 - **The graph's build time** depends on the machine's load (0.2–0.57 s at -O2). It is reported, not gated.
 - **Bot guesses on lossy links** stay a measured, reported rate, as M1 found.
