@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+SPDX-FileCopyrightText: 2026 Kart Rush contributors
+SPDX-License-Identifier: CC0-1.0
+-->
+<component type="desktop-application">
+  <id>io.github.kartrush.KartRush</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Kart Rush</name>
+  <summary>Kart battles in a 3D arena</summary>
+  <developer id="io.github.kartrush">
+    <name>Kart Rush contributors</name>
+  </developer>
+  <description>
+    <p>
+      Up to 8 karts fight in 3-minute free-for-all matches. Drive through the
+      amber crystals to take a weapon, wreck the other karts to score, and
+      come back a few seconds after you are wrecked yourself.
+    </p>
+    <ul>
+      <li>Four weapons: the Stinger, Tri-Rockets, Pocket Mines and the Spike Ring</li>
+      <li>Bots at three difficulty levels: easy, normal and hard</li>
+      <li>Physics-based karts that drift, jump and tumble</li>
+      <li>Keyboard and gamepad controls</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.kartrush.KartRush.desktop</launchable>
+  <url type="homepage">https://github.com/Chloy02/Kart-rush</url>
+  <url type="bugtracker">https://github.com/Chloy02/Kart-rush/issues</url>
+  <content_rating type="oars-1.1">
+    <content_attribute id="violence-cartoon">moderate</content_attribute>
+  </content_rating>
+  <recommends>
+    <control>keyboard</control>
+    <control>gamepad</control>
+  </recommends>
+  <provides>
+    <binary>kartrush</binary>
+    <binary>kartrush-server</binary>
+  </provides>
+  <releases>
+    <release version="0.5.0" date="2026-12-14">
+      <description>
+        <p>Bots: the 7 other karts drive, fetch weapons and fight back, at three difficulty levels.</p>
+      </description>
+    </release>
+    <release version="0.4.0" date="2026-12-08">
+      <description>
+        <p>Combat: four weapons from loot crystals, wrecks, respawns, scores and a results screen.</p>
+      </description>
+    </release>
+    <release version="0.3.0" date="2026-11-26">
+      <description>
+        <p>The first playable build: drive a kart in the Proving Grounds arena.</p>
+      </description>
+    </release>
+    <release version="0.2.0" date="2026-11-24"/>
+    <release version="0.1.0" date="2026-11-04"/>
+  </releases>
+</component>

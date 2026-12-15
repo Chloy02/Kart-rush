@@ -1,0 +1,23 @@
+Kart Rush for Linux (x86-64)
+============================
+
+Play right away, from this folder:
+    ./kartrush
+
+Install for your user, no root needed (kartrush and kartrush-server go in
+~/.local/bin, with a menu entry and the icons):
+    ./install.sh
+
+Uninstall:
+    ./uninstall.sh
+
+What the game saves (screenshots and settings) goes in ~/.local/share/kartrush
+and ~/.config/kartrush, and uninstall.sh leaves it there.
+
+The game needs glibc 2.28 or newer (Ubuntu 20.04, Debian 10, Fedora,
+RHEL/AlmaLinux/Rocky 8 and newer) and a desktop with OpenGL 3.3 (X11, or
+XWayland on Wayland). README.md lists the controls; ./kartrush --help lists
+every option.
+
+SPDX-FileCopyrightText: 2026 Kart Rush contributors
+SPDX-License-Identifier: GPL-3.0-or-later

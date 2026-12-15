@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Kart Rush contributors
+# SPDX-License-Identifier: CC0-1.0
+[Desktop Entry]
+Type=Application
+# 1.1: the file uses no newer key, and Ubuntu 20.04's desktop-file-validate knows no newer version.
+Version=1.1
+Name=Kart Rush
+GenericName=Kart Battle Game
+Comment=Wreck the other karts in arena battles, with weapons from loot crystals
+Exec=kartrush
+Icon=io.github.kartrush.KartRush
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=kart;battle;arena;combat;racing;bots;
+# GLFW names an X11 window's class after its title, core::kProductName.
+StartupWMClass=Kart Rush
+# GNOME offers no "New Window" for the game.
+X-GNOME-SingleWindow=true

@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install host packages
         run: |
@@ -39,7 +39,7 @@ jobs:
             libxcursor-dev libxi-dev libasound2-dev
 
       - name: Cache the pinned tools
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .tools
           key: tools-${{ runner.os }}-${{ hashFiles('scripts/bootstrap-tools.sh') }}
@@ -49,7 +49,7 @@ jobs:
 
       - name: Upload the gate logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: check-all-logs
           path: |
@@ -62,13 +62,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build and test in AlmaLinux 8
         run: scripts/build-linux.sh
 
       - name: Upload the Linux binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kartrush-linux-x86_64
           path: |
@@ -79,7 +79,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Cross-build with MinGW
         run: scripts/build-windows.sh
@@ -88,7 +88,7 @@ jobs:
         run: scripts/test-windows.sh
 
       - name: Upload the Windows binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kartrush-windows-x86_64
           path: |

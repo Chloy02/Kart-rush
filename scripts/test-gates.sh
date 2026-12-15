@@ -158,7 +158,8 @@ EOF
     rcase "a compliant project passes" 0 "" 'check-reuse: PASS' 'Congratulations'
     rcase "a file without an SPDX header is caught, by its project-relative path" 1 src/core/NoSpdx.cpp \
         'MISSING COPYRIGHT AND LICENSING INFORMATION' '\* src/core/NoSpdx\.cpp' 'check-reuse: FAIL'
-    rcase "the top-level build/ and .tools/ are left out of the lint (R5)" 0 "build/Junk.cpp .tools/Junk.cpp" \
+    rcase "the top-level build/, .tools/ and dist/ are left out of the lint (R5)" 0 \
+        "build/Junk.cpp .tools/Junk.cpp dist/Junk.cpp" \
         'check-reuse: PASS'
     rcase "a build/ below the top level is still linted (the exclusion is anchored)" 1 src/build/Junk.cpp \
         '\* src/build/Junk\.cpp'

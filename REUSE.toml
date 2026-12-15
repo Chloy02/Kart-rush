@@ -21,6 +21,13 @@ path = "tests/fixtures/**"
 SPDX-FileCopyrightText = "2026 Kart Rush contributors"
 SPDX-License-Identifier = "CC0-1.0"
 
+# The app icon's renders (scripts/make-icons.sh), which have no room for a comment. The
+# SVG they come from carries the same tags.
+[[annotations]]
+path = ["packaging/icons/*.png", "packaging/windows/kartrush.ico"]
+SPDX-FileCopyrightText = "2026 Kart Rush contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
 # The owner's editor settings.
 [[annotations]]
 path = ".vscode/**"

@@ -10,6 +10,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Release packages:** besides the portable tarball and the Windows zip, every release now has an AppImage, a `.deb` (Debian 10+, Ubuntu 20.04+), an `.rpm` (Fedora, RHEL/AlmaLinux/Rocky 8+) and a Flatpak bundle (runtime `org.freedesktop.Platform` 25.08 from Flathub). `scripts/build-release.sh` makes them all, and `SHA256SUMS`, from the binaries it has built and tested.
+- **The tarball installs:** `install.sh` puts the game in `~/.local/bin` with a menu entry and icons, for one user and without root, and `uninstall.sh` removes it.
+- **Desktop integration:** the app id `io.github.kartrush.KartRush`, a menu entry, AppStream metainfo with an OARS content rating, and an original app icon (an SVG with its PNG sizes, made by `scripts/make-icons.sh`).
+- **`kartrush.exe` has the icon,** in Explorer and on the game's window and taskbar button, and version information.
+- **`scripts/test-packages.sh IMAGE`:** installs the Linux packages in a clean container (the `.deb` on Debian and Ubuntu, the `.rpm` on Fedora and AlmaLinux, and the tarball and AppImage everywhere), checks that both programs print their version, and validates the installed menu entry and metainfo.
+- **The release workflow,** in HillRush's design: the Linux and Windows halves build in parallel, the Linux packages are tested on 9 distributions at once (Ubuntu 20.04, 22.04 and 24.04, Debian 11 and 12, Fedora 41 and 45, AlmaLinux 8, Arch), and only a `v*` tag publishes the Release, with all six packages and one `SHA256SUMS`, once every build and test has passed. A manual run builds and tests only.
+
+### Changed
+
+- **CI uses the current GitHub Actions** (`actions/checkout@v7`, `upload-artifact@v7`, `download-artifact@v8`, `cache@v6`), which run on Node 24.
+
 ## [0.5.0] - 2026-12-14
 
 Milestone M4, bots.

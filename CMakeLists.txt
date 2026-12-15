@@ -184,6 +184,11 @@ if(MINGW)
     # window (D24, ruling R13). main() borrows the parent's console for a standard
     # stream that is not redirected (platform::attachParentConsole).
     set_target_properties(kartrush PROPERTIES WIN32_EXECUTABLE TRUE)
+    # The app icon and version information (packaging/windows/kartrush.rc.in).
+    enable_language(RC)
+    set(KR_ICO "${PROJECT_SOURCE_DIR}/packaging/windows/kartrush.ico")
+    configure_file(packaging/windows/kartrush.rc.in "${CMAKE_BINARY_DIR}/generated/kartrush.rc" @ONLY)
+    target_sources(kartrush PRIVATE "${CMAKE_BINARY_DIR}/generated/kartrush.rc")
 endif()
 kr_configure_executable(kartrush)
 

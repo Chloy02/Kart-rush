@@ -14,6 +14,21 @@ It is written in C++20 on [raylib](https://www.raylib.com), [Jolt Physics](https
 
 **Status: milestones M0 (foundations) and M1 (the headless simulation and netcode skeleton, version 0.2.0) are complete. M2 (the first playable build, version 0.3.0) is built, and is complete when the owner's exit check passes: the frame budget on the dev laptop's real GPU, ⟨M2 exit⟩. M3 (combat, version 0.4.0) is built, and is complete when the owner's exit check passes: a full match against the idle karts, and the frame budget with combat, ⟨M3 exit⟩. M4 (bots, version 0.5.0) is built, and is complete when the owner's exit check passes: a full 3-minute match against 7 bots, with the soak metrics within budget, ⟨M4 exit⟩.** The game (`kartrush`) opens a window and plays a 3-minute combat match in Proving Grounds, with you and 7 bots at three difficulty levels: four weapons from loot boxes, wrecks, respawns, scores and a results screen, with a full HUD, particles and the first sound effects. It has no menus or music yet. It also runs four headless tools (`--handling-test`, `--sim-match`, `--bench-sim` and `--compare-images`). The dedicated server (`kartrush-server`) is still a stub that answers `--version` and `--help`.
 
+## Install
+
+Each [release](https://github.com/Chloy02/Kart-rush/releases) has these packages for 64-bit x86, with a `SHA256SUMS` file to check them against. The Linux packages need a desktop with OpenGL 3.3 (X11, or XWayland on Wayland). VER below is the version, such as 0.5.0.
+
+| Package | For | How to install |
+|---|---|---|
+| `kart-rush_VER_amd64.deb` | Debian 10+, Ubuntu 20.04+, Linux Mint, Pop!_OS | `sudo apt install ./kart-rush_VER_amd64.deb` |
+| `kart-rush-VER-1.x86_64.rpm` | Fedora, RHEL, AlmaLinux and Rocky Linux 8+ | `sudo dnf install ./kart-rush-VER-1.x86_64.rpm` |
+| `kart-rush-VER-x86_64.flatpak` | any distribution with Flatpak | `flatpak install --user ./kart-rush-VER-x86_64.flatpak` (it fetches its runtime from Flathub), then start it from the menu or with `flatpak run io.github.kartrush.KartRush` |
+| `kart-rush-VER-x86_64.AppImage` | any distribution with glibc 2.28 or newer | `chmod +x kart-rush-VER-x86_64.AppImage`, then run it. Without FUSE, add `--appimage-extract-and-run`. |
+| `kart-rush-VER-linux-x86_64.tar.gz` | any distribution with glibc 2.28 or newer | unpack it and run `./kartrush`, or `./install.sh` to install it for your user with a menu entry (`./uninstall.sh` removes it) |
+| `kart-rush-VER-windows-x86_64.zip` | Windows 10 and 11, 64-bit | unzip it and run `kartrush.exe` |
+
+The `.deb`, `.rpm` and tarball also install `kartrush-server`, the dedicated server.
+
 ## Build, test and run
 
 **You need:**
@@ -43,6 +58,11 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 ./scripts/test-gates.sh                    # self-test of the gates; run it after editing any check script
 ./scripts/build-linux.sh                   # AlmaLinux 8 container: portable release build (glibc ≤ 2.28) + tests
 ./scripts/build-windows.sh && ./scripts/test-windows.sh   # MinGW cross-build, then the tests under Wine
+./scripts/build-release.sh                 # build-linux.sh and build-windows.sh + test-windows.sh, then every package in dist/:
+                                           # AppImage, .deb, .rpm, Flatpak (needs docker run --privileged), tarball, Windows zip, SHA256SUMS
+./scripts/build-release.sh linux           # only the Linux half (windows: only the Windows half), as the release workflow runs them
+./scripts/test-packages.sh [IMAGE...]      # install and smoke-test the Linux packages in clean containers, e.g. ubuntu:24.04 fedora:41
+./scripts/make-icons.sh                    # after editing packaging/icons/*.svg: the icon's PNG sizes and the Windows .ico
 ./build/dev/bin/kartrush --handling-test   # the handling numbers as JSON (pinned by tests/fixtures/handling-test.json)
 ./build/dev/bin/kartrush --sim-match --seconds 180   # headless match over the loopback transport: JSON stats
 ./build/dev/bin/kartrush --sim-match --combat --clients 8 --seconds 180 --fire-every 30   # the same with combat: the soak
@@ -56,7 +76,6 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 
 ```sh
 ./build/dev/bin/kartrush-server --port 47831 --arenas lava-isle,sky-docks --bots fill   # later: the server
-./scripts/build-all.sh                     # release packaging: AppImage, .deb, tarball, Windows zip, SHA256SUMS
 ```
 
 Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/bin/`:

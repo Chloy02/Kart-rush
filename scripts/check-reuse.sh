@@ -8,8 +8,8 @@
 # Why a copy: REUSE skips ignored files, such as build output, only through git's
 # ignore rules and only when it finds a .git directory above them. This gate never
 # uses git, so linting the tree itself would also lint build/ and .tools/, tens of
-# thousands of generated and third-party files, and fail on all of them. The copy
-# leaves those two directories out. It is made in the system's temporary directory,
+# thousands of generated and third-party files, and fail on all of them, and the
+# release packages in dist/. The copy leaves those three directories out. It is made in the system's temporary directory,
 # where no .git can be found above it, and it never contains or gains a .git of its
 # own: that would switch the ignore rules on after all. Both are checked.
 #
@@ -39,11 +39,11 @@ while [[ "$dir" != / ]]; do
     dir="$(dirname "$dir")"
 done
 
-# The two exclusions are anchored (a leading /) so that they skip only the top-level
-# build/ and .tools/: a build/ directory deeper down is source like any other and
-# must be linted. ".git" is not anchored: none may end up in the copy at any depth.
+# The three exclusions are anchored (a leading /) so that they skip only the top-level
+# build/, .tools/ and dist/: a build/ directory deeper down is source like any other
+# and must be linted. ".git" is not anchored: none may end up in the copy at any depth.
 # --chmod keeps the copy deletable whatever the permissions of the original.
-rsync -a --chmod=u+rwX --exclude=/build --exclude=/.tools --exclude=.git "$root/" "$copy/" ||
+rsync -a --chmod=u+rwX --exclude=/build --exclude=/.tools --exclude=/dist --exclude=.git "$root/" "$copy/" ||
     die "rsync could not copy the project to $copy"
 [[ ! -e "$copy/.git" ]] || die "the copy contains a .git"
 # An empty copy would lint as compliant.

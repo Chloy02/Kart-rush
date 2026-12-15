@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!--
+  SPDX-FileCopyrightText: 2026 Kart Rush contributors
+  SPDX-License-Identifier: GPL-3.0-or-later
+
+  The Kart Rush app icon: a kart at speed on an indigo tile. The source of the
+  PNG sizes and the Windows .ico (scripts/make-icons.sh).
+
+  The comment sits inside <svg>: shared-mime-info looks for "<svg" in the first
+  256 bytes, and flatpak refuses an icon it cannot recognise.
+  -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3546a8"/>
+      <stop offset="1" stop-color="#161d4d"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff9a2e"/>
+      <stop offset="1" stop-color="#e2470c"/>
+    </linearGradient>
+    <linearGradient id="helmet" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#cdd3ee"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="url(#tile)"/>
+
+  <!-- Speed streaks -->
+  <g stroke="#5ce1ff" stroke-linecap="round">
+    <line x1="62" y1="214" x2="150" y2="214" stroke-width="20" opacity="0.55"/>
+    <line x1="48" y1="268" x2="118" y2="268" stroke-width="20" opacity="0.8"/>
+    <line x1="70" y1="322" x2="112" y2="322" stroke-width="20" opacity="0.55"/>
+  </g>
+
+  <!-- Shadow on the ground -->
+  <ellipse cx="282" cy="402" rx="176" ry="16" fill="#0b0f2a" opacity="0.6"/>
+
+  <!-- Rear wing -->
+  <path d="M150 232 L222 226 L222 250 L158 256 Z" fill="#ffd23f"/>
+  <path d="M176 252 L192 250 L200 300 L182 302 Z" fill="#1c2033"/>
+
+  <!-- Driver's helmet -->
+  <circle cx="282" cy="220" r="46" fill="url(#helmet)"/>
+  <path d="M286 200 Q326 196 328 222 L328 232 Q306 236 286 232 Z" fill="#1b2350"/>
+  <path d="M244 198 Q282 170 318 186" stroke="#5ce1ff" stroke-width="10" fill="none" stroke-linecap="round"/>
+
+  <!-- Body: a low wedge with a raised nose cone -->
+  <path d="M132 300 Q140 276 176 272 L360 258 Q404 256 446 296 Q456 312 440 326 L414 344 L150 348 Q128 346 132 300 Z"
+        fill="url(#body)"/>
+  <path d="M196 298 L404 290" stroke="#ffd23f" stroke-width="12" stroke-linecap="round"/>
+
+  <!-- Wheels -->
+  <circle cx="192" cy="350" r="54" fill="#14161f"/>
+  <circle cx="192" cy="350" r="24" fill="#8e97c2"/>
+  <circle cx="390" cy="356" r="46" fill="#14161f"/>
+  <circle cx="390" cy="356" r="20" fill="#8e97c2"/>
+</svg>

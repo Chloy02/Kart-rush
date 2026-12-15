@@ -8,9 +8,10 @@
   - the game ships **X11 only** for now (D2), with the Wayland backend and the GNOME 50 check in M7 (D22).
 - **Amended on 2026-12-08** (M3 close): **rule P9**, silence for agent and off-screen runs, joins P8 (see "Off-screen test safety"). It is a rule of the [M3 plan](../superpowers/plans/2026-11-26-m3-combat.md).
 - **Amended on 2026-12-14** (M4 close): **rule P10**, bots read the world and never step it, joins P1–P9 (see "Maths and boundary checks" under Release gate). The maths gate now covers `kr_bots`, and the sim benchmark gates the bots' think time. These are rules of the [M4 plan](../superpowers/plans/2026-12-09-m4-bots.md).
+- **Amended on 2026-12-15** (release packaging): every release ships an AppImage, a `.deb`, an `.rpm`, a tarball, a Windows zip and a **Flatpak bundle**, made from the tested binaries and installed in clean distribution containers before the Release is published (see "Release packages"). Fedora and other rpm distributions are now covered, and Flatpak is no longer rejected (see "Alternatives considered").
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26, 2026-12-08 and 2026-12-14)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26, 2026-12-08, 2026-12-14 and 2026-12-15)
 
 ## Context
 
@@ -39,10 +40,38 @@ Copy HillRush's scripts, Dockerfiles and toolchain file, change the names, and f
 | Dependencies | Vendored in `third_party/`, pinned and verified on 2026-10-23: raylib 6.2, Jolt v5.6.0, ENet master `5a9c537`, Recast/Detour master `9f4ce64`. **`third_party/README.md` is the manifest:** name, version or commit, URL, SHA-256 of the source archive, licence. (HillRush's CMakeLists refers to this file, but it doesn't exist there.) |
 | How each dependency is built | **raylib:** its CMake, with unused model loaders compiled out (`SUPPORT_FILEFORMAT_OBJ/MTL/IQM/VOX/M3D=0`). **Jolt:** its CMake with ADR-002's overrides. **ENet and Recast/Detour:** source globs in our own CMake targets, as HillRush does for ENet. Recast's own CMake forces `-Werror` and `-g` and needs SDL2 for its demo. ENet master needs `HAS_OFFSETOF=1`, which HillRush's 1.3.18 target doesn't set. Exact option sets: S0's `src/CMakeLists.txt`. |
 | Linux release | AlmaLinux 8 container (gcc-toolset-13). Static libstdc++/libgcc. The build **fails** if any symbol needs glibc above 2.28 or links the system libstdc++. **The same checks apply to `kartrush-server`.** |
-| Linux packages | AppImage (appimagetool and runtime pinned by SHA-256), `.deb`, tarball with `install.sh` |
-| Windows release | MinGW-w64 posix in an Ubuntu 24.04 container. One static `KartRush.exe` needing only system DLLs; an `.rc` file adds the icon and version info; GUI subsystem. **`-Werror` in this build too** (HillRush omits it). |
+| Linux packages | AppImage (appimagetool and runtime pinned by SHA-256), `.deb`, `.rpm`, tarball with `install.sh`, Flatpak bundle (amended 2026-12-15: see "Release packages") |
+| Windows release | MinGW-w64 posix in an Ubuntu 24.04 container. One static `kartrush.exe` needing only system DLLs; an `.rc` file adds the icon and version info (`packaging/windows/kartrush.rc.in`); GUI subsystem. **`-Werror` in this build too** (HillRush omits it). |
 | Toolchain pinning | Base images pinned **by digest**; compiler versions recorded in `third_party/README.md` |
 | Licences | `THIRD-PARTY-LICENSES` is **generated from the manifest**. It covers every compiled-in sub-library: raylib's bundled GLFW, miniaudio and cgltf, and par_shapes if mesh generation is used. It also covers the AppImage runtime and what it links statically (**libfuse, LGPL-2.1**), with the runtime's version and source link. The release gate checks the manifest against `third_party/`. |
+
+### Release packages (amended 2026-12-15)
+
+The owner wants Fedora supported, and the same design as HillRush, which ships an AppImage, a `.deb`, an `.rpm`, a Flatpak and a tarball from one tested binary.
+- **`scripts/build-release.sh linux`** runs `build-linux.sh` (compile, unit tests and the glibc 2.28 check in AlmaLinux 8), then packages that one `kartrush` and `kartrush-server` five ways.
+- **`scripts/build-release.sh windows`** runs `build-windows.sh` and `test-windows.sh` (Wine), then zips the two exes. With no argument it does both. Each run ends with `dist/SHA256SUMS`.
+- **Every package tool runs in a container,** and nothing needs installing on the host but Docker.
+- **The release workflow** runs `version`, then `linux` and `windows` in parallel, then `test-linux`: `scripts/test-packages.sh IMAGE` for 9 images at once (fail-fast off). `publish` runs on a `v*` tag only, after every build and test passed: one `SHA256SUMS`, and the GitHub Release. A manual run builds and tests, and publishes nothing.
+
+| Package | For | Made by | Smoke-tested on (`test-packages.sh`) |
+|---|---|---|---|
+| `kart-rush-VER-x86_64.AppImage` | any distribution with glibc 2.28 or newer; FUSE, or `--appimage-extract-and-run` without it | appimagetool 1.9.1 and the type2 runtime 20251108, pinned by version and SHA-256, in `kartrush-release:1` (`packaging/release/Dockerfile`, AlmaLinux 8) | all 9 images (`--appimage-extract-and-run`) |
+| `kart-rush_VER_amd64.deb` | Debian 10+, Ubuntu 20.04+ and their derivatives | `dpkg-deb` in Debian 12 | Ubuntu 20.04, 22.04, 24.04, Debian 11, 12 (`apt install`) |
+| `kart-rush-VER-1.x86_64.rpm` | Fedora, RHEL/AlmaLinux/Rocky 8+; other rpm distributions likely, untested | `rpmbuild` with `packaging/linux/kartrush.spec` in `kartrush-release:1`, so it needs nothing newer than EL8's rpm 4.14 (xz payload) | Fedora 41, Fedora 45, AlmaLinux 8 (`dnf install`) |
+| `kart-rush-VER-x86_64.flatpak` | any distribution with Flatpak; the runtime, `org.freedesktop.Platform` 25.08 (as HillRush's, so the two games share it), comes from Flathub | `flatpak-builder` with `packaging/linux/io.github.kartrush.KartRush.yml` in Flathub's builder image (`flatpak-github-actions:freedesktop-25.08`, pinned by digest), run `--privileged` | in `build-release.sh`: both programs' `--version` inside the Flatpak sandbox, on the runtime |
+| `kart-rush-VER-linux-x86_64.tar.gz` | any distribution with glibc 2.28 or newer | `tar`; `install.sh` and `uninstall.sh` install for one user, in `~/.local` | all 9 images (run, `install.sh`, run, `uninstall.sh`) |
+| `kart-rush-VER-windows-x86_64.zip` | 64-bit Windows 10 and 11, portable | `zip` | the exes under Wine (`test-windows.sh`) |
+
+The 9 images are HillRush's 7 (Ubuntu 20.04, 22.04 and 24.04, Debian 11 and 12, Fedora 41, Arch) plus Fedora 45, the current release, and AlmaLinux 8, the oldest system the binaries support. Smoke means: `kartrush --version` and `kartrush-server --version` print the product and version (no window, no sound), and the installed menu entry and metainfo pass `desktop-file-validate` and `appstreamcli validate` where the image has them (AlmaLinux 8 has no `appstreamcli`). HillRush's smoke also renders frames under Xvfb; ours does not, because agents run it and the game's frames are already gated by `test-offscreen.sh`.
+
+- **Desktop integration.** The app id is `io.github.kartrush.KartRush`. `packaging/linux/` holds the menu entry and the AppStream metainfo (OARS 1.1: moderate cartoon violence), and `packaging/icons/` the app icon: an original SVG and its PNG renders, made by `scripts/make-icons.sh`, which also makes the Windows `.ico`. `build-release.sh` fails when the metainfo has no `<release>` for the version being packaged.
+- **Install paths.** The `.deb` and the `.rpm` install both programs in `/usr/bin`, not Debian's `/usr/games`, so one menu entry with `Exec=kartrush` serves every package.
+- **Dependencies.** The binaries link only glibc and libX11; GLFW and miniaudio load the rest at run time, where package tools cannot see it. So the `.deb` depends on `libgl1`, `libxrandr2`, `libxinerama1`, `libxcursor1` and `libxi6` and recommends PulseAudio or ALSA, and the `.rpm` requires the same libraries by soname (`libGL.so.1()(64bit)` and so on), which every rpm distribution provides.
+- **The menu entry declares version 1.1 of the Desktop Entry specification,** not HillRush's 1.5: it uses no newer key, and the `desktop-file-validate` of Debian 12 and Ubuntu 20.04 rejects 1.4 and 1.5. GNOME's "one window" hint is therefore `X-GNOME-SingleWindow`.
+- **The icon's SVG has its SPDX comment inside `<svg>`:** Flatpak refuses an icon whose `<svg` is not within its first 256 bytes, where shared-mime-info looks for it.
+- **The Flatpak's permissions,** as HillRush's: X11 (`--socket=x11`; Wayland and `fallback-x11` with the Wayland backend in M7), `--share=ipc`, `--socket=pulseaudio`, `--share=network` for online play, and `--device=all`, because gamepads need `/dev/input`, which `--device=dri` does not give.
+- **Why `--privileged`.** `flatpak-builder` runs each build step in a bubblewrap sandbox, which needs user namespaces that an ordinary Docker container does not get: without `--privileged`, the build stops at its first step. On the dev laptop the privileged container built the bundle on 2026-12-15, both programs printed their version in the sandbox, and the bundle installed and ran with `flatpak run`.
+- **Not done:** signed packages (only `SHA256SUMS`), a Flathub listing (it needs a manifest that builds from source, and an app id whose `io.github` owner and repository exist), and openSUSE (its users have the AppImage, the tarball and the Flatpak).
 
 ### CPU and platform scope
 
@@ -78,8 +107,8 @@ Every item has a numeric pass/fail threshold.
 | Unit and sim tests: determinism hash, **rollback equivalence with quantisation**, handling numbers | Both containers | All pass |
 | **Maths and boundary checks:** `nm -u` finds no libm or C-runtime transcendental functions in our `core`, `sim` and `bots` objects, and only ADR-002's allowlisted symbols in Jolt objects. No Jolt include outside `sim/*.cpp`, no ENet include outside `net/*.cpp`, and no Recast or Detour include outside `bots/*.cpp`. **Rule P10 (M4): bots read the world and never step it.** `scripts/check-boundaries.sh` fails when a file in `src/bots/` includes `sim/Simulation.hpp`, `sim/Step.hpp`, `sim/Phases.hpp`, `sim/world/PhysicsWorld.hpp`, `sim/match/MatchPhases.hpp` or anything under `net/` or `game/`, or when a file in `src/sim/` or `src/net/` includes anything under `bots/`. `src/game` may include `bots/BotFactory.hpp`. (ADR-001, ADR-002, ADR-006) | Build | Zero unlisted hits |
 | **Shader validation:** `glslangValidator` (glslang-tools 15.1.0) as strict `#version 330 core`, **run in the Ubuntu container**, because AlmaLinux 8 has no glslang package in any repository. Warnings count as failures, and a grep rejects `gl_FragColor`, `texture2D`, `attribute` and `varying`, which glslang lets through silently or only warns about. | Ubuntu container | Zero errors, zero warnings, zero banned tokens |
-| `build-all.sh`: every package, `SHA256SUMS`, licence manifest check | Containers | Complete |
-| `test-packages.sh`: install, run and render in distro containers | Containers | 7 distros pass |
+| `build-release.sh` (amended 2026-12-15): every package and `SHA256SUMS`, from binaries that passed their tests; the Flatpak's programs run in its sandbox. The licence-manifest check and a generated `THIRD-PARTY-LICENSES` are still to come. | Containers | Complete |
+| `test-packages.sh` (amended 2026-12-15): each Linux package installed in clean distribution containers; `kartrush --version` and `kartrush-server --version` print the product and version; the installed menu entry and metainfo pass `desktop-file-validate` and `appstreamcli validate` where the container has them. No window and no sound. | Containers | 9 distributions pass |
 | `test-windows.sh`: Wine tests, a scripted session, **a save under a non-ASCII `--data-dir`** | Container | Pass |
 | **`test-server.sh`:** `kartrush-server` plays a full bot match in a minimal container with no X11 or GL | Container | Match completes; symbol checks pass |
 | **`test-netem.sh`:** runs in Docker with `--cap-add NET_ADMIN`; the host needs the `sch_netem` module.<br>• **Profiles are round-trip times:** 150 ± 20 ms with 2% loss, and 250 ms. netem delays only outgoing packets, so each side's egress gets half the round trip.<br>• `tc` must run as **root** inside the container (S0: a non-root user gets no capabilities, even with `NET_ADMIN`). The script configures as root, then drops privileges for the game processes.<br>• Headless bot clients play against `kartrush-server`. | Container | Confirmed events agree across clients. Correction rate, false wreck rate and worst-case bandwidth are within ADR-004's budgets. |
@@ -182,6 +211,7 @@ S0 also proves two things the gates assume:
 
 ### Flatpak
 - **Rejected for v1, as in HillRush:** needs Flathub build infrastructure and a runtime of several hundred MB.
+- **Amended on 2026-12-15:** shipped after all, as a bundle attached to each GitHub Release, because the owner wants Fedora (where Flatpak is the default way to get applications) covered. `build-release.sh` builds it in Flathub's builder image from the same tested binaries, so no Flathub infrastructure is needed, and the shared runtime is downloaded once per machine, not per application. A Flathub listing remains a later decision.
 
 ### Steam / Steamworks
 - **Out of scope for v1.** Steam Networking could become a second transport behind the transport interface.
