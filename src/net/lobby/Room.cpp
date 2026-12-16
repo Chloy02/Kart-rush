@@ -442,7 +442,13 @@ void Room::runMatch(int64_t nowUs)
     if (!endUs_ && match_->tick() >= start_.matchTicks) {
         endUs_ = nowUs;
     }
-    if (endUs_ && nowUs - *endUs_ >= int64_t{cfg_.resultsSeconds} * kUsPerSecond) {
+    // M7 (M5 review M10): a dedicated server whose match has no human left in it (each has gone, or sat it out for a
+    // bot) ends it now, so the newcomers waiting in the lobby need not wait out the bots. A listen host's host plays.
+    bool humanLeft = false;
+    for (std::size_t seat = 0; seat < matchPeers_.size(); ++seat) {
+        humanLeft = humanLeft || (matchPeers_[seat] && (botSeats_ & bit(seat)) == 0 && connOf(*matchPeers_[seat]));
+    }
+    if ((cfg_.dedicated && !humanLeft) || (endUs_ && nowUs - *endUs_ >= int64_t{cfg_.resultsSeconds} * kUsPerSecond)) {
         finishMatch();
     }
 }

@@ -43,6 +43,11 @@ SPDX-License-Identifier: CC0-1.0
     <binary>kartrush-server</binary>
   </provides>
   <releases>
+    <release version="1.0.0" date="2026-12-16">
+      <description>
+        <p>The first stable release: a dedicated server hardened for public play, steadier bots on Sky Docks, and a settings file the game cannot read is never written over.</p>
+      </description>
+    </release>
     <release version="0.7.0" date="2026-12-16">
       <description>
         <p>All of v1's content: two new arenas, four new weapons, music and a new mixer, menus, settings with key rebinding, and a garage with levels.</p>

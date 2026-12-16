@@ -356,7 +356,9 @@ void App::setScreen(std::unique_ptr<Screen> next)
 void App::loadPlayerFiles()
 {
     if (const std::filesystem::path dir = core::userConfigDir(); !dir.empty()) {
-        settings_ = loadSettings(dir / kSettingsFile);
+        SettingsLoad loaded = loadSettings(dir / kSettingsFile);
+        settings_ = std::move(loaded.settings);
+        settingsWritable_ = loaded.writable;
     }
     const std::filesystem::path dir = core::userDataDir();
     if (dir.empty()) {
@@ -385,6 +387,10 @@ void App::saveProfile()
 
 void App::saveSettings()
 {
+    if (!settingsWritable_) { // M7: changed in memory, never written over a file that could not be read
+        KR_LOG_WARN("the settings file could not be read: not saving over it");
+        return;
+    }
     if (const std::filesystem::path dir = core::userConfigDir(); !dir.empty()) {
         (void)game::saveSettings(dir / kSettingsFile, settings_); // it logs a failure
     }

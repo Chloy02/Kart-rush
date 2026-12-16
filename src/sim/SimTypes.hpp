@@ -26,7 +26,7 @@ struct InputCmd {
     int8_t steer = 0;    // [-127, 127], S1's sign convention
     int8_t throttle = 0; // [-127, 127]; below 0 brakes, then reverses
     uint8_t buttons = 0; // kFireHeld | kFirePressed | kFireReleased
-    uint8_t charge = 0;  // ticks held, saturating at 255; meaningful only with kFireReleased
+    uint8_t charge = 0;  // ticks held, saturating at 255, with kFireReleased; on the wire, but the sim ignores it (M7)
     friend bool operator==(const InputCmd&, const InputCmd&) = default;
 };
 static_assert(sizeof(InputCmd) == 4 && std::is_trivially_copyable_v<InputCmd>);

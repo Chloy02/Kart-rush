@@ -3,8 +3,8 @@
 #
 # Flatpak manifest. scripts/build-release.sh copies it next to a files/ folder
 # that holds the binaries it already built and tested, the menu entry, the
-# metainfo, the icons and the licences. A Flathub submission would build from
-# source instead (ADR-005).
+# metainfo, the icons, the licences and THIRD-PARTY-LICENSES.txt. A Flathub
+# submission would build from source instead (ADR-005).
 id: io.github.kartrush.KartRush
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
@@ -34,7 +34,7 @@ modules:
       - install -Dm644 -t /app/share/icons/hicolor/scalable/apps icons/io.github.kartrush.KartRush.svg
       - for size in 32 48 64 128 256 512; do install -Dm644 icons/$size.png /app/share/icons/hicolor/${size}x${size}/apps/io.github.kartrush.KartRush.png;
         done
-      - mkdir -p /app/share/licenses/io.github.kartrush.KartRush && cp -r COPYING LICENSES /app/share/licenses/io.github.kartrush.KartRush/
+      - mkdir -p /app/share/licenses/io.github.kartrush.KartRush && cp -r COPYING LICENSES THIRD-PARTY-LICENSES.txt /app/share/licenses/io.github.kartrush.KartRush/
     sources:
       - type: dir
         path: files

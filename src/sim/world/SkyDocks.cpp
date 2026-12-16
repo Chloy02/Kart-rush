@@ -3,10 +3,10 @@
 //
 // Sky Docks (M6 D8), drawn for this project, traced from nothing: a railed 30 m hub with a block in its middle, and
 // four 20 x 24 m docks with open edges, each joined to the hub by a railed 10 m bridge (M6 FX4: 6 m before), all at y
-// 0 over a void. Two pads throw a kart from the north dock to the east one and from the south dock to the west one; a
-// teleporter at the far end of the west dock exits on the east dock, and the other way round. Everything is a box: the
-// decks, the rails, and the plinths and cargo blocks that the deck props stand on (D9). Two-fold symmetric about the
-// vertical through the origin; 34 bodies.
+// 0 over a void; a dock's near edge is railed either side of its bridge (M7), the rest open. Two pads throw a kart from
+// the north dock to the east one and from the south dock to the west one; a teleporter at the far end of the west dock
+// exits on the east dock, and the other way round. Everything is a box: the decks, the rails, and the plinths and cargo
+// blocks that the deck props stand on (D9). Two-fold symmetric about the vertical through the origin; 42 bodies.
 #include "sim/world/SkyDocks.hpp"
 
 #include "core/FpEnv.hpp"
@@ -78,6 +78,7 @@ void addParts(ArenaDef& a)
     // The hub's rails run from the bridges' rails to the corners, just inside the hub's edge.
     const float hubRailX0 = kBridgeHalfWidth - kRailThick;
     const float hubRailMid = 0.5f * (hubRailX0 + kHubHalf), hubRailHalf = 0.5f * (kHubHalf - hubRailX0);
+    const float dockRailMid = 0.5f * (hubRailX0 + kDockHalfWidth), dockRailHalf = 0.5f * (kDockHalfWidth - hubRailX0);
 
     a.parts.emplace_back(BoxPart{{0.0f, deckY, 0.0f}, {kHubHalf, halfDeck, kHubHalf}});
     a.parts.emplace_back(BoxPart{{0.0f, plinthY, 0.0f}, {2.0f, plinthY, 2.0f}}); // the hub's block
@@ -92,6 +93,10 @@ void addParts(ArenaDef& a)
         for (const float side : {-1.0f, 1.0f}) {
             a.parts.emplace_back(
                 boxOn(d, {side * hubRailMid, railY, kHubHalf - halfRail}, {hubRailHalf, railY, halfRail}));
+            // M7: the dock's near edge beside the bridge, railed from the bridge's rail to the corner. Open, it left a
+            // 5 m strip by the mouth, void on the hub side, where bots turning for the mouth were stranded.
+            a.parts.emplace_back(
+                boxOn(d, {side * dockRailMid, railY, kDockNear + halfRail}, {dockRailHalf, railY, halfRail}));
         }
         a.parts.emplace_back(boxOn(d, {13.75f, plinthY, 13.75f}, {0.75f, plinthY, 0.75f}));   // a hub corner's lamp
         a.parts.emplace_back(boxOn(d, {cargoX(d), plinthY, kCargoZ}, {1.0f, plinthY, 1.5f})); // the dock's cargo

@@ -135,7 +135,7 @@ const std::array<NewArena, 2>& newArenas()
 {
     static const std::array<NewArena, 2> arenas{{
         {"Lava Isle", sim::lavaIsle(), 0x8734c5a11754a0fe}, // FX4: the ramps widened from 6 m to 9 m
-        {"Sky Docks", sim::skyDocks(), 0x7210aae241a9fd4e}, // FX6: the pads moved 1.5 m clear of the bridge mouths
+        {"Sky Docks", sim::skyDocks(), 0xbbf1e235a1846651}, // M7: rails on the docks' near edges beside the bridges
     }};
     return arenas;
 }

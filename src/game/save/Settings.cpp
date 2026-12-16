@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <raylib.h>
+#include <utility>
 
 namespace kr::game {
 
@@ -198,22 +199,24 @@ std::string sanitizeName(std::string_view raw)
     return name.empty() ? Settings{}.name : std::string(name);
 }
 
-Settings loadSettings(const std::filesystem::path& file)
+SettingsLoad loadSettings(const std::filesystem::path& file)
 {
     const std::optional<std::string> text = kv::readFile(file);
     if (!text) {
         std::error_code error;
-        if (std::filesystem::exists(file, error)) { // a missing file is just the first run
-            KR_LOG_WARN("%s cannot be read; using the default settings", kv::shown(file).c_str());
+        if (std::filesystem::exists(file, error) || error) { // there, but unreadable: never saved over (M7)
+            KR_LOG_WARN("%s cannot be read; using the default settings, and not saving over it",
+                        kv::shown(file).c_str());
+            return {.settings = {}, .writable = false};
         }
-        return {};
+        return {}; // a missing file is just the first run
     }
     std::vector<std::string> problems;
     Settings s = parseSettings(*text, &problems);
     for (const std::string& p : problems) {
         KR_LOG_WARN("%s, %s", kv::shown(file).c_str(), p.c_str());
     }
-    return s;
+    return {.settings = std::move(s)};
 }
 
 bool saveSettings(const std::filesystem::path& file, const Settings& s)

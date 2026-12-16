@@ -14,8 +14,9 @@
 // taken by a bot (an idle one with bots off), so the match always starts; its late Hello gets Reject{MatchFull}, and it
 // sits that match out in the lobby. ReturnToLobby comes resultsSeconds after the match's end. LobbyState goes out at
 // most every 100 ms, the newest state, so no member's messages make the room send more (review M1). A newcomer during a
-// match waits in the lobby, and a leaver's seat idles (M1's contract item 7). A dedicated server rotates arenaRotation,
-// one per match; seeds are firstSeed, firstSeed + 1, ... per match.
+// match waits in the lobby, and a leaver's seat idles (M1's contract item 7), but a dedicated server ends a match with
+// no human left in it at once, results and all (M7). A dedicated server rotates arenaRotation, one per match; seeds are
+// firstSeed, firstSeed + 1, ... per match.
 //
 // The trust boundary (D10): a peer that has not joined within joinDeadlineSeconds is disconnected; one that sends more
 // than malformedKickThreshold malformed packets gets Reject{Kicked} and is disconnected. Join is checked for its

@@ -49,4 +49,5 @@ cp -a %{kr_tree}/. %{buildroot}/
 %{_datadir}/applications/io.github.kartrush.KartRush.desktop
 %{_datadir}/metainfo/io.github.kartrush.KartRush.metainfo.xml
 %{_datadir}/icons/hicolor/*/apps/io.github.kartrush.KartRush.*
-%{_datadir}/doc/kart-rush
+%doc %{_datadir}/doc/kart-rush
+%license %{_datadir}/licenses/kart-rush

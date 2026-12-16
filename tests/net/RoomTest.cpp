@@ -661,6 +661,38 @@ TEST_CASE("a whole match: a leaver's seat runs on, ReturnToLobby 13 s after the 
     CHECK(a.starts[1].arenaId == cfg.arenaRotation[1]);
 }
 
+TEST_CASE("M7 (M5 review M10): a dedicated server ends its match when the last human in it leaves; a newcomer plays")
+{
+    RoomConfig cfg;
+    cfg.settings.matchSeconds = 600;
+    RoomRig rig(cfg);
+    Peer& a = rig.join("a");
+    Peer& b = rig.join("b");
+    a.ready();
+    b.ready();
+    rig.pump();
+    REQUIRE(rig.room->phase() == RoomPhase::Match);
+    a.send(helloMsg());
+    b.send(helloMsg());
+    rig.run(kSecond);
+    REQUIRE(rig.room->match()->started());
+    Peer& c = rig.join("c"); // a newcomer waits in the lobby
+    REQUIRE(c.lobby.has_value());
+    a.end->disconnect(0);
+    rig.run(kSecond);
+    CHECK(rig.room->phase() == RoomPhase::Match); // b still plays
+    b.end->disconnect(0);
+    rig.pump();
+    rig.pump();
+    CHECK(rig.room->phase() == RoomPhase::Lobby);
+    CHECK(rig.room->match() == nullptr);
+    CHECK(rig.room->report().matches == 1);
+    c.ready(); // the only human, ready: the next match starts at once
+    rig.pump();
+    rig.pump();
+    CHECK(c.starts.size() == 1);
+}
+
 TEST_CASE("with once, the room closes at its first match's ReturnToLobby and starts no other")
 {
     RoomConfig cfg;

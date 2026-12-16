@@ -224,7 +224,7 @@ TEST_CASE("the name in the file goes through sanitizeName")
 TEST_CASE("loadSettings gives the defaults for a missing file")
 {
     const TempDir dir;
-    checkSame(loadSettings(dir.root() / "settings.cfg"), Settings{});
+    checkSame(loadSettings(dir.root() / "settings.cfg").settings, Settings{});
 }
 
 TEST_CASE("saveSettings writes a file that loadSettings reads back, making its directory")
@@ -232,7 +232,7 @@ TEST_CASE("saveSettings writes a file that loadSettings reads back, making its d
     const TempDir dir;
     const fs::path file = dir.root() / "config" / "kartrush" / "settings.cfg";
     REQUIRE(saveSettings(file, changed()));
-    checkSame(loadSettings(file), changed());
+    checkSame(loadSettings(file).settings, changed());
     std::ifstream in(file, std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     CHECK(text == serializeSettings(changed()));
@@ -244,6 +244,25 @@ TEST_CASE("saveSettings reports a file it cannot write")
     const fs::path blocker = dir.root() / "not-a-directory";
     std::ofstream(blocker) << "x";
     CHECK_FALSE(saveSettings(blocker / "settings.cfg", Settings{}));
+}
+
+TEST_CASE("M7: a settings file that cannot be read gives the defaults and is not writable; a missing or good one is")
+{
+    const TempDir dir;
+    const fs::path file = dir.root() / "settings.cfg";
+    CHECK(loadSettings(file).writable); // missing: the first run
+    REQUIRE(saveSettings(file, changed()));
+    CHECK(loadSettings(file).writable);
+    fs::permissions(file, fs::perms::none);
+    if (std::ifstream(file).is_open()) { // root, or Windows: mode 000 still reads
+        MESSAGE("skipped: this user can read a mode-000 file");
+        return;
+    }
+    const auto loaded = loadSettings(file);
+    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
+    CHECK_FALSE(loaded.writable);
+    checkSame(loaded.settings, Settings{});
+    checkSame(loadSettings(file).settings, changed()); // the file itself was left alone
 }
 
 } // TEST_SUITE("game/settings")

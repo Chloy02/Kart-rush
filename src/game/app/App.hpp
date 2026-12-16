@@ -81,7 +81,7 @@ class App {
     // profile() into profile.sav, unless the file loaded was from a newer version (LoadResult::writable) or there is no
     // data directory. Inside App, the free function of that name is game::saveProfile.
     void saveProfile();
-    // settings() into settings.cfg, unless there is no config directory.
+    // settings() into settings.cfg, unless there is no config directory or the file there could not be read (M7).
     void saveSettings();
     // settings() to the options (withSettings: the next renderer's scale, and the name), the window (fullscreen and
     // vsync, each only when its setting changed), the mixer's buses and the key bindings.
@@ -115,6 +115,7 @@ class App {
     Profile profile_;
     LoadStatus profileStatus_ = LoadStatus::Fresh; // reported in the summary, with the xp loaded (the save pair)
     bool profileWritable_ = true;
+    bool settingsWritable_ = true; // SettingsLoad::writable
     uint32_t startXp_ = 0;
 
     // The windowed geometry to go back to, and the settling that GNOME needs (syncWindowSize).

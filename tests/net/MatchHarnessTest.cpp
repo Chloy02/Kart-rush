@@ -188,6 +188,7 @@ TEST_CASE("two clients play at 150 +- 20 ms with 2% loss: the match completes, a
     CHECK(r.upKbpsPeak > 5);
     CHECK(r.corrections > 0);
     CHECK(r.replayTicksP95 > 0);
+    CHECK(r.correctionMaxMs > 0.0); // M7 Task 4: the pumps that replayed were timed
 
     // Both seats were played: occupied, driven, and away from their own spawns. A kart that was never driven, or was
     // placed on the wrong spawn, fails one of these (a raw distance check alone passes both).
@@ -878,8 +879,9 @@ TEST_CASE("a loopback run's JSON keeps exactly its old keys, in order; an ENet r
     r.wreckShowDelayP95Ticks = 14;
     r.snapshotDelivery = 0.9812;
     r.relayLossRate = 0.0199;
+    r.correctionMaxMs = 1.25;
     for (const std::string& key : splitKeys("network shown_wrecks tentative_wrecks_dropped wreck_show_delay_p95_ticks "
-                                            "snapshot_delivery relay_loss_rate")) {
+                                            "snapshot_delivery relay_loss_rate correction_max_ms")) {
         enet.push_back(key);
     }
     enet.insert(enet.end(), m1.end() - 2, m1.end());
@@ -891,6 +893,7 @@ TEST_CASE("a loopback run's JSON keeps exactly its old keys, in order; an ENet r
     CHECK(jsonValue(json, "wreck_show_delay_p95_ticks") == "14.0");
     CHECK(jsonValue(json, "snapshot_delivery") == "0.9812");
     CHECK(jsonValue(json, "relay_loss_rate") == "0.0199");
+    CHECK(jsonValue(json, "correction_max_ms") == "1.250");
 }
 
 TEST_CASE("bot clients (D17): one warm-up request, then each client's bot is made at its first input, for its seat "

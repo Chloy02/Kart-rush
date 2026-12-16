@@ -5,8 +5,8 @@ Accepted on 2026-12-14, when R1's real-GPU run passed (results below).
 - **Render spike R1's build and off-screen checks passed** on 2026-10-26 (results below).
 - **R1's real-GPU run and the GNOME 46 fullscreen check passed on 2026-12-14**, with the owner present. Both paths were fullscreen at the panel's native 1920 × 1080, with 0 GL errors and the owner confirming the fullscreen and the return to the desktop.
 - **Amended on 2026-11-26** (M2 close). D2, D8, D12, D21 and D22 are decisions of the [M2 plan](../superpowers/plans/2026-11-24-m2-first-playable.md):
-  - **The GNOME 50 fullscreen check leaves R1.** It moves to M7's manual pre-release checks (D22), because M2 ships X11 only and GNOME 50 keeps XWayland.
-  - **Native Wayland is not part of M2** (D2). If R1's native-Wayland run passes, ADR-005's dual-backend build becomes M7 work.
+  - **The GNOME 50 fullscreen check leaves R1.** It moves to M7's manual pre-release checks (D22), and at the M7 close (2026-12-16) on to v1.1 (R-M7-1), because M2 ships X11 only and GNOME 50 keeps XWayland.
+  - **Native Wayland is not part of M2** (D2). If R1's native-Wayland run passes, ADR-005's dual-backend build becomes M7 work; at the M7 close (2026-12-16) it moved to v1.1 (R-M7-1).
   - **Instanced draws and particles move to M3** (D8). M2 builds the shadow map, the lit materials, the merged static meshes and the post pass (components 1, 2, 3 and 6 below). It draws 8 karts one by one.
   - **A new convention:** raylib is included only from `.cpp` files (see Conventions).
   - **M2's exit numbers** go in the table under "R1 results so far" below.
@@ -20,6 +20,7 @@ Accepted on 2026-12-14, when R1's real-GPU run passed (results below).
   - **Our own mixer is built** (D18) and replaces M3's interim sound path. See "Audio: our own mixer".
   - **Rule P3, amended** (D18): the game's only other threads are `MatchServerThread`'s and the audio device's. The audio device's thread runs only `Mixer::render`, through raylib's stream callback, and reaches the main thread only through `Mixer`'s single-producer, single-consumer command queue. `check-boundaries.sh`'s no-thread gate is unchanged, because raylib, not our code, creates that thread.
   - Since the owner's decision of 2026-12-16, M2's and M3's exit checks (the table under "R1 results so far") are replaced by one combined hands-on check after M6; the frame budget on a real GPU in the busiest arena stays M7's release gate (ADR-005's render benchmark).
+- **Amended on 2026-12-16** (M7 close), by the [M7 plan](../superpowers/plans/2026-12-16-m7-release.md)'s Task 4: **the release's render benchmark is `scripts/bench-render.sh`,** under D21's conditions, in the table under "R1 results so far". It is the owner's run.
 
 ## Date
 2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26, 2026-12-08 and 2026-12-16)
@@ -189,6 +190,7 @@ Every build and correctness item passed. Evidence: `spikes/r1/logs/`.
 | R1's real-GPU run (the spike) | **PASSED 2026-12-14** on the Iris Xe (Mesa 25.2.8), at 1920 × 1080 with render scale 1.0, on AC. Medians of three runs: XWayland 4.39 ms frame p95 and 3.75 ms GPU p95; native Wayland 3.33 and 3.26 ms. None was refresh-limited, every run had 0 GL errors, and `gpu_ms.ui` was about 0.04 ms (a real reading). Caveat: the power profile was `performance`, not D21's `balanced`. With about 3× headroom the verdict stands. D12's default scale stays 1.0. The results are in `~/.cache/kartrush-sdd/r1/real-20261214-155918`. |
 | M2's exit check (the game: `kartrush --fullscreen --no-vsync --autodrive --seconds 25 --render-scale S --frame-report FILE`, three runs; pass: the medians of the frame p95 and the GPU p95 are both ≤ 13 ms) | Replaced by one combined hands-on check after M6, by the owner's decision (2026-12-16) |
 | M3's exit check (the same command with `--armed-karts`, so the frames include combat; three runs, the same pass rule) | Replaced by one combined hands-on check after M6, by the owner's decision (2026-12-16) |
+| M7's release benchmark (spec §9.2: `KR_ALLOW_WINDOW=1 scripts/bench-render.sh`, about 5 minutes hands-off: a release build, then three practice matches of 90 s on Sky Docks, the busiest arena (59 draw calls at a spawn, against 51 and 44), the player and 7 normal bots in v1's combat, fullscreen at the monitor's mode with `--no-vsync` and a render scale of 1.0; the player holds its spawn and taps fire, so the bots fight in view. Pass: the medians over the runs of the frame p95 and the GPU p95 are both ≤ 13 ms, and every run has GPU timings, no GL error, fullscreen, a 1080-row scene and a render scale of 1.0. Each run prints the power profile and the AC state it saw, for D21) | not run for v1.0, by the owner's decision (2026-12-16); the last real-GPU measurement is R1's (2026-12-14, Iris Xe, 1920 × 1080 fullscreen: median p95 4.39 ms per frame and 3.75 ms on the GPU, against 13 ms), before M6's arenas; `scripts/bench-render.sh` measures the busiest arena for a later release |
 
 - The game's defaults are a render scale of 1.0 and a 2048² shadow map with 4-tap PCF (D12).
 - If a run misses the budget, the fallbacks below apply in order: first a default scale of 0.75, then a 1024² shadow map.

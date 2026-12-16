@@ -9,6 +9,7 @@
 - **M1 measured it (2026-11-24):** on a flat link at 120 ms the bot-guess count is 0 at every fire cadence; at 150 ± 20 ms with 2% loss the rate is bursty, 0.03% to 0.88% across seeds 1–3, and about 0.34% on average (see Timing and difficulty).
 - **Amended on 2026-12-14** (M4 close): the bots are built, for Proving Grounds and M3's four weapons. "M4 as built" below records the values, the changes Task 6's tuning made to the M4 plan, and the measured gates. Two values above change: easy's added reaction is 750 ms, not 200 ms, and the graph's two tables take about 1.5 MB at the 512-node cap, not 0.5 MB.
 - **Amended on 2026-12-16** (M6 close): the bots play Lava Isle and Sky Docks and use the four new weapons. "M6 as built" below records the values. Two rules above change: the danger zones (rule 2) are boxes marked after the erosion, not polygons before the build, and **off-mesh links (rule 4) are cut to v1.1:** bots avoid jump pads and teleporters, and both new arenas are connected on the ground.
+- **Amended on 2026-12-16** (M7 close): Sky Docks' docks are railed beside each bridge, and near lethal ground a bot's pursuit point slides past a close aim. Ruling R-M6-6 stays for v1.0: Sky Docks' bot soak is reported, not gated. See "M7 as built".
 
 ## Date
 2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-03, 2026-12-14 and 2026-12-16)
@@ -275,6 +276,30 @@ D-numbers are the [M6 plan](../superpowers/plans/2026-12-15-m6-content.md)'s; FX
 - **`bots/arena-bots`** (Task 9, FX1, FX3): 30 s runs of 8 bots on each new arena, for quick checks of deaths by environment and stuck time.
 - **`check-all.sh`'s `soak` step** runs the normal bot soak on Lava Isle and on Sky Docks at seeds 1, 2 and 3, with R-M4-2's rule (a level fails at 2 misses of 3). Besides M4's budgets, each run must use all 8 weapons and name its arena. Proving Grounds' 9 soaks now play v1's rules (all 8 weapons from the boxes), since `--sim-match --combat` does.
 - **Measured** (normal bots, 180 s, v1 rules, seeds 1–3): Lava Isle passes at 3 of 3 seeds (stuck 3.98/4.47/4.02 s, no environment deaths); Sky Docks is reported, not gated (ruling R-M6-6): stuck 5.50/4.32/4.33 s and no environment deaths, but loiter 16.45/24.25/13.70 s against 15, from a navmesh node that flickers at the bridge mouths, M7's first item. FX6's brain changes on the new arenas only (a turn's headway resets the watchdog, the leave point lies ahead of the kart, a 2.5 s backstop picks the clear arc that ends farthest out, no escapes while frozen or stunned, a 7 s loiter watchdog) took Lava Isle from 0 to 3 passing seeds. Proving Grounds' nine soaks are byte-identical to M4's code path at every step.
+
+### M7 as built (2026-12-16)
+
+Task 1 and its fix-up T1b are the [M7 plan](../superpowers/plans/2026-12-16-m7-release.md)'s, approved by its coordinator under the owner's delegation; the owner can overrule them. **What M7 covers:** Sky Docks' loiter and stuck runs at the bridge mouths, which M6 left reported, not gated (R-M6-6). Proving Grounds' 9 bot soaks are byte-identical before and after.
+
+**The diagnosis (Task 1; no change kept in its 90-minute box).**
+- A held aim dropped at a blocked bridge-mouth corner falls back to the doorway's midpoint, behind the kart.
+- **The main stuck cause:** the 5 m strip of dock beside each bridge mouth, with the void on the hub side. There a three-point turn's legs are cut short by the 1.5 m keep-away from lethal ground, to 1 to 7 ticks, against the bots' 12-tick input delay.
+
+**The rails (T1b; a level-design lever, as FX3's).** 8 rails, 5.25 × 0.8 × 0.25 m, on the docks' near edges either side of each bridge, from the bridge's rail to the dock's corner. A rail is not a cliff to the ground map (FX3's `groundTop`), so the strip becomes a railed corner. Sky Docks' `NavGraph::digest()` is re-pinned in `NavGraphTest`: `0xbbf1e235a1846651` (M6: `0x7210aae241a9fd4e`).
+
+**The slide (T1b, `BotDrive`).** With a ground map, an aim nearer than `kReverseRange` (8 m) is passed by along the route (the leg from the aim to the next point), as the lookahead already did, but by at least 8 m from the kart. So a doorway's midpoint inside the turning circle never asks for a three-point turn by the void. Without a ground map (Proving Grounds) the pursuit point is M4's.
+
+**Measured** (normal bots, 180 s, v1 rules).
+- **The gate's seeds 1–3:** Lava Isle passes at 3 of 3; Sky Docks still at 1 of 3 (seed 2 stuck 5.18 s, seed 3 loiter 15.35 s).
+- **Over 10 seeds:** Sky Docks passes at 4 of 10, and its misses shrank to at most 5.68 s stuck and 16.0 s loiter (before: 6.63 s and 24.25 s). Lava Isle passes at 9 of 10 (7 of 10 before the slide).
+
+**Ruling R-M6-6 stays for v1.0** (the coordinator, 2026-12-16, after six rounds with diminishing returns). Sky Docks' soak is reported, not gated, and v1.0 ships with the known issue that on Sky Docks bots occasionally take 5 to 6 s to turn round on a bridge or by the hub's centre block. That misses spec §9.4's "no bot stuck for more than 5 s" on Sky Docks by under 1 s; the owner decides before the tag. The causes left: slow three-point turns on the railed bridges, the hub's centre block, head-on jams on the bridges, and the south dock's cargo pocket.
+
+**The next levers (v1.1):**
+- limit three-point turns to places with lethal ground in reach;
+- lane discipline on the bridges;
+- the hub's centre block;
+- check `escape`, which may curve only when a straight way of at least 4 m exists (a lead from Task 1's traces).
 
 ## Alternatives considered
 

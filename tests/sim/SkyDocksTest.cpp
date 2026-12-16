@@ -199,7 +199,7 @@ TEST_CASE("Sky Docks is two-fold symmetric: spawns, loot points, parts, features
 }
 
 TEST_CASE("the bridges are the ground route: every spawn and loot point is on a deck, a kart driven from each dock "
-          "across its bridge reaches the hub, and one driven beside the bridge falls")
+          "across its bridge reaches the hub, and one driven beside the bridge stops at the dock's rail (M7)")
 {
     const ArenaDef a = skyDocks();
     for (const SpawnPoint& s : a.spawns) {
@@ -216,10 +216,11 @@ TEST_CASE("the bridges are the ground route: every spawn and loot point is on a 
         const Drive across = driveFrom(d, {0.0f, 0.0f, 33.0f}, kPi, 240);
         CHECK(across.reachedHub);
         CHECK(across.lowestY > ride() - 0.3f);
-        // 1.5 m to the side of the bridge (FX4: 5 m half width) and its rails: off the dock's near end, into the void.
+        // 1.5 m to the side of the bridge (FX4: 5 m half width) and its rails: the rail on the dock's near end (M7)
+        // stops it, on the dock.
         const Drive beside = driveFrom(d, {-(sky::kBridgeHalfWidth + 1.5f), 0.0f, 33.0f}, kPi, 240);
         CHECK_FALSE(beside.reachedHub);
-        CHECK(beside.lowestY <= -5.0f);
+        CHECK(beside.lowestY > ride() - 0.3f);
     }
 }
 

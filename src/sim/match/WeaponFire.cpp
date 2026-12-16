@@ -8,8 +8,10 @@
 #include "sim/match/Weapons.hpp"
 #include "sim/world/EntityCollision.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 
 namespace kr::sim {
 
@@ -22,6 +24,17 @@ void fireWeapons(const StepContext& ctx, WorldState& w, std::span<const InputCmd
     }
     for (std::size_t seat = 0; seat < w.karts.size(); ++seat) {
         KartState& k = w.karts[seat];
+        // M7: a Boomer's charge is the sim's own count of the ticks fire has been held, in k.charge, never the one an
+        // input claims: a press starts it at 1, each held tick adds one (to 255), anything else clears it. It counts
+        // through a cooldown or a freeze, as the player's hold does; any other kart's stays 0.
+        const uint16_t heldTicks = k.charge;
+        const uint8_t buttons = inputs[seat].buttons;
+        k.charge = 0;
+        if (takesPartInEntityPhase(k) && k.weapon == static_cast<uint8_t>(WeaponKind::Boomer)) {
+            k.charge = (buttons & kFirePressed) != 0 ? 1
+                       : (buttons & kFireHeld) != 0  ? static_cast<uint16_t>(std::min(heldTicks + 1, 255))
+                                                     : 0;
+        }
         // A wrecked kart neither fires nor has its weapon touched (the wreck itself clears it, Task 6). Nor does a
         // frozen one (M6 D13): no press, and a running Stinger pauses while its cooldown still counts.
         if (!takesPartInEntityPhase(k) || k.weapon == static_cast<uint8_t>(WeaponKind::None) || frozen(k)) {
@@ -64,11 +77,11 @@ void fireWeapons(const StepContext& ctx, WorldState& w, std::span<const InputCmd
             }
             break;
         case WeaponKind::Boomer:
-            // Fired on the release, with the ticks held (M6 D12); a release with no charge is nothing.
-            if ((inputs[seat].buttons & kFireReleased) != 0 && inputs[seat].charge >= 1) {
+            // Fired on the release, with the ticks held (M6 D12); a release with no hold before it is nothing.
+            if ((buttons & kFireReleased) != 0 && heldTicks >= 1) {
                 --k.ammo;
                 k.weaponCooldown = def.cooldownTicks;
-                fireShell(w, s, inputs[seat].charge, events);
+                fireShell(w, s, static_cast<uint8_t>(heldTicks), events);
             }
             break;
         case WeaponKind::SpikeRing:

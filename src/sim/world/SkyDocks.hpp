@@ -21,7 +21,7 @@ inline constexpr float kDockNear = 25.0f, kDockFar = 49.0f; // a dock's ends alo
 inline constexpr float kDockHalfWidth = 10.0f;              // 20 m across
 inline constexpr float kBridgeHalfWidth = 5.0f;             // 10 m wide (FX4: 6 m before), hub to dock
 inline constexpr float kDeckThick = 1.0f;
-inline constexpr float kRailHeight = 0.8f, kRailThick = 0.25f; // the bridges' rails, and the hub's between bridges
+inline constexpr float kRailHeight = 0.8f, kRailThick = 0.25f; // the bridges' rails, the hub's and docks' beside them
 // The void: a hazard box under everything, so a kart that leaves a deck is wrecked about 1.6 s later, inside M3's
 // 3 s credit window (D8).
 inline constexpr float kVoidTop = -12.0f, kVoidBottom = -200.0f, kVoidHalf = 150.0f;

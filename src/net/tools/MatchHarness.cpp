@@ -102,6 +102,7 @@ struct ClientRun {
     std::vector<uint32_t> replayLengths;
     uint32_t replayPass = 0, replayCount = 0;
     uint64_t replayPump = 0;
+    double correctionMaxMs = 0; // the longest pump that replayed (MatchRunReport::correctionMaxMs)
 
     void noteTick(const TickLogEntry& entry)
     {
@@ -357,7 +358,13 @@ class MatchRig {
             if (c->relay) {
                 c->relay->pump(clock_.nowUs());
             }
+            const uint32_t replayedBefore = c->client->stats().replayedTicks;
+            const auto start = std::chrono::steady_clock::now();
             c->client->pump();
+            if (c->client->stats().replayedTicks != replayedBefore) {
+                const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
+                c->correctionMaxMs = std::max(c->correctionMaxMs, took.count());
+            }
             if (c->relay) {
                 c->relay->pump(clock_.nowUs());
             }
@@ -429,6 +436,7 @@ class MatchRig {
             for (const uint32_t length : c->replayLengths) {
                 replayLengths.push_back(static_cast<float>(length));
             }
+            r.correctionMaxMs = std::max(r.correctionMaxMs, c->correctionMaxMs);
             const uint32_t jumps = seat < sim::kMaxKarts ? client.smoother().visibleJumps(seat) : 0;
             mostJumps = std::max(mostJumps, jumps);
 
@@ -959,6 +967,7 @@ std::string MatchRunReport::toJson() const
         j.fixed("wreck_show_delay_p95_ticks", wreckShowDelayP95Ticks, 1);
         j.fixed("snapshot_delivery", snapshotDelivery, 4);
         j.fixed("relay_loss_rate", relayLossRate, 4);
+        j.fixed("correction_max_ms", correctionMaxMs, 3);
     }
     j.boolean("budgets_ok", budgetsOk());
     j.boolean("provisional_targets_met", provisionalTargetsMet());

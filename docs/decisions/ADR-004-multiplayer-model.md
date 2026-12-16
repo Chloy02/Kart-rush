@@ -10,6 +10,7 @@
   - every snapshot is a complete world state;
   - the packet limit is enforced by mechanism;
   - the gate assumes one projectile per 15 ticks per seat.
+- **M7 hardening (2026-12-16):** the Boomer's charge is the sim's own count of the ticks fire is held, never the `InputCmd::charge` a client sends, which stays on the wire, ignored (protocol 4 is unchanged); and a dedicated server ends a match once no human is left in it. See "M7 hardening".
 - **M6 content (2026-12-16):** protocol 4 widens four snapshot codes from 3 to 4 bits for v1's 8 weapons and carries each player's kart look; the four new weapons resolve as the mechanisms below say. The v1 gate holds the budgets with all 8 weapons: down peak 123.2 kbps. See "M6 content values".
 - **M5 online (2026-12-15):** ENet behind the transport interface, protocol 3 with the lobby, and the netem gate on real ENet sessions. **Amended:** a predicted wreck is no longer shown immediately, but once it is certain or the server confirms it, and a false wreck is now a shown wreck that is undone (D14). Rotation corrections are smoothed (D15). See "M5 online values".
 - **M4 bots (2026-12-14):** bot inputs travel as relayed inputs, like any remote kart's, within the budgets. The bot net gate measured a down peak of 126.3 kbps. See "M4 bot values".
@@ -399,11 +400,18 @@ D-numbers are the [M6 plan](../superpowers/plans/2026-12-15-m6-content.md)'s, ap
 - **Sentry rounds and freezes are state, not entities or events,** and the entity caps are unchanged, so no remedy applies. No shared number changes.
 - **The final gate's figures:** check-all.sh --quick on 2026-12-16 (the local Linux and Wine container steps are left to GitHub CI): 11 of 12 steps pass, among them the dev and ASan/UBSan suites, warnings as errors, the off-screen runs with every golden and the menu, save and arena smokes; the soak step's only miss is Sky Docks' bot soak, reported, not gated (R-M6-6).
 
+### M7 hardening (2026-12-16)
+
+Task 2 of the [M7 plan](../superpowers/plans/2026-12-16-m7-release.md), from the M5 and M6 reviews, approved by its coordinator under the owner's delegation. Nothing on the wire changes: the protocol is still 4, and no golden moved.
+- **The Boomer's charge is the sim's own count** (the M6 review's minor 4). `fireWeapons` keeps it in `KartState::charge`, which is already in the state and its snapshot: for a live kart that holds a Boomer, a press sets it to 1, each tick with fire held adds one (to 255), and anything else clears it; every other kart's stays 0. The count runs through a cooldown or a freeze, as the player's hold does. A release fires the shell with that count, so a server never takes a client's word for the charge, and every client predicts the same count from the relayed buttons. `InputCmd::charge` stays on the wire, ignored by the sim. A press merged into a later tick (the late-input rule above) shortens that shot's charge by the delay.
+- **A dedicated server ends a match with no human left** (the M5 review's M10). Once no seat of the match is a connected human (each has gone, or sat it out for a bot), the `Room` finishes the match at once: the report's digests, then `ReturnToLobby`. Newcomers waiting in the lobby need not wait out the bots. A game host's match plays on, since the host plays.
+- **Left for a cleanup:** `InputPipeline`'s `pendingCharge_` and the bots' `charge` output no longer reach the simulation.
+
 ### Host loss and cheating
 
 - **Host loss:** the 3-minute match ends with a clear message (v1).
 - **Cheating:**
-  - **On the dedicated server,** server authority plus validated, tick-tagged inputs remove speed, teleport and fire-rate cheats.
+  - **On the dedicated server,** server authority plus validated, tick-tagged inputs remove speed, teleport and fire-rate cheats, and, since M7, a forged Boomer charge.
   - **On a listen server the host's process is the authority,** so the host can cheat. That is acceptable among friends; fair public play uses the dedicated server.
   - ENet is unencrypted. Public matchmaking would add authenticated connect tokens (yojimbo-style) behind the same `net` interfaces.
 

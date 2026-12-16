@@ -78,8 +78,9 @@ void collectRams(const WorldState& w, uint32_t touchingPairs, std::span<const Si
 //     to 15, then fireRocket or dropMine. Spike Ring: ammo 0 and the cooldown set to 360, so spikeActive. Stinger: it
 //     starts, if its magazine is full. M6: Frost Blaster and Sentry: ammo - 1, the cooldown set to 15, then fireFrost
 //     or deploySentry. Overdrive: ammo 0 and the cooldown set to 300, so overdriveActive;
-//   - M6: with the cooldown at 0, a Boomer fires on a release (kFireReleased) whose charge is at least 1: ammo - 1,
-//     the cooldown set to 30, then fireShell with the input's charge. A press alone does nothing;
+//   - M6: with the cooldown at 0, a Boomer fires on a release (kFireReleased) after at least one tick held: ammo - 1,
+//     the cooldown set to 30, then fireShell with the ticks held. A press alone does nothing. M7: the ticks held are
+//     the sim's own count, KartState::charge (a live Boomer holder's only), never InputCmd::charge;
 //   - a firing Stinger, whatever the input, when its cooldown is 0: fireStingerRound with n = 120 - ammo, read before
 //     the decrement (0 to 119); then ammo - 1 and the cooldown set to 3.
 // A wrecked kart's weapon state is never touched. The per-weapon functions below never touch ammo or the cooldown.

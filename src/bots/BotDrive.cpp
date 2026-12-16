@@ -350,8 +350,11 @@ sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::Handlin
     const float toAim = core::length(Vec3{t.aim.x - p.position.x, 0.0f, t.aim.z - p.position.z});
     const Vec3 leg{t.then.x - t.aim.x, 0.0f, t.then.z - t.aim.z};
     const float legLength = core::length(leg);
-    if (toAim < reach && legLength > 1e-3f) {
-        goal = t.aim + leg * (std::min(reach - toAim, legLength) / legLength);
+    // M7 slide: with lethal ground about, an aim within kReverseRange is passed by at least that far along the route,
+    // so a doorway's midpoint inside the turning circle never asks for a three-point turn by the void.
+    const float slide = g != nullptr && toAim < kReverseRange ? std::max(reach, kReverseRange) : reach;
+    if (toAim < slide && legLength > 1e-3f) {
+        goal = t.aim + leg * (std::min(slide - toAim, legLength) / legLength);
     }
     // The modes judge that point; the steering pursues it from no farther than the lookahead, on the clear line to it
     // (Task 6): pursued from afar, an aim off to the side asks for an arc as wide as half the distance to it.

@@ -116,6 +116,11 @@ TEST_CASE("a kart in Overdrive takes no damage from a rocket, a mine or a shell,
         rig.put(0, 0.0f, -20.0f);
         rig.give(0, WeaponKind::Boomer, 4, 0);
         rig.put(1, 0.0f, -20.0f + 1.5f + boomerRange(30)); // where the shell comes down
+        KartInputs hold{}; // M7: the charge is the 30 ticks held, whatever the release says
+        for (int t = 0; t < 30; ++t) {
+            hold[0].buttons = static_cast<uint8_t>(t == 0 ? kFireHeld | kFirePressed : kFireHeld);
+            rig.step(hold);
+        }
         rig.give(1, WeaponKind::Overdrive, 0, 200);
         KartInputs release{};
         release[0] = {0, 0, kFireReleased, 30};

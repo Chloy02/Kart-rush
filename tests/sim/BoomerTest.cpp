@@ -78,6 +78,18 @@ struct Rig {
     return {0, 0, kFireReleased, charge};
 }
 
+// Seat 0 holds fire for `ticks` ticks (a press, then kFireHeld), then releases claiming `claimed`.
+void holdThenRelease(Rig& rig, int ticks, uint8_t claimed)
+{
+    KartInputs inputs{};
+    for (int t = 0; t < ticks; ++t) {
+        inputs[0].buttons = static_cast<uint8_t>(t == 0 ? kFireHeld | kFirePressed : kFireHeld);
+        rig.step(inputs);
+    }
+    inputs[0] = release(claimed);
+    rig.step(inputs);
+}
+
 } // namespace
 
 TEST_SUITE("sim/boomer") {
@@ -139,9 +151,7 @@ TEST_CASE("a released shell's direct hit wrecks the target: cause Shell, credite
     rig.put(0, 0.0f, -20.0f);
     rig.give(0, WeaponKind::Boomer);
     rig.put(1, 0.0f, -20.0f + 1.5f + boomerRange(30)); // its centre where the shell comes down
-    KartInputs inputs{};
-    inputs[0] = release(30);
-    rig.step(inputs);
+    holdThenRelease(rig, 30, 30);
     CHECK(int{rig.kart(0).ammo} == 3);
     int wrecks = 0;
     for (int t = 0; t < 240 && rig.kart(1).life == LifeState::Driving; ++t) {
@@ -160,6 +170,22 @@ TEST_CASE("a released shell's direct hit wrecks the target: cause Shell, credite
     CHECK(int{rig.sim.state().match.seats[0].score} == 1);
     CHECK(rig.kart(0).life == LifeState::Driving);
     CHECK(int{rig.kart(0).health} == kMaxHealth);
+}
+
+TEST_CASE("M7: a shell's charge is the sim's own count of the ticks fire was held, never the one the release claims")
+{
+    const auto fired = [](int heldTicks, uint8_t claimed) { // the shell's charge (aux's high byte), or -1: none
+        Rig rig;
+        rig.put(0, 0.0f, -20.0f);
+        rig.give(0, WeaponKind::Boomer);
+        holdThenRelease(rig, heldTicks, claimed);
+        return rig.sim.state().entityCount == 1 ? rig.sim.state().entities[0].aux >> 8 : -1;
+    };
+    CHECK(fired(1, 60) == 1);    // a tap that claims a full charge gets a tap's
+    CHECK(fired(30, 0) == 30);   // a hold that claims none gets its own
+    CHECK(fired(30, 30) == 30);  // an honest one is unchanged
+    CHECK(fired(0, 60) == -1);   // a release with no hold before it is nothing
+    CHECK(fired(300, 1) == 255); // the count saturates
 }
 
 TEST_CASE("a shell on the arena splashes 45 within 4 m of a chassis surface, nothing at 4.5 m, and never its owner")

@@ -164,6 +164,11 @@ struct MatchRunReport {
     uint32_t unshownWrecks = 0;
     float wreckShowDelayP95Ticks = 0;
     double snapshotDelivery = 0, relayLossRate = 0;
+    // M7 Task 4 (spec 9.2, ADR-004's 3 ms): the worst correction's cost, the longest wall-clock time of any client's
+    // pump that ran a replay (a correction or a resync), in ms. The pump's other work counts too, so it is a ceiling.
+    // Measured in every run and written, as "correction_max_ms", for an ENet run only, so that a loopback run's JSON
+    // stays reproducible; reported, never gated.
+    double correctionMaxMs = 0;
 
     // The run's own bookkeeping, beyond the JSON: the number of clients, so that "every client synced" has a count to
     // meet, and the client-direction pairs whose link carried no packet, which a mis-mapped peer id gives and which

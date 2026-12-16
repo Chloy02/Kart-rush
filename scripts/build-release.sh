@@ -16,11 +16,17 @@
 # Each run ends with dist/SHA256SUMS over every package in dist/. The release
 # workflow runs the two halves on separate machines, then scripts/test-packages.sh.
 #
+# Every package carries COPYING, LICENSES/ and THIRD-PARTY-LICENSES.txt (made by
+# scripts/make-licence-manifest.sh) where its kind of package keeps licences:
+# usr/share/doc/kart-rush in the AppImage and the .deb, /usr/share/licenses/kart-rush
+# in the .rpm, /app/share/licenses/<app id> in the Flatpak, and the top folder of
+# the tarball and the zip. A package step stops the build if they are missing.
+#
 # Every package tool runs in a container: appimagetool (pinned by version and
 # SHA-256) and rpmbuild in kartrush-release:1 (packaging/release/Dockerfile),
 # dpkg-deb in Debian 12, and flatpak-builder in Flathub's builder image, which
 # must run --privileged because flatpak-builder's bubblewrap sandbox needs it.
-# Needs Docker, curl, tar and zip.
+# Needs Docker, curl, tar, zip and the pinned reuse (scripts/bootstrap-tools.sh).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -35,13 +41,20 @@ cache="$root/build/tools-cache"
 dist="$root/dist"
 debian=debian:12@sha256:854dd8ab51d62866dbd8f5431d15ce77b12983a2a4a1e1fe43a2395dc7ef9f61
 tools_image=kartrush-release:1
+win_image=kartrush-win-build:1 # scripts/build-windows.sh builds it
 # The freedesktop-25.08 tag: flatpak-builder, with org.freedesktop.Platform and Sdk 25.08 installed.
 flatpak_image=ghcr.io/flathub-infra/flatpak-github-actions@sha256:8847f8c477db83c5015a7e9215adcd130e269c2b8964683ffe1becd928ccff9f
-docs=(README.md CHANGELOG.md COPYING LICENSES)
+manifest="$stage/THIRD-PARTY-LICENSES.txt"
+docs=("$root"/{README.md,CHANGELOG.md,COPYING,LICENSES} "$manifest")
 
 die() {
     printf 'build-release: error: %s\n' "$*" >&2
     exit 1
+}
+
+licensed() { # DIR: DIR holds COPYING, LICENSES/ and THIRD-PARTY-LICENSES.txt, or the build stops
+    [[ -s "$1/COPYING" && -s "$1/LICENSES/GPL-3.0-or-later.txt" && -s "$1/THIRD-PARTY-LICENSES.txt" ]] ||
+        die "${1#"$root/"} lacks COPYING, LICENSES/ or THIRD-PARTY-LICENSES.txt"
 }
 
 part=${1:-all}
@@ -59,7 +72,8 @@ grep -q "<release version=\"$version\"" "$root/packaging/linux/$id.metainfo.xml"
 echo "== $name $version: $part"
 umask 022
 [[ "$part" != all ]] || rm -rf "$dist"
-mkdir -p "$dist" "$cache"
+mkdir -p "$dist" "$cache" "$stage"
+"$root/scripts/make-licence-manifest.sh" >"$manifest"
 
 # --- Linux ---------------------------------------------------------------------------
 
@@ -75,7 +89,7 @@ install_tree() {
         install -Dm644 "$root/packaging/icons/$size.png" "$dir/usr/share/icons/hicolor/${size}x${size}/apps/$id.png"
     done
     mkdir -p "$dir/usr/share/doc/$pkg"
-    cp -r "${docs[@]/#/$root/}" "$dir/usr/share/doc/$pkg/"
+    cp -r "${docs[@]}" "$dir/usr/share/doc/$pkg/"
 }
 
 fetch() { # URL FILE SHA256: a tool, downloaded once into build/tools-cache and checked every time
@@ -104,6 +118,7 @@ build_linux() {
     cp "$root/packaging/linux/$id.desktop" "$s/KartRush.AppDir/"
     cp "$root/packaging/icons/256.png" "$s/KartRush.AppDir/$id.png"
     ln -s usr/bin/kartrush "$s/KartRush.AppDir/AppRun"
+    licensed "$s/KartRush.AppDir/usr/share/doc/$pkg"
     local appimage="$pkg-$version-x86_64.AppImage"
     # APPIMAGE_EXTRACT_AND_RUN: appimagetool is an AppImage itself, and a container has no FUSE to mount it with.
     docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp -e APPIMAGE_EXTRACT_AND_RUN=1 \
@@ -128,9 +143,11 @@ License: GPL-3.0-or-later
 Comment: The programs are statically linked with third-party code under its own
  licence: raylib and GLFW (Zlib), Jolt Physics (MIT), ENet (MIT), Recast/Detour
  (Zlib) and the libraries that raylib bundles, such as miniaudio, cgltf and stb.
- The HUD font is Lilita One (OFL-1.1). The licence texts are in LICENSES/ beside
- this file; third_party/README.md in the source lists every component.
+ The HUD font is Lilita One (OFL-1.1). THIRD-PARTY-LICENSES.txt beside this file
+ lists every component with its licence and copyright; the licence texts are in
+ LICENSES/ beside it.
 EOF
+    licensed "$s/deb/usr/share/doc/$pkg"
     mkdir -p "$s/deb/DEBIAN"
     cat >"$s/deb/DEBIAN/control" <<EOF
 Package: $pkg
@@ -154,6 +171,10 @@ EOF
 
     echo "== .rpm"
     install_tree "$s/rpm"
+    # Where rpm distributions keep licences; rpm installs them even when it leaves documentation out.
+    mkdir -p "$s/rpm/usr/share/licenses/$pkg"
+    mv "$s/rpm/usr/share/doc/$pkg"/{COPYING,LICENSES,THIRD-PARTY-LICENSES.txt} "$s/rpm/usr/share/licenses/$pkg/"
+    licensed "$s/rpm/usr/share/licenses/$pkg"
     local rpm="$pkg-$version-1.x86_64.rpm"
     docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp \
         -v "$root/packaging/linux":/linux:ro -v "$s":/stage "$tools_image" bash -c "
@@ -168,7 +189,7 @@ EOF
     mkdir -p "$fp/files/icons"
     cp "$root/packaging/linux/$id.yml" "$fp/"
     cp -r "$linux_bin/kartrush" "$linux_bin/kartrush-server" "$root/packaging/linux/$id.desktop" \
-        "$root/packaging/linux/$id.metainfo.xml" "$root/COPYING" "$root/LICENSES" "$fp/files/"
+        "$root/packaging/linux/$id.metainfo.xml" "$root/COPYING" "$root/LICENSES" "$manifest" "$fp/files/"
     cp "$root/packaging/icons/$id.svg" "$root"/packaging/icons/*.png "$fp/files/icons/"
     # Root in the container, which hands its files back on the way out. The two
     # programs' --version run in the Flatpak sandbox, on the runtime, before the bundle is made.
@@ -184,6 +205,7 @@ EOF
                 echo \"ok: \$bin --version in the sandbox: \$line\"
             done
             flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo repo $flatpak $id"
+    licensed "$fp/build/files/share/licenses/$id"
     install -m644 "$fp/$flatpak" "$dist/"
 
     echo "== tar.gz"
@@ -192,7 +214,8 @@ EOF
         "$root/packaging/linux/install.sh" "$root/packaging/linux/uninstall.sh"
     install -Dm644 -t "$s/$tarname" "$root/packaging/linux/$id.desktop" "$root/packaging/linux/INSTALL.txt"
     install -Dm644 -t "$s/$tarname/icons" "$root/packaging/icons/$id.svg" "$root"/packaging/icons/*.png
-    cp -r "${docs[@]/#/$root/}" "$s/$tarname/"
+    cp -r "${docs[@]}" "$s/$tarname/"
+    licensed "$s/$tarname"
     tar -C "$s" --owner=0 --group=0 -czf "$dist/$tarname.tar.gz" "$tarname"
 }
 
@@ -206,7 +229,11 @@ build_windows() {
     local winname="$pkg-$version-windows-x86_64"
     local w="$stage/windows/$winname"
     install -Dm755 -t "$w" "$windows_bin/kartrush.exe" "$windows_bin/kartrush-server.exe"
-    cp -r "${docs[@]/#/$root/}" "$w/"
+    cp -r "${docs[@]}" "$w/"
+    # The .exe files link the MinGW-w64 runtime in: its notices, from the image that built them.
+    docker run --rm --network none "$win_image" cat /usr/share/doc/mingw-w64-x86-64-dev/copyright \
+        >"$w/mingw-w64-runtime-copyright.txt"
+    licensed "$w"
     rm -f "$dist/$winname.zip"
     (cd "$stage/windows" && zip -qr "$dist/$winname.zip" "$winname")
 }

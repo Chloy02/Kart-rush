@@ -7,9 +7,11 @@
 # (taskset -c 2) into build/bench/run{1,2,3}.json, and takes, for each
 # configuration, the median of the three runs' p95s. Exits non-zero unless
 #   - the step's p95 is at most 100 us for deck/20 and open/20 (typical: 8 karts,
-#     20 entities) and at most 150 us for deck/64 and open/64 (the entity cap);
-#   - every replay19 p95 (restore plus 19 ticks) is at most 3,000 us;
-#   - both cap rows end every run with all 64 entities live (R13), and every run
+#     20 entities) and at most 150 us for deck/64, open/64 and open/64-weapons (the
+#     entity cap; the last with v1's own weapons in a v1 combat match, M7 Task 4);
+#   - every replay19 p95 (restore plus 19 ticks: ADR-004's worst-case correction) of
+#     those rows is at most 3,000 us; the worst replay19 of each row is reported;
+#   - the three cap rows end every run with all 64 entities live (R13), and every run
 #     exits 0;
 #   - open/bots7's think_p95_us is at most 100 us: the seven bots' thinks summed per
 #     tick (M4 D17), one more typical step on a server that has 16.7 ms per tick; and
@@ -89,7 +91,7 @@ import statistics
 import sys
 
 out, runs = sys.argv[1], int(sys.argv[2])
-step_gate = {"open/20": 100.0, "deck/20": 100.0, "open/64": 150.0, "deck/64": 150.0}
+step_gate = {"open/20": 100.0, "deck/20": 100.0, "open/64": 150.0, "deck/64": 150.0, "open/64-weapons": 150.0}
 replay_gate = 3000.0
 think_gate = 100.0  # open/bots7: the seven thinks summed per tick (D17)
 active_floor = 0.5  # open/bots7: the share of the bots' inputs that are not neutral (review M2)
@@ -106,7 +108,8 @@ for run in range(1, runs + 1):
 failures = []
 print(f"bench-sim: median of {runs} runs, times in microseconds")
 print(f"  {'config':<16}{'step p95':>10}  {'gate':<10}{'replay19 p95':>14}  {'gate':<10}{'live end':>12}  {'refills'}")
-for config in ["open/20", "deck/20", "open/64", "deck/64", "deck/64-stress", "open/combat", "open/bots7"]:
+for config in ["open/20", "deck/20", "open/64", "deck/64", "deck/64-stress", "open/combat", "open/64-weapons",
+               "open/bots7"]:
     results = rows.get(config, [])
     if len(results) != runs:
         failures.append(f"{config}: {len(results)} of {runs} runs reported it")
@@ -120,7 +123,9 @@ for config in ["open/20", "deck/20", "open/64", "deck/64", "deck/64-stress", "op
     replay_note = f"<= {replay_gate:g}" if gated else "reported"
     live_text = "/".join(str(n) for n in live)
     print(f"  {config:<16}{step:>10.2f}  {step_note:<10}{replay:>14.2f}  {replay_note:<10}{live_text:>12}  {refills}")
-    print("    per run step p95: " + ", ".join(f"{r['step_us']['p95']:.2f}" for r in results))
+    print("    per run step p95: " + ", ".join(f"{r['step_us']['p95']:.2f}" for r in results)
+          + "; replay19 max (the worst correction, reported): "
+          + ", ".join(f"{r['replay19_us']['max']:.2f}" for r in results))
     if config == "open/bots7":
         think = statistics.median(r["think_p95_us"] for r in results)
         print(f"    think p95 (7 thinks summed per tick): {think:.2f}  <= {think_gate:g}; per run: "
@@ -138,7 +143,7 @@ for config in ["open/20", "deck/20", "open/64", "deck/64", "deck/64-stress", "op
         failures.append(f"{config}: step p95 {step:.2f} > {step_gate[config]:g}")
     if replay > replay_gate:
         failures.append(f"{config}: replay19 p95 {replay:.2f} > {replay_gate:g}")
-    if config.endswith("/64") and live != [64]:
+    if step_gate[config] == 150.0 and live != [64]:  # the cap rows
         failures.append(f"{config}: live_entities_end {live_text}, not 64 in every run (R13)")
 
 for failure in failures:

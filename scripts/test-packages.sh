@@ -12,8 +12,9 @@
 # and everywhere the tarball (install.sh, run, uninstall.sh) and the AppImage
 # (--appimage-extract-and-run, as on a system without FUSE). Smoke: kartrush
 # --version and kartrush-server --version print the product name and version
-# (no window, no sound), and the installed menu entry and metainfo pass
-# desktop-file-validate and appstreamcli validate where the container has them.
+# (no window, no sound), the installed menu entry and metainfo pass
+# desktop-file-validate and appstreamcli validate where the container has them,
+# and each package carries COPYING, LICENSES/ and THIRD-PARTY-LICENSES.txt.
 # The Flatpak is tested where it is built (build-release.sh). One log per image
 # in build/test-packages/. Needs Docker and the network (apt, dnf, pacman).
 # Exits non-zero if any image fails.
@@ -75,6 +76,12 @@ validate() { # DESKTOP [METAINFO]
         echo "skip: no appstreamcli here"
     fi
 }
+licensed() { # DIR: DIR holds COPYING, LICENSES/ and THIRD-PARTY-LICENSES.txt
+    for f in COPYING LICENSES/GPL-3.0-or-later.txt THIRD-PARTY-LICENSES.txt; do
+        [ -s "$1/$f" ] || fail "$1/$f is missing"
+    done
+    echo "ok: the licences and THIRD-PARTY-LICENSES.txt are in $1"
+}
 
 . /etc/os-release
 echo "distribution: $PRETTY_NAME, $(ldd --version | head -1)"
@@ -90,6 +97,13 @@ case " $ID ${ID_LIKE:-} " in
     apt-get install -y -qq desktop-file-utils appstream >/dev/null
     apt-get install -y -qq "/dist/kart-rush_${v}_amd64.deb" >/dev/null
     echo "installed: kart-rush $(dpkg-query -W -f '${Version}' kart-rush) (.deb)"
+    # Read from the package: Docker's Ubuntu images install no /usr/share/doc files but copyright.
+    list=$(dpkg-deb -c "/dist/kart-rush_${v}_amd64.deb")
+    for f in copyright COPYING LICENSES/GPL-3.0-or-later.txt THIRD-PARTY-LICENSES.txt; do
+        grep -q " \./usr/share/doc/kart-rush/$f\$" <<<"$list" ||
+            fail "the .deb has no /usr/share/doc/kart-rush/$f"
+    done
+    echo "ok: the .deb carries the licences and THIRD-PARTY-LICENSES.txt in /usr/share/doc/kart-rush"
     native=1
     ;;
 *" fedora "* | *" rhel "*)
@@ -97,6 +111,7 @@ case " $ID ${ID_LIKE:-} " in
     dnf -y -q install appstream >/dev/null 2>&1 || true # not in every rpm distribution (EL8 has none)
     dnf -y -q install "/dist/kart-rush-$v-1.x86_64.rpm" >/dev/null
     echo "installed: $(rpm -q kart-rush) (.rpm)"
+    licensed /usr/share/licenses/kart-rush
     native=1
     ;;
 *" arch "*)
@@ -115,6 +130,7 @@ fi
 mkdir -p /tmp/tar && tar -xzf "/dist/kart-rush-$v-linux-x86_64.tar.gz" -C /tmp/tar
 tardir="/tmp/tar/kart-rush-$v-linux-x86_64"
 check_version "$tardir/kartrush"
+licensed "$tardir"
 HOME=/tmp/home sh "$tardir/install.sh" >/dev/null
 check_version /tmp/home/.local/bin/kartrush
 check_version /tmp/home/.local/bin/kartrush-server
@@ -128,6 +144,8 @@ echo "ok: uninstall.sh removed every file install.sh installed"
 # install, not cp: an artifact downloaded in the release workflow has lost its executable bit.
 install -m755 "/dist/kart-rush-$v-x86_64.AppImage" /tmp/app
 check_version /tmp/app --appimage-extract-and-run
+(cd /tmp && /tmp/app --appimage-extract >/dev/null)
+licensed /tmp/squashfs-root/usr/share/doc/kart-rush
 
 echo "RESULT: PASS"
 EOF

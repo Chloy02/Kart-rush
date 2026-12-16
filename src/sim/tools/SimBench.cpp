@@ -9,12 +9,14 @@
 // cap, and ADR-004 the replay at 3,000 us; scripts/bench-sim.sh gates the median of three runs against them. The
 // timings are valid only on a quiet machine, pinned to one core.
 //
-// Usage: --bench-sim [--site open|deck] [--entities 20|64] [--stress] [--combat] [--bots] [--ticks N] [--replays N]
-//        [--smoke] [--phases] [--arena NAME]
-// With no selection it runs all six rows: open/20, deck/20, open/64, deck/64, deck/64-stress (S1's 64 bouncers past the
-// caps, reported only), and open/combat (M3, reported only: the eight karts in a combat match that never ends, taking
-// boxes and tapping fire every 15 ticks, with the Stinger's line-of-sight casts); and, when the caller gives a
-// BotFactory (the kartrush binary always does), a seventh, open/bots7 (M4 D17: open/combat's scene with seat 0
+// Usage: --bench-sim [--site open|deck] [--entities 20|64] [--stress] [--combat] [--weapons] [--bots] [--ticks N]
+//        [--replays N] [--smoke] [--phases] [--arena NAME]
+// With no selection it runs all seven rows: open/20, deck/20, open/64, deck/64, deck/64-stress (S1's 64 bouncers past
+// the caps, reported only), open/combat (M3, reported only: the eight karts in a combat match that never ends, taking
+// boxes and tapping fire every 15 ticks, with the Stinger's line-of-sight casts), and open/64-weapons (M7 Task 4: the
+// entity cap with v1's own weapons, spawnWeaponsLoad below, in a v1 combat match with fire off, gated as the other cap
+// rows; --weapons selects it alone); and, when the caller gives a BotFactory (the kartrush binary always does), an
+// eighth, open/bots7 (M4 D17: open/combat's scene with seat 0
 // scripted and seats 1-7 normal bots, the seven thinks of each timed tick summed and timed apart from the step, as
 // think_p50_us, think_p95_us and think_p99_us; scripts/bench-sim.sh gates the p95 at 100 us, and, so that idle bots
 // cannot pass it, bots_active, the share of the bots' timed inputs that are not neutral, at 0.5). --site and --entities
@@ -27,6 +29,7 @@
 //
 // Exit status: 0 when every row ran and every row but the stress, combat and bots ones ended with all its entities
 // live, 1 when one did not, 2 for a usage error (nothing runs).
+#include "core/FpEnv.hpp"
 #include "core/Log.hpp"
 #include "core/Version.hpp"
 #include "sim/Events.hpp"
@@ -36,6 +39,7 @@
 #include "sim/Step.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
+#include "sim/match/MatchPhases.hpp"
 #include "sim/match/MatchRules.hpp"
 #include "sim/tools/HeadlessTools.hpp"
 #include "sim/tools/MixedScenario.hpp"
@@ -92,25 +96,29 @@ struct Row {
     std::string_view name;
     Site site;
     int entities;
-    bool stress, combat = false, bots = false;
+    bool stress, combat = false, bots = false, weapons = false;
 };
 
-// The four gated rows, the stress row, the combat row and the bots row. The 64 rows are the cap case: 32 bouncers, 24
-// mines and 8 turrets (Task 15). The combat and bots rows have no M1 test entities: their rockets and mines are the
-// karts' own. The bots row is the combat row's scene with seats 1-7 bots (and runs only with a factory).
-constexpr std::array<Row, 7> kRows{{
+// The four gated rows, the stress row, the combat row, the weapons row and the bots row. The M1 64 rows are the cap
+// case: 32 bouncers, 24 mines and 8 turrets (Task 15). The combat and bots rows have no M1 test entities: their rockets
+// and mines are the karts' own. The weapons row is the cap case again, with v1's entities (spawnWeaponsLoad). The bots
+// row is the combat row's scene with seats 1-7 bots (and runs only with a factory); it stays last.
+constexpr std::array<Row, 8> kRows{{
     {"open/20", Site::Open, 20, false},
     {"deck/20", Site::Deck, 20, false},
     {"open/64", Site::Open, 64, false},
     {"deck/64", Site::Deck, 64, false},
     {"deck/64-stress", Site::Deck, 64, true},
     {"open/combat", Site::Open, 0, false, true},
+    {"open/64-weapons", Site::Open, 64, false, false, false, true},
     {"open/bots7", Site::Open, 0, false, false, true},
 }};
 // The bots row's bots: seats 1-7, at the default level (D17).
 constexpr uint8_t kBenchBotMask = 0xFE;
 // The combat row's fire cadence: the sustained bandwidth gate's (kGatedFireCadenceTicks, which is net's).
 constexpr uint16_t kCombatFireEveryTicks = 15;
+// The weapons row's Boomer shells: released after 30 ticks held, so lobbed 19 m.
+constexpr uint8_t kWeaponsShellCharge = 30;
 
 #ifdef KR_SIM_PHASE_TIMERS
 // Step.cpp's parts, in the order of its enum Part: phases 1-2, 3, 4, 5 and 6, the events' sort, and the whole of
@@ -122,7 +130,7 @@ constexpr std::array<std::string_view, 7> kPhaseNames{"drive",  "sweep", "contac
 struct Options {
     std::optional<Site> site;
     std::optional<int> entities;
-    bool stress = false, combat = false, bots = false;
+    bool stress = false, combat = false, bots = false, weapons = false;
     std::optional<int> ticks, replays;
     bool smoke = false;
     bool phases = false;
@@ -132,7 +140,7 @@ struct Options {
 [[nodiscard]] bool usageError(const char* what, std::string_view arg)
 {
     KR_LOG_ERROR("--bench-sim: %s '%.*s' (usage: --bench-sim [--site open|deck] [--entities 20|64] [--stress] "
-                 "[--combat] [--bots] [--ticks N] [--replays N] [--smoke] [--phases] [--arena NAME])",
+                 "[--combat] [--weapons] [--bots] [--ticks N] [--replays N] [--smoke] [--phases] [--arena NAME])",
                  what, static_cast<int>(arg.size()), arg.data());
     return false;
 }
@@ -165,6 +173,8 @@ struct Options {
             o.combat = true;
         } else if (arg == "--bots") {
             o.bots = true;
+        } else if (arg == "--weapons") {
+            o.weapons = true;
         } else if (arg == "--phases") {
             o.phases = true;
         } else if (arg == "--site") {
@@ -206,15 +216,16 @@ struct Options {
     return true;
 }
 
-// The rows the options select: with --stress the stress row, with --combat the combat row, with --bots the bots row,
-// with --site or --entities the gated rows that match, and with no selection all six, plus the bots row given bots.
+// The rows the options select: with --stress the stress row, with --combat the combat row, with --weapons the weapons
+// row, with --bots the bots row, with --site or --entities the M1 gated rows that match, and with no selection all
+// seven, plus the bots row given bots.
 [[nodiscard]] std::vector<Row> selectRows(const Options& o, bool haveBots)
 {
-    const bool anySelection = o.stress || o.combat || o.bots || o.site || o.entities;
+    const bool anySelection = o.stress || o.combat || o.bots || o.weapons || o.site || o.entities;
     std::vector<Row> rows;
     for (const Row& row : kRows) {
-        const bool kindMatches =
-            !anySelection || (row.stress == o.stress && row.combat == o.combat && row.bots == o.bots);
+        const bool kindMatches = !anySelection || (row.stress == o.stress && row.combat == o.combat &&
+                                                   row.bots == o.bots && row.weapons == o.weapons);
         if (row.bots && !haveBots) {
             continue;
         }
@@ -264,14 +275,16 @@ struct Stats {
 // place in the id-sorted array. That keeps the array canonical and every owner within its caps (the owner had the
 // bouncer before), and serves the stress row too, whose bouncers are past the caps, so that the entity store, which
 // would evict for them, cannot take them. Bench-only, and slightly heavier than S1's bench, whose fallen bouncers
-// stayed live but touched nothing.
+// stayed live but touched nothing. M7 Task 4: the weapons row refills every entity of its load the same way, so a
+// projectile that hit or a mine that went off is fired or dropped again as at the start.
 class BouncerRefill {
   public:
-    // Remembers the bouncers of a world that setupMixedScenario has just filled.
-    explicit BouncerRefill(const WorldState& w)
+    // Remembers the bouncers of a world that setupMixedScenario has just filled, or with `everyEntity` all its
+    // entities.
+    explicit BouncerRefill(const WorldState& w, bool everyEntity = false)
     {
         for (std::size_t i = 0; i < w.entityCount; ++i) {
-            if (w.entities[i].kind == EntityKind::TestBouncer) {
+            if (everyEntity || w.entities[i].kind == EntityKind::TestBouncer) {
                 bouncers_.push_back(w.entities[i]);
             }
         }
@@ -317,30 +330,54 @@ struct RowResult {
 
 using SeatInputs = std::array<InputCmd, kMaxKarts>;
 
+// The weapons row's load (M7 Task 4, spec 9.2's "at the entity cap"): every seat at every per-owner cap with v1's own
+// entities, spawned as their weapons spawn them: two Tri-Rockets, a Boomer shell and a frost shot arming on the muzzle
+// (4 projectiles), three Pocket Mines dropped behind the kart (3 traps) and a Sentry (1 deployable), so 64 in all.
+void spawnWeaponsLoad(WorldState& w)
+{
+    const core::ScopedSimFpState fpState;
+    EventBuffer discarded;
+    for (uint8_t seat = 0; seat < kMaxKarts; ++seat) {
+        fireRocket(w, seat, discarded);
+        fireRocket(w, seat, discarded);
+        fireShell(w, seat, kWeaponsShellCharge, discarded);
+        fireFrost(w, seat, discarded);
+        for (int mine = 0; mine < kMaxTrapsPerOwner; ++mine) {
+            dropMine(w, seat, discarded);
+        }
+        deploySentry(w, seat, discarded);
+    }
+    assert(w.entityCount == kMaxEntities);
+}
+
 // One row on a Simulation of its own, on the shared world (built from `arena`).
 [[nodiscard]] RowResult runRow(const std::shared_ptr<const PhysicsWorld>& world, const ArenaDef& arena, const Row& row,
                                int warmupTicks, int ticks, int replays, bool phases, const BotFactory& bots)
 {
     const HandlingDef handling;
-    MatchRules rules;
-    rules.combat = row.combat || row.bots;
+    MatchRules rules = row.weapons ? v1MatchRules() : MatchRules{};
+    rules.combat = row.combat || row.bots || row.weapons;
     rules.matchTicks = std::numeric_limits<uint32_t>::max(); // a combat match that outlasts the bench
     Simulation simulation(world, handling, 1, rules);
     MixedScenarioOptions scenario;
     scenario.site = row.site;
-    scenario.entities = row.entities;
+    scenario.entities = row.weapons ? 0 : row.entities; // the weapons row: karts only, then its own load
     scenario.bypassCaps = row.stress;
     setupMixedScenario(simulation.state(), handling, scenario);
+    if (row.weapons) {
+        spawnWeaponsLoad(simulation.state());
+    }
     // M6 Task 16: on another arena (the bots row only) the open site is not there, so the karts start at its spawns.
     if (arena.name != arenaName(ArenaId::ProvingGrounds)) {
         for (uint8_t seat = 0; seat < kMaxKarts; ++seat) {
             placeAtSpawn(simulation.state().karts[seat], handling, arena.spawns[seat]);
         }
     }
-    BouncerRefill refill(simulation.state());
+    BouncerRefill refill(simulation.state(), row.weapons);
 
-    // Fire stays off but in the combat and bots rows: a rocket would evict the scenario's bouncers from their owners'
-    // caps. In the bots row, seats 1-7 are the factory's, made here before the first tick.
+    // Fire stays off but in the combat and bots rows: a rocket would evict the scenario's bouncers (or the weapons
+    // row's load) from their owners' caps. In the bots row, seats 1-7 are the factory's, made here before the first
+    // tick.
     std::vector<SeatDriver> drivers;
     drivers.reserve(kMaxKarts);
     for (uint8_t seat = 0; seat < kMaxKarts; ++seat) {
@@ -354,7 +391,7 @@ using SeatInputs = std::array<InputCmd, kMaxKarts>;
                                     .level = BotLevel::Normal}));
         } else {
             drivers.push_back(
-                [driver = mixedDriverFor(seat, row.site, rules.combat ? kCombatFireEveryTicks : 0)](
+                [driver = mixedDriverFor(seat, row.site, row.combat || row.bots ? kCombatFireEveryTicks : 0)](
                     const WorldState& w, uint8_t s, Tick planTick) mutable { return driver.think(w, s, planTick); });
         }
     }
@@ -540,7 +577,7 @@ void appendPhases(std::string& out, const std::vector<Stats>& phases, bool timed
                (result.row.site == Site::Open ? "open" : "deck") + "\", \"karts\": " + std::to_string(kMaxKarts) +
                ", \"entities\": " + std::to_string(result.row.entities) +
                ", \"stress\": " + (result.row.stress ? "true" : "false") +
-               ", \"combat\": " + (result.row.combat || result.row.bots ? "true" : "false") +
+               ", \"combat\": " + (result.row.combat || result.row.bots || result.row.weapons ? "true" : "false") +
                (result.row.bots ? ", \"bots\": 7, \"arena\": \"" + std::string(arena) + "\"" : std::string()) +
                ",\n     \"live_entities_end\": " + std::to_string(result.liveEntitiesEnd) +
                ", \"refills\": " + std::to_string(result.refills) + ", \"ticks\": " + std::to_string(result.ticks) +
@@ -594,7 +631,7 @@ int runSimBenchTo(std::span<const std::string_view> args, const std::function<vo
     const std::vector<Row> rows = selectRows(options, static_cast<bool>(bots));
     if (rows.empty()) {
         KR_LOG_ERROR("--bench-sim: no row matches the selection (the stress row is deck/64 only, the combat row open "
-                     "only)");
+                     "only, the weapons row open/64 only)");
         return 2;
     }
     const int warmupTicks = options.smoke ? kSmokeWarmupTicks : kWarmupTicks;

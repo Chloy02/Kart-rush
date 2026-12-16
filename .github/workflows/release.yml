@@ -54,6 +54,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Cache the pinned tools
+        uses: actions/cache@v6
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('scripts/bootstrap-tools.sh') }}
+
+      # build-release.sh makes THIRD-PARTY-LICENSES.txt, which every package ships, with the pinned reuse.
+      - name: Install the pinned tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-venv
+          scripts/bootstrap-tools.sh
+
       # Compiles and runs the unit tests in the AlmaLinux 8 container (glibc <= 2.28), then packages
       # that one kartrush and kartrush-server as AppImage, .deb, .rpm, Flatpak and .tar.gz.
       - name: Build the Linux packages
@@ -106,6 +119,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Cache the pinned tools
+        uses: actions/cache@v6
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('scripts/bootstrap-tools.sh') }}
+
+      # build-release.sh makes THIRD-PARTY-LICENSES.txt, which every package ships, with the pinned reuse.
+      - name: Install the pinned tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-venv
+          scripts/bootstrap-tools.sh
+
       # MinGW cross-build in its container, the tests and both exes under Wine, then the zip.
       - name: Build, test and package Windows
         run: scripts/build-release.sh windows
@@ -123,6 +149,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7 # only for the tag's release notes
+        with:
+          sparse-checkout: docs/release-notes
+
       - uses: actions/download-artifact@v8
         with:
           pattern: kart-rush-*
@@ -133,10 +163,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          notes="docs/release-notes/$GITHUB_REF_NAME.md" # the hand-written notes when the tag has them
+          if [[ -f "$notes" ]]; then notes_args=(--notes-file "$PWD/$notes"); else notes_args=(--generate-notes); fi
           cd dist
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --title "Kart Rush ${{ needs.version.outputs.version }}" \
-            --generate-notes \
+            "${notes_args[@]}" \
             ./*

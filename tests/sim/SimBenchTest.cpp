@@ -134,6 +134,24 @@ TEST_CASE("the cap rows keep all 64 entities live over a run long enough for bou
     CHECK(bench({"--site", "deck", "--entities", "64", "--ticks", "500", "--replays", "1"}) == 0);
 }
 
+TEST_CASE("--weapons: open/64-weapons, v1's entities at every cap in a v1 combat match, keeps all 64 live (the refill)")
+{
+    // 600 warm-up ticks and 300 timed: a Tri-Rocket lives 186 ticks at most, so without the refill none of the 16 would
+    // be left, and the tool would exit 1 for a cap row that ended below 64.
+    const BenchOutput out = benchTo({"--weapons", "--ticks", "300", "--replays", "1"}, {});
+    INFO(out.json);
+    CHECK(out.code == 0);
+    CHECK(occurrences(out.json, "\"config\": ") == 1);
+    CHECK(out.json.find("\"config\": \"open/64-weapons\", \"site\": \"open\", \"karts\": 8, \"entities\": 64, "
+                        "\"stress\": false, \"combat\": true") != std::string::npos);
+    CHECK(out.json.find("\"live_entities_end\": 64") != std::string::npos);
+    CHECK(out.json.find("\"refills\": 0,") == std::string::npos);
+    // It is an open/64 row only.
+    CHECK(bench({"--smoke", "--weapons", "--site", "deck"}) == 2);
+    CHECK(bench({"--smoke", "--weapons", "--entities", "20"}) == 2);
+    CHECK(bench({"--smoke", "--weapons", "--site", "open", "--entities", "64"}) == 0);
+}
+
 TEST_CASE("an argument it does not know, or a value it cannot use, is a usage error before anything runs")
 {
     CHECK(bench({"--fast"}) == 2);
@@ -198,22 +216,23 @@ TEST_CASE("open/bots7 reports idle bots as bots_active 0, so bench-sim.sh's floo
     CHECK(out.json.find("\"bots_active\": 0.0000") != std::string::npos);
 }
 
-TEST_CASE("with a factory and no selection the bench runs the six rows and open/bots7; the six are unchanged")
+TEST_CASE("with a factory and no selection the bench runs the seven rows and open/bots7; the seven are unchanged")
 {
     FakeBots bots;
     const BenchOutput with = benchTo({"--smoke"}, bots.factory());
     CHECK(with.code == 0);
-    CHECK(occurrences(with.json, "\"config\": ") == 7);
+    CHECK(occurrences(with.json, "\"config\": ") == 8);
     CHECK(with.json.find("\"config\": \"open/bots7\"") != std::string::npos);
     CHECK(occurrences(with.json, "\"bots\": ") == 1);
     CHECK(occurrences(with.json, "\"think_p95_us\": ") == 1);
 
     const BenchOutput without = benchTo({"--smoke"}, {});
     CHECK(without.code == 0);
-    CHECK(occurrences(without.json, "\"config\": ") == 6);
+    CHECK(occurrences(without.json, "\"config\": ") == 7);
+    CHECK(without.json.find("\"config\": \"open/64-weapons\"") != std::string::npos);
     CHECK(without.json.find("bots") == std::string::npos);
     CHECK(without.json.find("think_") == std::string::npos);
-    // The six rows print as they did: the text with the factory starts with the text without it, up to the last row.
+    // The seven rows print as they did: the text with the factory starts with the text without it, up to the last row.
     const size_t lastRow = without.json.rfind("\n    }\n");
     REQUIRE(lastRow != std::string::npos);
     CHECK(with.json.substr(0, lastRow) == without.json.substr(0, lastRow));

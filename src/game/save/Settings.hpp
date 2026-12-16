@@ -45,8 +45,12 @@ struct Settings {
 [[nodiscard]] Settings parseSettings(std::string_view text, std::vector<std::string>* problems = nullptr);
 // 1 to 16 characters of the HUD font's set (0x20 to 0x7E without '|'), trimmed; "Player" if nothing is left (D25).
 [[nodiscard]] std::string sanitizeName(std::string_view raw);
+struct SettingsLoad {
+    Settings settings;
+    bool writable = true; // false: the file is there but cannot be read; the caller must not save over it (M7)
+};
 // The defaults when the file is missing or unreadable.
-[[nodiscard]] Settings loadSettings(const std::filesystem::path& file);
+[[nodiscard]] SettingsLoad loadSettings(const std::filesystem::path& file);
 // Through core::writeFileAtomically; false if the file was not written.
 [[nodiscard]] bool saveSettings(const std::filesystem::path& file, const Settings& s);
 
