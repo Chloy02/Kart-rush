@@ -6,7 +6,8 @@
 // path into the match: the keys to levels and actions (the placeholder that Task 2 completes), Input's virtual keys,
 // and the script commands that press them. And M3's combat match (Task 12): fire through FireEdges, the armed karts,
 // the end, and the practice screen's pure parts (game/practice): the phases, each cue's effect, the camera's seat and
-// the match HUD's model.
+// the match HUD's model. And M5's online mode (Task 9): a LocalMatch on a LobbyClient's match transport, against a
+// Room pumped inline, and the host's settings keys (game/online).
 #include "game/app/LocalMatch.hpp"
 
 #include "bots/BotFactory.hpp"
@@ -21,10 +22,19 @@
 #include "game/audio/Synth.hpp"
 #include "game/render/Particles.hpp"
 #include "game/render/RenderList.hpp"
+#include "game/screens/OnlineScreen.hpp"
 #include "game/screens/PracticeScreen.hpp"
 #include "game/ui/Hud.hpp"
+#include "net/Clock.hpp"
 #include "net/client/EventLedger.hpp"
 #include "net/client/PredictedClient.hpp"
+#include "net/lobby/LobbyClient.hpp"
+#include "net/lobby/Room.hpp"
+#include "net/model/ArenaIds.hpp"
+#include "net/model/OnlineRules.hpp"
+#include "net/model/Wire.hpp"
+#include "net/transport/LoopbackTransport.hpp"
+#include "net/transport/Transport.hpp"
 #include "sim/Events.hpp"
 #include "sim/SimTypes.hpp"
 #include "sim/WorldState.hpp"
@@ -44,7 +54,9 @@
 #include <cstdint>
 #include <doctest/doctest.h>
 #include <initializer_list>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -638,7 +650,129 @@ TEST_CASE("M4 D13, virtual time: a 20 s match against 7 bots ends with matchOver
     CHECK(match.serverOwnerThreadViolations() == 0);
     CHECK(match.clientOwnerThreadViolations() == 0);
 }
+TEST_CASE("M5 Task 9, virtual time: online, a LocalMatch on the lobby's match transport has no server of its own, "
+          "syncs in StartMatch's seat with onlineRules, plays to the end, and draws presented(), which is predicted() "
+          "whenever no wreck is tentative")
+{
+    using kr::net::LobbyClient;
+    kr::net::ManualClock clock;
+    kr::net::LoopbackHub hub(clock);
+    const std::unique_ptr<kr::net::Transport> serverEnd = hub.listen();
+    const std::unique_ptr<kr::net::Transport> firstEnd = hub.connect(), ourEnd = hub.connect();
+    kr::net::RoomConfig roomCfg; // dedicated, bots fill the empty seats
+    roomCfg.settings.matchSeconds = 10;
+    roomCfg.bots = kr::bots::botFactory();
+    kr::net::Room room(roomCfg, *serverEnd, clock);
+    LobbyClient first(*firstEnd, {"first", ""}, clock), ours(*ourEnd, {"ours", ""}, clock);
+    std::unique_ptr<LocalMatch> match; // built on ours.matchTransport(), so it goes before `ours`
+
+    int64_t frame = 0;
+    const auto step = [&] { // one frame: the room (with its match and bots), then the lobby clients, then the match
+        ++frame;
+        clock.advanceUs(frame * 1'000'000 / kr::sim::kTickHz - clock.nowUs());
+        {
+            const kr::core::ScopedSimFpState fpState; // as LocalMatch pumps its own server
+            room.pump();
+        }
+        first.pump();
+        ours.pump();
+        if (match != nullptr) {
+            match->pump();
+        }
+    };
+    // "first" takes slot 0 and leaves, so ours plays in seat 1 and the seat check means something.
+    for (int i = 0; i < 30 && first.state() != LobbyClient::State::Lobby; ++i) {
+        step();
+    }
+    for (int i = 0; i < 30 && ours.state() != LobbyClient::State::Lobby; ++i) {
+        step();
+    }
+    REQUIRE(ours.state() == LobbyClient::State::Lobby);
+    firstEnd->disconnect(0);
+    ours.setReady(true); // the only human: the match starts at once (D6)
+    std::optional<kr::net::StartMatch> start;
+    for (int i = 0; i < 30 && !start; ++i) {
+        step();
+        start = ours.takeStart();
+    }
+    REQUIRE(start.has_value());
+    CHECK(start->seat == 1);
+
+    LocalMatchConfig cfg;
+    cfg.online = &ours.matchTransport();
+    cfg.onlineClock = &clock;
+    cfg.start = *start;
+    cfg.autodrive = true;
+    match = std::make_unique<LocalMatch>(cfg);
+    const kr::net::PredictedClient& client = match->client();
+    CHECK(match->serverState() == nullptr); // the room's server is not ours to read
+    CHECK(client.rules().combat == kr::net::onlineRules(*start).combat);
+    CHECK(client.rules().matchTicks == start->matchTicks);
+
+    bool synced = false, over = false;
+    int held = 0, differing = 0;
+    while (ours.state() == LobbyClient::State::Match && frame < 3'000) {
+        step();
+        synced = synced || client.synced();
+        over = over || kr::sim::matchOver(client.predicted(), client.rules());
+        bool tentative = false;
+        for (uint8_t seat = 0; seat < kr::sim::kMaxKarts; ++seat) {
+            tentative = tentative || client.ledger().tentativeWreckTick(seat).has_value();
+        }
+        held += tentative ? 1 : 0;
+        differing += !tentative && &client.presented() != &client.predicted() ? 1 : 0;
+    }
+    MESSAGE("frames ", frame, ", frames with a tentative wreck ", held, ", corrections ", client.stats().corrections);
+    CHECK(synced);
+    CHECK(client.seat() == start->seat);
+    CHECK(client.stats().resyncs == 0);
+    CHECK_FALSE(client.rejected()); // the Welcome check (D5) took StartMatch's arena and rules
+    CHECK(over);
+    CHECK(differing == 0);
+    CHECK(ours.state() == LobbyClient::State::Lobby); // ReturnToLobby: the owner destroys the match now
+    CHECK(match->clientOwnerThreadViolations() == 0);
+    match.reset();
+}
 } // TEST_SUITE("game/local-match")
+
+TEST_SUITE("game/online") {
+TEST_CASE("D7: the host's keys 1 to 5 cycle the arena, the length, bots on and off, their level and the most players, "
+          "always to values the wire takes; any other key changes nothing")
+{
+    using kr::game::cycleSetting;
+    using kr::net::LobbySettings;
+    const LobbySettings s; // proving-grounds, 180 s, bots at normal, 8 players
+    LobbySettings arena = s;
+    for (size_t i = 0; i < kr::net::arenaTable().size(); ++i) { // every arena once, then the first again
+        arena = cycleSetting(arena, 1);
+        CHECK(kr::net::arenaForId(arena.arenaId).has_value());
+    }
+    CHECK(arena.arenaId == s.arenaId);
+    CHECK(cycleSetting(s, 2).matchSeconds == 300);
+    CHECK(cycleSetting(cycleSetting(s, 2), 2).matchSeconds == 120);
+    LobbySettings odd; // --match-seconds 20: off the list, so the next is its first
+    odd.matchSeconds = 20;
+    CHECK(cycleSetting(odd, 2).matchSeconds == 120);
+    CHECK_FALSE(cycleSetting(s, 3).bots);
+    CHECK(cycleSetting(cycleSetting(s, 3), 3).bots);
+    CHECK(cycleSetting(s, 4).botLevel == kr::sim::BotLevel::Hard);
+    CHECK(cycleSetting(cycleSetting(s, 4), 4).botLevel == kr::sim::BotLevel::Easy);
+    CHECK(cycleSetting(s, 5).maxPlayers == 1);
+    CHECK(cycleSetting(cycleSetting(s, 5), 5).maxPlayers == 2);
+
+    LobbySettings walked = s;
+    for (int i = 0; i < 40; ++i) { // the wire refuses anything out of range, so each step must encode and decode
+        walked = cycleSetting(walked, 1 + i % 5);
+        std::array<uint8_t, kr::net::kMaxPacketPayload> buffer{};
+        const size_t size = kr::net::encode(kr::net::SettingsMsg{walked}, buffer);
+        kr::net::SettingsMsg back;
+        CHECK(kr::net::decode(std::span<const uint8_t>(buffer).first(size), back));
+    }
+    const LobbySettings same = cycleSetting(s, 6);
+    CHECK((same.arenaId == s.arenaId && same.matchSeconds == s.matchSeconds && same.bots == s.bots &&
+           same.botLevel == s.botLevel && same.maxPlayers == s.maxPlayers));
+}
+} // TEST_SUITE("game/online")
 
 namespace {
 

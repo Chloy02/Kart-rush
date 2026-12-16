@@ -14,6 +14,7 @@
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
 #include "sim/match/MatchRules.hpp"
+#include "sim/world/EntityState.hpp"
 
 #include <array>
 #include <cstdint>
@@ -55,17 +56,30 @@ inline constexpr MatchRules kDefaultMatchRules{};
 // speedScale and the six steerRadius entries times its steerScale, and nothing else changed (Task 5).
 [[nodiscard]] HandlingDef spikedHandling(const HandlingDef& h);
 
+// M6 (Overdrive.cpp, complete): h with topSpeed and boostTopSpeed times weaponDef(Overdrive)'s speedScale, the
+// steering unchanged (D14).
+[[nodiscard]] HandlingDef overdriveHandling(const HandlingDef& h);
+
+// Phases 1-2's handling for kart k: spikedHandling if its Spike Ring is on, overdriveHandling if its Overdrive is on,
+// else h (M6, Overdrive.cpp, complete).
+[[nodiscard]] HandlingDef handlingFor(const KartState& k, const HandlingDef& h);
+
 // Phase 4b: the rams of this tick's touching pairs (resolveKartContacts' mask) and bumps (KartBump in tickEvents):
-// spiked against plain, a lethal Ram entry on the plain kart; spiked against spiked, both ways; a bump, an amount-0
-// entry both ways. Shields are applyDamage's to judge (Task 5).
+// a spiked kart, or an Overdrive kart against a kart not in Overdrive (M6 D14), puts a lethal Ram entry on the other;
+// spiked against spiked, both ways; Overdrive against Overdrive, nothing; a bump, an amount-0 entry both ways.
+// Shields and Overdrive immunity are applyDamage's to judge (Task 5, M6 Task 11).
 void collectRams(const WorldState& w, uint32_t touchingPairs, std::span<const SimEvent> tickEvents, DamageList& out);
 
-// Phase 5's first part, and ALL of the weapons' bookkeeping (I2; Task 1, implemented): for each live kart, in seat
-// order, before matchOver only:
+// Phase 5's first part, and ALL of the weapons' bookkeeping (I2; Task 1, implemented): for each live kart that is not
+// frozen (M6 D13: no press, and a running Stinger pauses while its cooldown still counts), in seat order, before
+// matchOver only:
 //   - a spent weapon (ammo 0) whose cooldown is 0 is cleared;
 //   - with the cooldown at 0, a fire press uses the weapon. Tri-Rockets and Pocket Mines: ammo - 1, the cooldown set
 //     to 15, then fireRocket or dropMine. Spike Ring: ammo 0 and the cooldown set to 360, so spikeActive. Stinger: it
-//     starts, if its magazine is full;
+//     starts, if its magazine is full. M6: Frost Blaster and Sentry: ammo - 1, the cooldown set to 15, then fireFrost
+//     or deploySentry. Overdrive: ammo 0 and the cooldown set to 300, so overdriveActive;
+//   - M6: with the cooldown at 0, a Boomer fires on a release (kFireReleased) whose charge is at least 1: ammo - 1,
+//     the cooldown set to 30, then fireShell with the input's charge. A press alone does nothing;
 //   - a firing Stinger, whatever the input, when its cooldown is 0: fireStingerRound with n = 120 - ammo, read before
 //     the decrement (0 to 119); then ammo - 1 and the cooldown set to 3.
 // A wrecked kart's weapon state is never touched. The per-weapon functions below never touch ammo or the cooldown.
@@ -81,8 +95,23 @@ void fireStingerRound(const StepContext& ctx, const WorldState& w, uint8_t seat,
 void fireRocket(WorldState& w, uint8_t seat, EventBuffer& events);
 void dropMine(WorldState& w, uint8_t seat, EventBuffer& events);
 
-// Phase 5c: every entry of the tick at once. Shielded and non-live victims are skipped; the top attacker is credited,
-// a tie drawn from the sim's PCG; wrecks, scores, KartWrecked, then each wrecked kart's spawn (D9) (Task 6).
+// M6: a Boomer's shell from `seat`, released after `charge` ticks held, aimed at boomerRange(charge) (M6 Task 10,
+// Boomer.cpp); a Frost Blaster's shot (Task 10, Frost.cpp); a Sentry deployed 2 m behind the kart (Task 11,
+// Sentry.cpp). Each spawns its entity only, arming on the muzzle as the Tri-Rocket does; the bookkeeping is
+// fireWeapons'. Stubs until their tasks.
+void fireShell(WorldState& w, uint8_t seat, uint8_t charge, EventBuffer& events);
+void fireFrost(WorldState& w, uint8_t seat, EventBuffer& events);
+void deploySentry(WorldState& w, uint8_t seat, EventBuffer& events);
+
+// M6 Task 11, Sentry.cpp: one Sentry entity's tick, from stepEntities' Deployable branch, before its lifetime counts
+// down: its fall and rest, then a round every roundTicks while resting (D15); aux counts down to the next round.
+// Rounds are entries in `damage` (null: no damage collected), not entities, and emit no event. A stub until Task 11.
+void stepSentry(const PhysicsWorld& world, const HandlingDef& h, const WorldState& w, EntityState& e,
+                DamageList* damage);
+
+// Phase 5c: every entry of the tick at once. Shielded, Overdrive (M6 D14) and non-live victims are skipped; the top
+// attacker is credited, a tie drawn from the sim's PCG; wrecks, scores, KartWrecked, then each wrecked kart's spawn
+// (D9) (Task 6).
 void applyDamage(const MatchRules& rules, const StepContext& ctx, WorldState& w, DamageList& damage,
                  EventBuffer& events);
 

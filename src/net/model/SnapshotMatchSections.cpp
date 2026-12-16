@@ -4,6 +4,7 @@
 // The snapshot's events and match sections, one encoder and one decoder each, and the events' one wire-form check
 // (wireFormEvent, B1). Split from SnapshotCodec.cpp and SnapshotSections.cpp for protocol 2 (M3, D15), which adds two
 // event kinds and the match block; the layout of every section is written out at the top of SnapshotSections.cpp.
+// Protocol 4 (M6 D17) widens the event kind, the wreck's cause and the pickup's weapon from u3 to u4.
 #include "net/model/SnapshotCodec.hpp"
 #include "sim/match/MatchState.hpp"
 #include "sim/match/Weapons.hpp"
@@ -22,10 +23,12 @@ using sim::QuantizedWorld;
 using sim::SimEvent;
 using sim::Tick;
 
-constexpr size_t kEventHeaderBits = 3 + 10;
+constexpr int kCodeBits = 4; // the event kind, a wreck's cause and a pickup's weapon (u3 before protocol 4)
+constexpr size_t kEventHeaderBits = kCodeBits + 10;
 constexpr size_t kEntityIdBits = 3 + 16 + 8;
-constexpr size_t kSeatsCauseBits = 3 + 4 + 3; // KartWrecked: seatA, seatB, cause; LootPicked: seatA, box, weapon
-constexpr uint32_t kWireNoSeat = 8;           // KartWrecked's u4 seatB for kNoSeat; 9-15 name nothing
+constexpr size_t kSeatsCauseBits =
+    3 + 4 + kCodeBits;              // KartWrecked: seatA, seatB, cause; LootPicked: seatA, box, weapon
+constexpr uint32_t kWireNoSeat = 8; // KartWrecked's u4 seatB for kNoSeat; 9-15 name nothing
 // Used by the encoders' asserts, which a release build does not compile.
 [[maybe_unused]] constexpr uint32_t kMaxEventAge = 1023;
 [[maybe_unused]] constexpr uint32_t kPairCooldownMax = 15;
@@ -33,6 +36,9 @@ constexpr uint32_t kWireNoSeat = 8;           // KartWrecked's u4 seatB for kNoS
 static_assert(kMaxEventsPerSnapshot <= 63, "the event count is a u6");
 static_assert(kMaxEventAge == static_cast<uint32_t>(kMaxEventAgeTicks), "the outbox drops what the wire cannot age");
 static_assert(sim::kMaxKarts == 8 && sim::kMaxLootBoxes == 16, "seats and spawns are u3, boxes u4");
+static_assert(static_cast<int>(EventKind::LootPicked) < (1 << kCodeBits) &&
+                  static_cast<int>(DamageCause::Shatter) < (1 << kCodeBits) && sim::kWeaponKinds <= (1 << kCodeBits),
+              "the event kind, the cause and the weapon fit their u4");
 
 [[nodiscard]] bool isSeat(uint8_t seat)
 {
@@ -41,7 +47,7 @@ static_assert(sim::kMaxKarts == 8 && sim::kMaxLootBoxes == 16, "seats and spawns
 
 [[nodiscard]] bool isCause(uint8_t v)
 {
-    return v >= static_cast<uint8_t>(DamageCause::Stinger) && v <= static_cast<uint8_t>(DamageCause::Void);
+    return v >= static_cast<uint8_t>(DamageCause::Stinger) && v <= static_cast<uint8_t>(DamageCause::Shatter);
 }
 
 [[nodiscard]] bool isWeapon(uint8_t v)
@@ -173,7 +179,7 @@ void writeEvents(BitSink& s, std::span<const SimEvent> events, Tick now)
     s.bits(static_cast<uint32_t>(events.size()), 6);
     for (const SimEvent& e : events) {
         assert(canonicalEvent(e, now) && "an event travels as its kind, age and ids only");
-        s.bits(static_cast<uint32_t>(e.kind), 3);
+        s.bits(static_cast<uint32_t>(e.kind), kCodeBits);
         s.bits(now - e.tick, 10);
         switch (e.kind) {
         case EventKind::KartBump:
@@ -192,12 +198,12 @@ void writeEvents(BitSink& s, std::span<const SimEvent> events, Tick now)
         case EventKind::KartWrecked:
             s.bits(e.seatA, 3);
             s.bits(e.seatB == sim::kNoSeat ? kWireNoSeat : e.seatB, 4);
-            s.bits(e.reserved, 3);
+            s.bits(e.reserved, kCodeBits);
             break;
         case EventKind::LootPicked:
             s.bits(e.seatA, 3);
             s.bits(e.entity, 4);
-            s.bits(e.reserved, 3);
+            s.bits(e.reserved, kCodeBits);
             break;
         }
     }
@@ -212,7 +218,7 @@ bool readEvents(BitReader& r, Tick now, SnapshotContent& out)
     out.eventCount = static_cast<int>(count);
     for (uint32_t i = 0; i < count; ++i) {
         SimEvent e;
-        const uint32_t kind = r.readBits(3);
+        const uint32_t kind = r.readBits(kCodeBits);
         const uint32_t age = r.readBits(10);
         if (r.failed() || age > now) {
             return false;
@@ -239,7 +245,7 @@ bool readEvents(BitReader& r, Tick now, SnapshotContent& out)
             e.seatA = static_cast<uint8_t>(r.readBits(3));
             const uint32_t seatB = r.readBits(4);
             e.seatB = seatB == kWireNoSeat ? sim::kNoSeat : static_cast<uint8_t>(seatB);
-            e.reserved = static_cast<uint8_t>(r.readBits(3));
+            e.reserved = static_cast<uint8_t>(r.readBits(kCodeBits));
             if (seatB > kWireNoSeat || !isCause(e.reserved)) {
                 return false;
             }
@@ -248,7 +254,7 @@ bool readEvents(BitReader& r, Tick now, SnapshotContent& out)
         case EventKind::LootPicked:
             e.seatA = static_cast<uint8_t>(r.readBits(3));
             e.entity = r.readBits(4);
-            e.reserved = static_cast<uint8_t>(r.readBits(3));
+            e.reserved = static_cast<uint8_t>(r.readBits(kCodeBits));
             if (!isWeapon(e.reserved)) {
                 return false;
             }

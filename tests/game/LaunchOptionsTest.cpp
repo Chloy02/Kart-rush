@@ -304,4 +304,98 @@ TEST_CASE("M4 D13: bots by default at normal; --bot-skill easy|normal|hard; --sc
         CHECK(help.find(option) != std::string_view::npos);
     }
 }
+TEST_CASE("M5 D21: --host, --join, --name, --port, --password and --bind; the defaults, with --bind 0.0.0.0 (B3)")
+{
+    const Parsed defaults = parse({});
+    REQUIRE(defaults.status == ParseStatus::Run);
+    CHECK_FALSE(defaults.options.host);
+    CHECK_FALSE(defaults.options.join);
+    CHECK(defaults.options.joinAddress.empty());
+    CHECK(defaults.options.name == "PLAYER");
+    CHECK(defaults.options.port == 47831);
+    CHECK(defaults.options.password.empty());
+    CHECK(defaults.options.bind == "0.0.0.0"); // the game's; every test and smoke binds 127.0.0.1 (B3)
+
+    const Parsed host =
+        parse({"--host", "--bind", "127.0.0.1", "--port", "0", "--name", "alice", "--password", "pw", "--autodrive"});
+    REQUIRE(host.status == ParseStatus::Run);
+    CHECK(host.options.host);
+    CHECK_FALSE(host.options.join);
+    CHECK(host.options.bind == "127.0.0.1");
+    CHECK(host.options.port == 0); // an ephemeral port: the host smoke's
+    CHECK(host.options.name == "alice");
+    CHECK(host.options.password == "pw");
+    CHECK(host.options.autodrive);
+    CHECK(parse({"--port", "65535"}).options.port == 65535);
+    CHECK(parse({"--password", std::string(32, 'p')}).status == ParseStatus::Run);
+    CHECK(parse({"--name", std::string(16, 'n')}).status == ParseStatus::Run);
+
+    for (const std::string_view bad : {"-1", "65536", "port", "80x", ""}) {
+        CAPTURE(bad);
+        const Parsed e = parse({"--port", bad});
+        CHECK(e.status == ParseStatus::Error);
+        CHECK(names(e.error, "--port"));
+    }
+    const std::string longPassword(33, 'p'), longName(17, 'n'); // kPasswordBytes and kNameBytes, plus one
+    CHECK(names(parse({"--password", longPassword}).error, "--password"));
+    CHECK(names(parse({"--name", longName}).error, "--name"));
+    for (const std::string_view option : {"--name", "--port", "--password", "--bind"}) {
+        CAPTURE(option);
+        const Parsed e = parse({option});
+        CHECK(e.status == ParseStatus::Error);
+        CHECK(names(e.error, option));
+    }
+}
+
+TEST_CASE("M5 D21: --join takes an optional ADDRESS[:PORT]: none is the LAN list, and a port in it beats --port")
+{
+    const Parsed lan = parse({"--join"});
+    REQUIRE(lan.status == ParseStatus::Run);
+    CHECK(lan.options.join);
+    CHECK(lan.options.joinAddress.empty());
+
+    const Parsed lanNamed = parse({"--join", "--name", "bob"}); // an option after --join is not its address
+    REQUIRE(lanNamed.status == ParseStatus::Run);
+    CHECK(lanNamed.options.joinAddress.empty());
+    CHECK(lanNamed.options.name == "bob");
+
+    const Parsed address = parse({"--join", "192.168.1.5"});
+    REQUIRE(address.status == ParseStatus::Run);
+    CHECK(address.options.joinAddress == "192.168.1.5");
+    CHECK(address.options.port == 47831);
+
+    const Parsed withPort = parse({"--port", "4000", "--join", "kart.example:5000"});
+    REQUIRE(withPort.status == ParseStatus::Run);
+    CHECK(withPort.options.joinAddress == "kart.example");
+    CHECK(withPort.options.port == 5000);
+    CHECK(parse({"--join", "kart.example:5000", "--port", "4000"}).options.port == 5000);
+    CHECK(parse({"--join", "10.0.0.2", "--port", "4000"}).options.port == 4000);
+
+    for (const std::string_view bad : {"host:", "host:0", "host:65536", "host:x", ":5000", "a:1:2"}) {
+        CAPTURE(bad);
+        const Parsed e = parse({"--join", bad});
+        CHECK(e.status == ParseStatus::Error);
+        CHECK(names(e.error, "--join"));
+    }
+}
+
+TEST_CASE("M5 D21: --host needs real time and is not --join: with --fixed-step or with --join it is an error")
+{
+    for (const Parsed& e : {parse({"--host", "--fixed-step"}), parse({"--fixed-step", "--host"}),
+                            parse({"--host", "--join"}), parse({"--join", "10.0.0.2", "--host"})}) {
+        CHECK(e.status == ParseStatus::Error);
+        CHECK(names(e.error, "--host"));
+    }
+    CHECK(parse({"--join", "--fixed-step"}).status == ParseStatus::Run); // only hosting needs the wall clock
+}
+
+TEST_CASE("M5 D21: the help text lists the online options (re-pinned: Task 9 adds them)")
+{
+    const std::string_view help = kr::game::launchOptionsHelp();
+    for (const std::string_view option : {"--host", "--join [ADDRESS[:PORT]]", "--name", "--port", "--password",
+                                          "--bind", "47830", "47831", "0.0.0.0"}) {
+        CAPTURE(option);
+        CHECK(help.find(option) != std::string_view::npos);
+    }
+}
 } // TEST_SUITE("game/launch-options")

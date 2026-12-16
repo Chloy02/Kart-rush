@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The arena's navigation (M4 D6, D7). The arena's parts become a triangle soup, Recast turns it into a navmesh eroded
-// by the chassis radius plus the cross-track error and cut into polygons no larger than one area cell (review B1),
-// Detour holds it, and Dijkstra from every polygon gives the next-hop and distance tables. Recast and Detour types stay
-// in this file.
+// by the chassis radius plus the cross-track error and cut into polygons no larger than one area cell (review B1), with
+// the arena's hazard, pad and teleporter boxes cut out (M6 D11), Detour holds it, and Dijkstra from every polygon gives
+// the next-hop and distance tables. Recast and Detour types stay in this file.
 #include "bots/NavGraph.hpp"
 
 #include "core/DetMath.hpp"
 #include "core/FpEnv.hpp"
 #include "core/Hash.hpp"
 #include "core/MathUtil.hpp"
+#include "sim/kart/KartState.hpp"
 
 #include <DetourNavMesh.h>
 #include <DetourNavMeshBuilder.h>
@@ -118,6 +119,104 @@ struct Soup {
     }
 };
 
+// An axis-aligned box of floor: Recast marks the spans whose floor lies within it.
+struct FloorBox {
+    Vec3 min, max;
+};
+
+// M6 D11: the floor under every hazard, pad and teleporter box, so that no polygon lies where a kart's centre, at ride
+// height over the floor, would be in one. Bots use neither pads nor teleporters (off-mesh links are v1.1), so all three
+// are holes. Each grows sideways by the erosion radius, as the erosion grows every other edge, and downwards by the
+// ride height; never upwards, so Lava Isle's floor, 1.5 m over its lava's top, stays walkable.
+std::vector<FloorBox> featureHoles(const sim::ArenaFeatures& f, float radius, float ride)
+{
+    std::vector<FloorBox> holes;
+    const auto add = [&](Vec3 min, Vec3 max) {
+        holes.push_back({min - Vec3{radius, ride, radius}, max + Vec3{radius, 0.0f, radius}});
+    };
+    for (const sim::HazardBox& b : f.hazards) {
+        add(b.min, b.max);
+    }
+    for (const sim::JumpPad& b : f.pads) {
+        add(b.min, b.max);
+    }
+    for (const sim::Teleporter& b : f.teleporters) {
+        add(b.min, b.max);
+    }
+    return holes;
+}
+
+// M6 FX1's ground map: the heightfield's columns with a ring of lethal ones round them (outside the bounds there is no
+// floor), each holding its distance to the nearest lethal column in decimetres, capped at 255.
+struct Ground {
+    float x0 = 0, z0 = 0, cs = 1; // the first column's corner (the ring's) and the column size
+    int w = 0, h = 0;
+    std::vector<uint8_t> dm;
+    std::vector<float> top; // the highest span's top; -inf with none
+};
+
+// A column is lethal when none of its spans tops out where a kart standing on it (centre at top + ride) is clear of
+// every hazard box. Then two chamfer passes (steps of cs and cs x sqrt 2) give each column its distance, over the
+// ground a kart drives: from a lethal column, or between two whose tops differ by at most kWallStep. A rail or a wall
+// in between is not crossed, so a railed bridge over the void is not near it.
+constexpr float kWallStep = 0.5f; // m
+
+Ground buildGround(const rcHeightfield& hf, std::span<const sim::HazardBox> hazards, float ride)
+{
+    Ground g;
+    g.cs = hf.cs;
+    g.x0 = hf.bmin[0] - hf.cs;
+    g.z0 = hf.bmin[2] - hf.cs;
+    g.w = hf.width + 2;
+    g.h = hf.height + 2;
+    const auto cells = static_cast<std::size_t>(g.w) * static_cast<std::size_t>(g.h);
+    g.dm.assign(cells, 0);
+    std::vector<float>& top = g.top;
+    top.assign(cells, -std::numeric_limits<float>::infinity());
+    for (int z = 0; z < hf.height; ++z) {
+        for (int x = 0; x < hf.width; ++x) {
+            const float cx = hf.bmin[0] + (static_cast<float>(x) + 0.5f) * hf.cs;
+            const float cz = hf.bmin[2] + (static_cast<float>(z) + 0.5f) * hf.cs;
+            const auto i = static_cast<std::size_t>((z + 1) * g.w + x + 1);
+            for (const rcSpan* s = hf.spans[x + z * hf.width]; s != nullptr; s = s->next) {
+                top[i] = hf.bmin[1] + static_cast<float>(s->smax) * hf.ch;
+                const float y = top[i] + ride;
+                const bool safe = std::none_of(hazards.begin(), hazards.end(), [&](const sim::HazardBox& b) {
+                    return cx >= b.min.x && cx <= b.max.x && cz >= b.min.z && cz <= b.max.z && y >= b.min.y &&
+                           y <= b.max.y;
+                });
+                g.dm[i] = safe ? uint8_t{255} : g.dm[i];
+            }
+        }
+    }
+    const int ortho = static_cast<int>(hf.cs * 10.0f + 0.5f), diag = static_cast<int>(hf.cs * 14.142136f + 0.5f);
+    const auto at = [&g](int x, int z) -> uint8_t& { return g.dm[static_cast<std::size_t>(z * g.w + x)]; };
+    const auto topAt = [&](int x, int z) { return top[static_cast<std::size_t>(z * g.w + x)]; };
+    const auto relax = [&](int x, int z, int nx, int nz, int step) {
+        if (nx >= 0 && nx < g.w && nz >= 0 && nz < g.h &&
+            (at(nx, nz) == 0 || std::fabs(topAt(nx, nz) - topAt(x, z)) <= kWallStep)) {
+            at(x, z) = static_cast<uint8_t>(std::min<int>(at(x, z), at(nx, nz) + step));
+        }
+    };
+    for (int z = 0; z < g.h; ++z) {
+        for (int x = 0; x < g.w; ++x) {
+            relax(x, z, x - 1, z, ortho);
+            relax(x, z, x - 1, z - 1, diag);
+            relax(x, z, x, z - 1, ortho);
+            relax(x, z, x + 1, z - 1, diag);
+        }
+    }
+    for (int z = g.h - 1; z >= 0; --z) {
+        for (int x = g.w - 1; x >= 0; --x) {
+            relax(x, z, x + 1, z, ortho);
+            relax(x, z, x + 1, z + 1, diag);
+            relax(x, z, x, z + 1, ortho);
+            relax(x, z, x - 1, z + 1, diag);
+        }
+    }
+    return g;
+}
+
 template <typename T> using Owned = std::unique_ptr<T, void (*)(T*)>;
 
 void require(bool ok, const char* step)
@@ -127,8 +226,10 @@ void require(bool ok, const char* step)
     }
 }
 
-// Recast's poly mesh of the soup, with D6's settings and B1's area cells.
-Owned<rcPolyMesh> buildPolyMesh(const Soup& soup, float radius, const NavConfig& c)
+// Recast's poly mesh of the soup, with D6's settings, B1's area cells and D11's holes; and, with hazard boxes, FX1's
+// ground map of the heightfield.
+Owned<rcPolyMesh> buildPolyMesh(const Soup& soup, float radius, const NavConfig& c, std::span<const FloorBox> holes,
+                                std::span<const sim::HazardBox> hazards, float ride, Ground& ground)
 {
     const int nv = static_cast<int>(soup.verts.size() / 3), nt = static_cast<int>(soup.tris.size() / 3);
     if (nt == 0) {
@@ -165,6 +266,9 @@ Owned<rcPolyMesh> buildPolyMesh(const Soup& soup, float radius, const NavConfig&
     Owned<rcCompactHeightfield> chf{rcAllocCompactHeightfield(), rcFreeCompactHeightfield};
     require(chf && rcBuildCompactHeightfield(&ctx, cfg.walkableHeight, cfg.walkableClimb, *hf, *chf),
             "the compact heightfield");
+    if (!hazards.empty()) {
+        ground = buildGround(*hf, hazards, ride);
+    }
     hf.reset();
     require(rcErodeWalkableArea(&ctx, cfg.walkableRadius, *chf), "the erosion");
     // B1: a 4-colour checkerboard of area ids, so that no region, and so no polygon, spans two cells. Every cell's
@@ -176,6 +280,11 @@ Owned<rcPolyMesh> buildPolyMesh(const Soup& soup, float radius, const NavConfig&
             const float hi[3] = {lo[0] + c.areaCell, chf->bmax[1] + 1.0f, lo[2] + c.areaCell};
             rcMarkBoxArea(&ctx, lo, hi, static_cast<unsigned char>(1 + ((i + j) & 1) + 2 * (j & 1)), *chf);
         }
+    }
+    // D11's holes (ADR-006 nav 2). rcMarkBoxArea never repaints a null span, so they could as well come first.
+    for (const FloorBox& b : holes) {
+        const float lo[3] = {b.min.x, b.min.y, b.min.z}, hi[3] = {b.max.x, b.max.y, b.max.z};
+        rcMarkBoxArea(&ctx, lo, hi, RC_NULL_AREA, *chf);
     }
     require(rcBuildDistanceField(&ctx, *chf), "the distance field");
     require(rcBuildRegions(&ctx, *chf, 0, cfg.minRegionArea, cfg.mergeRegionArea), "the regions");
@@ -243,6 +352,7 @@ struct NavGraph::Impl {
     std::vector<uint16_t> next; // [from * n + to]
     std::vector<float> dist;    // [from * n + to]
     NavBuildStats stats;
+    Ground ground; // empty without hazard boxes
 };
 
 NavGraph::NavGraph(const sim::ArenaDef& arena, const sim::HandlingDef& handling, const NavConfig& config)
@@ -257,7 +367,9 @@ NavGraph::NavGraph(const sim::ArenaDef& arena, const sim::HandlingDef& handling,
         std::visit([&soup](const auto& p) { soup.add(p); }, part);
     }
     const float radius = handling.chassisRadius + config.crossTrack;
-    Owned<rcPolyMesh> pm = buildPolyMesh(soup, radius, config);
+    const float ride = sim::rideHeight(handling);
+    Owned<rcPolyMesh> pm = buildPolyMesh(soup, radius, config, featureHoles(arena.features, radius, ride),
+                                         arena.features.hazards, ride, g.ground);
     if (pm->npolys > config.maxNodes || pm->npolys >= kNoNode) {
         throw std::runtime_error("NavGraph: " + std::to_string(pm->npolys) +
                                  " polygons, more than NavConfig::maxNodes (" + std::to_string(config.maxNodes) +
@@ -407,6 +519,51 @@ uint64_t NavGraph::digest() const
     return core::fnv1a64(std::as_bytes(std::span{g.dist}), h);
 }
 
+bool NavGraph::hasGround() const
+{
+    return !impl_->ground.dm.empty();
+}
+
+namespace {
+
+// The ground map's column under p, or -1 outside it.
+std::ptrdiff_t column(const Ground& g, Vec3 p)
+{
+    const float fx = (p.x - g.x0) / g.cs, fz = (p.z - g.z0) / g.cs;
+    if (!(fx >= 0.0f && fz >= 0.0f && fx < static_cast<float>(g.w) && fz < static_cast<float>(g.h))) {
+        return -1;
+    }
+    return static_cast<std::ptrdiff_t>(static_cast<int>(fz) * g.w + static_cast<int>(fx));
+}
+
+} // namespace
+
+float NavGraph::lethalDistance(core::Vec3 p) const
+{
+    const Ground& g = impl_->ground;
+    if (g.dm.empty()) {
+        return kInf;
+    }
+    // Bilinear between the four column centres round p, so that the distance runs smoothly as p moves.
+    const float fx = (p.x - g.x0) / g.cs - 0.5f, fz = (p.z - g.z0) / g.cs - 0.5f;
+    if (!(fx >= 0.0f && fz >= 0.0f && fx < static_cast<float>(g.w - 1) && fz < static_cast<float>(g.h - 1))) {
+        return 0.0f;
+    }
+    const int x = static_cast<int>(fx), z = static_cast<int>(fz);
+    const float u = fx - static_cast<float>(x), w = fz - static_cast<float>(z);
+    const auto at = [&g](int cx, int cz) { return static_cast<float>(g.dm[static_cast<std::size_t>(cz * g.w + cx)]); };
+    const float near = at(x, z) + u * (at(x + 1, z) - at(x, z));
+    const float far = at(x, z + 1) + u * (at(x + 1, z + 1) - at(x, z + 1));
+    return 0.1f * (near + w * (far - near));
+}
+
+float NavGraph::groundTop(core::Vec3 p) const
+{
+    const Ground& g = impl_->ground;
+    const std::ptrdiff_t i = g.dm.empty() ? -1 : column(g, p);
+    return i < 0 ? -kInf : g.top[static_cast<std::size_t>(i)];
+}
+
 struct NavQuery::Impl {
     std::shared_ptr<const NavGraph> graph;
     const dtNavMesh* mesh = nullptr;
@@ -513,19 +670,21 @@ bool NavQuery::clearLine(core::Vec3 a, core::Vec3 b)
     return dtStatusSucceed(status) && t == FLT_MAX && count > 0 && q.path[static_cast<std::size_t>(count - 1)] == end;
 }
 
-float NavQuery::edgeDistance(core::Vec3 p, float radius)
+EdgeReading NavQuery::edgeDistance(core::Vec3 p, float radius)
 {
     Impl& q = *impl_;
+    const NavGraph* ground = q.graph->hasGround() ? q.graph.get() : nullptr;
     Vec3 on;
     const dtPolyRef ref = q.under(p, on);
     if (ref == 0) {
-        return 0.0f;
+        return {0.0f, ground};
     }
     const float c[3] = {on.x, on.y, on.z};
     float d = 0.0f;
     float hit[3];
     float normal[3];
-    return dtStatusSucceed(q.query->findDistanceToWall(ref, c, radius, &q.filter, &d, hit, normal)) ? d : 0.0f;
+    return {dtStatusSucceed(q.query->findDistanceToWall(ref, c, radius, &q.filter, &d, hit, normal)) ? d : 0.0f,
+            ground};
 }
 
 } // namespace kr::bots

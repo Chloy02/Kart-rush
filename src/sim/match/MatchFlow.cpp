@@ -4,6 +4,7 @@
 // Respawns and void deaths (M3 Task 6; D9, D12), and the every-tick clean-up of review minor 1.
 #include "core/FpEnv.hpp"
 #include "sim/match/MatchPhases.hpp"
+#include "sim/world/ArenaFeatures.hpp"
 #include "sim/world/EntityCollision.hpp"
 #include "sim/world/PhysicsWorld.hpp"
 
@@ -25,13 +26,13 @@ void stepMatchFlow(const StepContext& ctx, WorldState& w, EventBuffer& events)
     const MatchRules& rules = rulesOf(ctx);
     const std::array<SpawnPoint, kMaxKarts>& spawns = ctx.world.spawns();
     if (!matchOver(w, rules)) {
-        // Void deaths first (D12): wrecked, not re-placed, even through a shield; credited to an attack at most
-        // attackCreditTicks old. They come before the countdown so that, like phase 5c's wrecks, their delay starts
-        // counting in their own tick: a kart wrecked in tick T drives again in tick T + respawnTicks.
+        // Void deaths first (D12; fellOut, so a hazard too, M6 D4): wrecked, not re-placed, even through a shield;
+        // credited to an attack at most attackCreditTicks old. They come before the countdown so that, like phase 5c's
+        // wrecks, their delay starts counting in their own tick: a kart wrecked in T drives again in T + respawnTicks.
         uint32_t wrecked = 0;
         for (std::size_t seat = 0; seat < w.karts.size(); ++seat) {
             const KartState& k = w.karts[seat];
-            if (takesPartInEntityPhase(k) && k.position.y < kEntityKillHeight) {
+            if (takesPartInEntityPhase(k) && fellOut(ctx.world.features(), k)) {
                 const bool credited = k.lastAttacker >= 0 && w.tick - k.lastAttackTick <= rules.attackCreditTicks;
                 wreckKart(rules, w, static_cast<uint8_t>(seat),
                           credited ? static_cast<uint8_t>(k.lastAttacker) : kNoSeat, DamageCause::Void, events);
@@ -58,7 +59,7 @@ void stepMatchFlow(const StepContext& ctx, WorldState& w, EventBuffer& events)
         // M1 does, so that its position never leaves the wire's range while the results show. No wreck, no score.
         for (std::size_t seat = 0; seat < w.karts.size(); ++seat) {
             KartState& k = w.karts[seat];
-            if (takesPartInEntityPhase(k) && k.position.y < kEntityKillHeight) {
+            if (takesPartInEntityPhase(k) && fellOut(ctx.world.features(), k)) {
                 placeAtSpawn(k, ctx.handling, spawns[seat]);
             }
         }

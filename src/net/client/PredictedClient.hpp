@@ -11,6 +11,9 @@
 //   - the server reports how far ahead the client's inputs arrive (the lead), and the tick clock runs a little faster
 //     or slower until it is 1-3 ticks. A client that is too far off, or that stalled, resyncs from the newest snapshot.
 // The loop's order is fixed (PredictedClient.cpp): drain, sync or reconcile, resync, due ticks.
+// M5 D14 holds back a predicted wreck until it is certain (every occupied seat's input known from the reconciled
+// snapshot through its tick) or confirmed, and presented() shows the kart as it was until then. M5 D15 smooths the
+// drawn rotation as M1 smooths the position.
 //
 // Used by one thread, which constructs it, pumps it and reads it: its simulation builds and queries its physics world
 // on that thread (ADR-002). The decoder (about 100 KB) is on the heap, so the client itself is small enough for a
@@ -64,6 +67,7 @@ struct ClientConfig {
     sim::ArenaDef arena = sim::provingGrounds();
     sim::HandlingDef handling{};
     sim::MatchRules rules{}; // M3: the server's rules, set on both ends (D1, D3; M5 puts the length in Welcome)
+    uint8_t arenaId = 0;     // M5: the arena's id in ArenaIds, checked against Welcome's (D5)
 };
 
 // Why the client replayed, or resynced, at a snapshot.
@@ -105,7 +109,8 @@ struct ClientStats {
     int64_t srttUs = 0;                       // smoothed RTT, RFC 6298 (m16); 0 until the first sample
     std::vector<float> localCorrectionMeters; // raw, before smoothing: one entry per correction, the own kart's move
     float rate = 1.0f;                        // the tick clock's speed: 1 +- 5% (time dilation)
-    uint32_t staleSnapshots = 0; // snapshots or parts that were not newer than the newest complete one, dropped
+    uint32_t staleSnapshots = 0;         // snapshots or parts that were not newer than the newest complete one, dropped
+    uint32_t tentativeWrecksDropped = 0; // M5 D14: predicted wrecks never shown, as a replay or the horizon undid them
 };
 
 class PredictedClient {
@@ -125,6 +130,14 @@ class PredictedClient {
     [[nodiscard]] uint8_t seat() const;
     // The predicted world: at the start of predictedTick().
     [[nodiscard]] const sim::WorldState& predicted() const;
+    // What to draw (M5 D14, Task 6): predicted(), except that a seat with a tentative wreck shows its KartState from
+    // the start of that wreck's tick (the history), held while the wreck is tentative, even once that tick has left the
+    // 64-tick history (review M6). Read between pumps (P5).
+    [[nodiscard]] const sim::WorldState& presented() const;
+    // The transport has not said Disconnected.
+    [[nodiscard]] bool connected() const;
+    // A Reject, or (Task 6) a Welcome that differs from the config: the server's match is not this client's.
+    [[nodiscard]] bool rejected() const;
 
     // Whether a first complete snapshot has put the client on the server's timeline, so it predicts and sends inputs.
     [[nodiscard]] bool synced() const;
@@ -140,8 +153,10 @@ class PredictedClient {
     [[nodiscard]] float renderAlpha(int64_t nowUs) const;
     // The pose to draw `seat` with, one tick behind the prediction (D10): interpolatePose from the pose at the start of
     // the tick run last to the newest, by alpha. Each pose is the smoothed position (renderPosition) and the
-    // simulation's normalised rotation; orientation is not smoothed (D9). A first sync and a resync snap, so both are
-    // the same pose then. An empty seat, or one out of range, gives the identity pose.
+    // simulation's normalised rotation, smoothed too since M5 (D15: ErrorSmoother::renderRotation). A first sync and a
+    // resync snap, so both are the same pose then. An empty seat, or one out of range, gives the identity pose. M5
+    // (D14): a seat with a tentative wreck gets the held pose of presented(), its position and normalised rotation, at
+    // both ends, so nothing draws the wreck early (review I4).
     [[nodiscard]] core::Pose renderPose(uint8_t seat, float alpha) const;
     // The tick clock's speed, also in stats().rate.
     [[nodiscard]] float rate() const { return tickClock_.rate(); }
@@ -165,7 +180,6 @@ class PredictedClient {
     void setReconcileLog(std::function<void(const ReconcileRecord&)> log) { reconcileLog_ = std::move(log); }
 
   private:
-    using Positions = std::array<core::Vec3, sim::kMaxKarts>;
     using Poses = std::array<core::Pose, sim::kMaxKarts>;
     struct Gathered {
         std::array<sim::InputCmd, sim::kMaxKarts> inputs{};
@@ -187,6 +201,13 @@ class PredictedClient {
     void replayMismatch();
     [[nodiscard]] bool inputsDiffer(sim::Tick from) const;
     [[nodiscard]] Gathered gather(sim::Tick tick) const;
+    // M5 D14: every occupied seat's input at `tick` is known: applied or forwarded, or our own, which counts only while
+    // the newest reported lead is >= 2 or the server has said it holds it (review I3).
+    [[nodiscard]] bool inputsKnown(sim::Tick tick) const;
+    // M5 D14, after each reconcile at S: the tentative wrecks before S are dropped, and those through certainEnd_ play.
+    void settleWrecks();
+    // M5 D14: presented() and the held seats, at the end of each pump.
+    void holdTentativeWrecks();
     void stepTick(sim::Tick tick, const Gathered& in, uint32_t pass);
     // Restores the newest snapshot and steps its tick up to `to` (exclusive) on the best inputs, never sampling the
     // source. The ledger and the smoother are not touched: callers differ in what they do about them.
@@ -195,7 +216,8 @@ class PredictedClient {
     void runTick(sim::Tick tick, int64_t nowUs);
     void sendInputUp(int64_t nowUs);
     void sendHello(int64_t nowUs);
-    [[nodiscard]] Positions positions() const;
+    // Every seat's simulated position and rotation, now: what a correction moves.
+    [[nodiscard]] Poses simPoses() const;
     // Every seat's renderPosition and normalised rotation, now.
     [[nodiscard]] Poses smoothedPoses() const;
     void logReconcile(ReplayTrigger trigger);
@@ -219,6 +241,7 @@ class PredictedClient {
     std::function<void(const ReconcileRecord&)> reconcileLog_;
 
     bool connected_ = false;
+    bool disconnected_ = false; // the transport said Disconnected: for good, as an endpoint connects once
     bool joined_ = false;
     bool rejected_ = false;
     bool synced_ = false;
@@ -230,6 +253,14 @@ class PredictedClient {
     bool havePending_ = false;       // a snapshot has been processed and not yet reconciled
     sim::Tick lastReconciled_ = 0;   // the tick of the snapshot reconciled before newest_
     sim::Tick leadIgnoreBefore_ = 0; // lead reports from snapshots before this tick are the server's pre-resync window
+    // M5 D14: the inputs of [S, certainEnd_) are known, S being the snapshot reconciled last; nothing is certain at 0.
+    sim::Tick certainEnd_ = 0;
+    bool earlyInputs_ = false;  // the newest snapshot reports our lead >= 2 ticks (I3); unknown is not
+    sim::Tick ownHeldEnd_ = 0;  // the newest snapshot says the server holds our inputs on [S, ownHeldEnd_)
+    sim::WorldState presented_; // predicted() with the held seats patched; meaningful while heldSeats_ != 0
+    uint8_t heldSeats_ = 0;     // bit i: seat i has a tentative wreck, and is shown as before it
+    std::array<sim::KartState, sim::kMaxKarts> heldKarts_{}; // each held seat's pose, kept past the 64-tick history
+    uint8_t arenaId_ = 0;                                    // the config's, checked against Welcome's (D5)
     uint8_t occupiedSeats_ = 0;
     uint32_t replayPass_ = 0;
     bool anyRun_ = false;

@@ -12,11 +12,11 @@ Kart Rush (a working title) is an original 3D kart-battle arena game for native 
 
 It is written in C++20 on [raylib](https://www.raylib.com), [Jolt Physics](https://github.com/jrouwe/JoltPhysics), [ENet](https://github.com/lsalzman/enet) and [Recast/Detour](https://github.com/recastnavigation/recastnavigation). Every dependency is vendored in `third_party/` and builds offline.
 
-**Status: milestones M0 (foundations) and M1 (the headless simulation and netcode skeleton, version 0.2.0) are complete. M2 (the first playable build, version 0.3.0) is built, and is complete when the owner's exit check passes: the frame budget on the dev laptop's real GPU, ⟨M2 exit⟩. M3 (combat, version 0.4.0) is built, and is complete when the owner's exit check passes: a full match against the idle karts, and the frame budget with combat, ⟨M3 exit⟩. M4 (bots, version 0.5.0) is built, and is complete when the owner's exit check passes: a full 3-minute match against 7 bots, with the soak metrics within budget, ⟨M4 exit⟩.** The game (`kartrush`) opens a window and plays a 3-minute combat match in Proving Grounds, with you and 7 bots at three difficulty levels: four weapons from loot boxes, wrecks, respawns, scores and a results screen, with a full HUD, particles and the first sound effects. It has no menus or music yet. It also runs four headless tools (`--handling-test`, `--sim-match`, `--bench-sim` and `--compare-images`). The dedicated server (`kartrush-server`) is still a stub that answers `--version` and `--help`.
+**Status: milestones M0 (foundations) and M1 (the headless simulation and netcode skeleton, version 0.2.0) are complete. M2 (the first playable build, version 0.3.0) is built, and is complete when the owner's exit check passes: the frame budget on the dev laptop's real GPU, ⟨M2 exit⟩. M3 (combat, version 0.4.0) is built, and is complete when the owner's exit check passes: a full match against the idle karts, and the frame budget with combat, ⟨M3 exit⟩. M4 (bots, version 0.5.0) is built, and is complete when the owner's exit check passes: a full 3-minute match against 7 bots, with the soak metrics within budget, ⟨M4 exit⟩. M5 (online play, version 0.6.0) is complete: its automated gates pass, and by the owner's decision (2026-12-16) the per-milestone exit checks are replaced by one combined hands-on check after M6.** The game (`kartrush`) opens a window and plays a 3-minute combat match in Proving Grounds, with you and 7 bots at three difficulty levels: four weapons from loot boxes, wrecks, respawns, scores and a results screen, with a full HUD, particles and the first sound effects. It plays online too: host a match, join one by address or from the LAN, or play on the dedicated server (`kartrush-server`), with bots in the empty seats. It has no menus or music yet. It also runs five headless tools (`--handling-test`, `--sim-match`, `--bench-sim`, `--compare-images` and `--net-client`, a bot client for online tests).
 
 ## Install
 
-Each [release](https://github.com/Chloy02/Kart-rush/releases) has these packages for 64-bit x86, with a `SHA256SUMS` file to check them against. The Linux packages need a desktop with OpenGL 3.3 (X11, or XWayland on Wayland). VER below is the version, such as 0.5.0.
+Each [release](https://github.com/Chloy02/Kart-rush/releases) has these packages for 64-bit x86, with a `SHA256SUMS` file to check them against. The Linux packages need a desktop with OpenGL 3.3 (X11, or XWayland on Wayland). VER below is the version, such as 0.6.0.
 
 | Package | For | How to install |
 |---|---|---|
@@ -70,12 +70,11 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 ./build/dev/bin/kartrush --script FILE --telemetry FILE   # an automated play-test (run it through scripts/offscreen.sh)
 ./build/dev/bin/kartrush --compare-images A.png B.png [--region x,y,w,h] [--exact]   # compare two screenshots: JSON
 ./scripts/bench-sim.sh                     # the step-cost and bot-think gates: release build, pinned to a core; needs a quiet machine
-```
-
-**Planned (see the milestone table in the spec):**
-
-```sh
-./build/dev/bin/kartrush-server --port 47831 --arenas lava-isle,sky-docks --bots fill   # later: the server
+./build/dev/bin/kartrush-server --lan      # the dedicated server on UDP 47831, answering LAN discovery (see Online play)
+./build/dev/bin/kartrush --net-client 127.0.0.1   # a headless bot client: join a room, play one match, print JSON
+./build/dev/bin/kartrush --net-client --host --bind 127.0.0.1 --port 0   # the same, hosting the room in-process
+./scripts/test-online.sh                   # online play in the Wine container, no network: Linux server, Linux and Wine clients,
+                                           # then a Linux host and a Wine client (--linux-only: no Windows build needed)
 ```
 
 Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/bin/`:
@@ -170,6 +169,66 @@ The game opens a window, so agents and scripts run it only through `scripts/offs
 ```
 
 M3's exit check runs the same command with `--armed-karts`, so the frames include combat. The report's `criterion` block says whether both p95 values pass. The first 3 s of a run are warm-up and are not counted. On a panel with more than 1080 rows, add `--render-scale S` with S = 1080 divided by the rows, so that the scene is 1080 rows high.
+
+## Online play
+
+Up to 8 karts play a match, and bots fill the empty seats. The game uses **UDP 47831**, and LAN discovery **UDP 47830**. Every player needs the same version of Kart Rush: another version is refused with a version mismatch.
+
+```sh
+./run.sh --host --name ALICE              # host a match from the game
+./run.sh --join 192.168.1.20 --name BOB   # join the match at that address (ADDRESS:PORT for another port)
+./run.sh --join                           # pick a match on the LAN
+./build/dev/bin/kartrush-server --lan     # the dedicated server, which LAN players can find
+```
+
+- **Hosting:** `--host` runs the match on your machine and puts you in its lobby. You play with no lag, and the other players join over the network. A game host answers LAN discovery.
+- **Joining:** `--join ADDRESS` joins a game host or a dedicated server. `--join` alone lists the matches on your LAN, with their players, arena and whether they need a password: pick one with Up and Down, and press **Enter**.
+- **The lobby** shows the 8 seats, with each player's name and the bots. **R** readies you, and **Q** quits.
+  - The host changes the settings: **1** the arena, **2** the length (120, 180 or 300 s), **3** bots on or off, **4** the bots' level, **5** the most players.
+  - The countdown starts when the first player readies (3 s, or 10 s on a dedicated server), and ends at once when everyone is ready.
+  - After the results, everyone is back in the lobby for the next match. A player who arrives during a match waits there for the next one. A player who leaves mid-match leaves an idle kart.
+- **If the host leaves,** the match ends for everyone, with a message.
+
+**Online options** (with `--host` or `--join`; the text is `--help`'s):
+
+| Option | What it does |
+|---|---|
+| `--host` | host a match: R readies you in its lobby, 1 to 5 change its settings |
+| `--join [ADDRESS[:PORT]]` | join the match at ADDRESS; without one, pick a match on the LAN |
+| `--name NAME` | your name in the lobby, at most 16 characters (default PLAYER) |
+| `--port N` | the port to host on, 0 for any free one, or to join (default 47831) |
+| `--password P` | the match's password, at most 32 characters (default none) |
+| `--bind ADDR` | the address to host on (default 0.0.0.0, every interface); with a loopback address such as 127.0.0.1, LAN discovery stays on this machine |
+
+**The dedicated server, `kartrush-server`,** runs a room with no host: players join, ready up and play, and bots fill the empty seats. It opens no window and needs no GPU. It runs until Ctrl+C or SIGTERM, and logs to standard error, starting with `kartrush-server: listening on ADDRESS:PORT`. It exits with 0 after a clean stop, 2 for a usage error, 3 when the port cannot be bound, and 1 when the `--report` file cannot be written. Its options (`kartrush-server --help`):
+
+| Option | What it does |
+|---|---|
+| `--port N` | the game's UDP port (default 47831) |
+| `--bind ADDR` | the address to listen on (default 0.0.0.0: every interface) |
+| `--arenas a,b` | the arenas, one per match in turn (default proving-grounds) |
+| `--max-players N` | the most humans, 1 to 8 (default 8) |
+| `--bots fill\|N\|off` | bots in the empty seats (default fill); 0 is off, and 1 to 8 fill too, for now |
+| `--bot-skill L` | the bots' level: easy, normal or hard (default normal) |
+| `--password P` | the password to join, at most 32 bytes; it crosses the network unencrypted |
+| `--match-seconds N` | 10 to 600 (default 180) |
+| `--countdown N` | seconds from the first ready to the start, 0 to 600 (default 10) |
+| `--name NAME` | the server's name in the lobby and the LAN list: 1 to 24 printable ASCII bytes (default Kart Rush) |
+| `--lan` | answer LAN discovery (off by default) |
+| `--discovery-port N` | the LAN discovery port (default 47830) |
+| `--seed N` | the first match's seed; each later match's is one more (default 1) |
+| `--once` | stop once the first match is back in the lobby |
+| `--report FILE` | write the report there, as JSON, when the server stops |
+
+To run several matches on one machine, start several servers on different ports.
+
+**Playing over the internet:**
+- **Forward UDP 47831** on the host's router to the machine that hosts (a game host or `kartrush-server`), and allow it through that machine's firewall. The others join with `--join` and the router's public address. LAN discovery does not cross the internet, so they always join by address.
+- **Behind carrier-grade NAT** (CGNAT, common on mobile and some home connections: the router's internet address is not your public one, or is in 100.64.0.0/10), forwarding cannot work, so you can't host from home. Either:
+  - run `kartrush-server` on a VPS, a small rented server with a public IPv4 address, forward nothing, and everyone joins its address; or
+  - join everyone to a VPN overlay such as [Tailscale](https://tailscale.com) (or ZeroTier), and join the host by its Tailscale address (100.x.y.z). Discovery does not cross Tailscale either.
+- Kart Rush uses IPv4 only, with no UPnP and no NAT traversal.
+- **Security:** traffic is unencrypted and the password crosses the network in clear, and a game host could cheat. For a fair match among strangers, use a dedicated server. See [SECURITY.md](SECURITY.md).
 
 ## Licence
 

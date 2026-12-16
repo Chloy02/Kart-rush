@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Combat decisions (M4 D10, D11). Every pose is plannedPose's, 12 ticks on, because the input decided here runs at the
-// plan tick (D1). Angles are dot products only, and the one root is std::sqrt's, which IEEE 754 defines exactly (I7).
+// Combat decisions (M4 D10, D11; M6 Task 14). Every pose is plannedPose's, 12 ticks on, because the input decided here
+// runs at the plan tick (D1). Angles are dot products only, and the one root is std::sqrt's, which IEEE 754 defines
+// exactly (I7).
 #include "bots/BotCombat.hpp"
 
 #include "bots/BotPose.hpp"
 #include "sim/match/Weapons.hpp"
+#include "sim/world/EntityState.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,8 +22,10 @@ namespace kr::bots {
 namespace {
 
 constexpr float kInf = std::numeric_limits<float>::infinity();
-constexpr float kKeepTarget = 0.75f;      // the current target is kept unless another is at least 25% nearer (D10)
-constexpr float kMineClosingSpeed = 1.0f; // m/s: a pursuer behind "closes" faster than this (D11)
+constexpr float kKeepTarget = 0.75f;          // the current target is kept unless another is at least 25% nearer (D10)
+constexpr float kMineClosingSpeed = 1.0f;     // m/s: a pursuer behind "closes" faster than this (D11)
+constexpr float kBoomerConeCos = 0.93969262f; // 20 deg: the Boomer's "ahead" (M6 Task 14)
+constexpr float kSentryReach = 20.0f;         // m: a Sentry goes down for a target this near (its gun reaches 25)
 
 [[nodiscard]] bool live(const sim::KartState& k)
 {
@@ -32,6 +36,17 @@ constexpr float kMineClosingSpeed = 1.0f; // m/s: a pursuer behind "closes" fast
 [[nodiscard]] bool shielded(const sim::KartState& k)
 {
     return k.invulnTicks > kPlanAheadTicks;
+}
+
+// Still in Overdrive at the plan tick (M6 D14): immune to every hit, and its touch is lethal.
+[[nodiscard]] bool inOverdrive(const sim::KartState& k)
+{
+    return sim::overdriveActive(k) && k.weaponCooldown > kPlanAheadTicks;
+}
+
+[[nodiscard]] bool immune(const sim::KartState& k)
+{
+    return shielded(k) || inOverdrive(k);
 }
 
 [[nodiscard]] core::Vec3 planar(core::Vec3 v)
@@ -74,7 +89,7 @@ constexpr float kMineClosingSpeed = 1.0f; // m/s: a pursuer behind "closes" fast
     const sim::KartState& k = w.karts[me];
     for (std::size_t e = 0; e < w.karts.size(); ++e) {
         const sim::KartState& enemy = w.karts[e];
-        if (e == me || ((spared >> e) & 1u) != 0 || !live(enemy) || shielded(enemy)) {
+        if (e == me || ((spared >> e) & 1u) != 0 || !live(enemy) || immune(enemy)) {
             continue;
         }
         const core::Vec3 d = planar(plannedPose(enemy).position - pm.position);
@@ -99,7 +114,9 @@ uint8_t chooseTarget(const sim::WorldState& w, uint8_t me, uint8_t botMask, cons
                      uint8_t current)
 {
     const auto isBot = [&](std::size_t t) { return ((botMask >> t) & 1u) != 0; };
-    const auto candidate = [&](std::size_t t) { return t != me && live(w.karts[t]) && s.distance[t] < kInf; };
+    const auto candidate = [&](std::size_t t) {
+        return t != me && live(w.karts[t]) && !inOverdrive(w.karts[t]) && s.distance[t] < kInf;
+    };
     bool botCandidate = false;
     for (std::size_t t = 0; t < w.karts.size(); ++t) {
         botCandidate = botCandidate || (candidate(t) && isBot(t));
@@ -122,7 +139,8 @@ uint8_t chooseTarget(const sim::WorldState& w, uint8_t me, uint8_t botMask, cons
 
 bool unarmed(const sim::KartState& k)
 {
-    return k.weapon == static_cast<uint8_t>(sim::WeaponKind::None) || (k.ammo == 0 && !sim::spikeActive(k));
+    return k.weapon == static_cast<uint8_t>(sim::WeaponKind::None) ||
+           (k.ammo == 0 && !sim::spikeActive(k) && !sim::overdriveActive(k));
 }
 
 int chooseBox(const sim::WorldState& w, uint8_t me, std::span<const core::Vec3> lootPoints,
@@ -168,7 +186,9 @@ core::Vec3 rocketAim(const sim::KartState& me, const sim::KartState& target, con
     if (skill.leadsTarget) {
         // s seconds after the press, the rocket is (muzzle + speed (s - windup)) out along the heading from the kart,
         // which goes on at its velocity, as the target does at its own: |r + u s| = speed s - c, for s >= windup.
-        const sim::WeaponDef& def = sim::weaponDef(sim::WeaponKind::TriRockets);
+        const sim::WeaponDef& def = sim::weaponDef(me.weapon == static_cast<uint8_t>(sim::WeaponKind::FrostBlaster)
+                                                       ? sim::WeaponKind::FrostBlaster
+                                                       : sim::WeaponKind::TriRockets);
         const float windup = static_cast<float>(def.windupTicks) * sim::kDt;
         const float muzzleAhead = core::length(sim::muzzle(me) - me.position);
         const float c = def.speed * windup - muzzleAhead;
@@ -185,11 +205,16 @@ core::Vec3 rocketAim(const sim::KartState& me, const sim::KartState& target, con
     return aim + core::Vec3{dir.z, 0.0f, -dir.x} * (aimDraw * skill.aimError * core::length(to));
 }
 
+bool canFire(const sim::KartState& k)
+{
+    return k.ammo > 0 && k.weaponCooldown <= kPlanAheadTicks && k.freezeTicks <= kPlanAheadTicks;
+}
+
 bool wantsFire(const sim::WorldState& w, uint8_t me, uint8_t target, const Sight& s, const BotSkillDef& skill,
                core::Vec3 aimPoint, uint8_t spared)
 {
     const sim::KartState& k = w.karts[me];
-    if (k.ammo == 0 || k.weaponCooldown > kPlanAheadTicks) {
+    if (!canFire(k)) {
         return false; // an empty or spent hand, or a press the sim would ignore
     }
     const PlannedPose pm = plannedPose(k);
@@ -197,14 +222,21 @@ bool wantsFire(const sim::WorldState& w, uint8_t me, uint8_t target, const Sight
     if (kind == sim::WeaponKind::PocketMines) {
         return minesWanted(w, me, pm, skill, spared);
     }
-    if (target >= w.karts.size() || target == me || !live(w.karts[target]) || shielded(w.karts[target]) ||
-        ((s.clear >> target) & 1u) == 0) {
+    if (target >= w.karts.size() || target == me || !live(w.karts[target]) || immune(w.karts[target])) {
+        return false;
+    }
+    if (kind == sim::WeaponKind::Boomer) { // a lob: no sight needed, and the reach is boomerCharge's
+        const float dist = core::length(planar(aimPoint - pm.position));
+        return dist >= sim::weaponDef(kind).minRange && inCone(pm, aimPoint, dist, kBoomerConeCos);
+    }
+    if (((s.clear >> target) & 1u) == 0) {
         return false;
     }
     switch (kind) {
     case sim::WeaponKind::Stinger:
         return k.ammo == sim::kStingerRounds && inCone(pm, aimPoint, skill.stingerRange, kAheadCos);
-    case sim::WeaponKind::TriRockets: {
+    case sim::WeaponKind::TriRockets:
+    case sim::WeaponKind::FrostBlaster: {
         // The sim launches along the forward at the end of the wind-up, not at the press (review M4): a kart still
         // swinging presses on the heading it will have then.
         PlannedPose launch = pm;
@@ -212,13 +244,53 @@ bool wantsFire(const sim::WorldState& w, uint8_t me, uint8_t target, const Sight
         return inCone(launch, aimPoint, kRocketRange, skill.fireConeCos);
     }
     case sim::WeaponKind::SpikeRing:
+    case sim::WeaponKind::Overdrive:
         return inCone(pm, aimPoint, skill.spikeRange, kAheadCos);
+    case sim::WeaponKind::Sentry:
+        return core::length(planar(aimPoint - pm.position)) <= kSentryReach;
     default:
         return false; // None, or a value no weapon has
     }
 }
 
-uint8_t fireButtons(bool want, const BotSkillDef& skill, FireMemory& m, uint8_t& charge)
+uint8_t boomerCharge(const sim::KartState& me, core::Vec3 aimPoint, const BotSkillDef& skill, const sim::HandlingDef& h,
+                     float aimDraw)
+{
+    const sim::WeaponDef& def = sim::weaponDef(sim::WeaponKind::Boomer);
+    const PlannedPose pm = plannedPose(me);
+    // Easy takes the kart as still on its planned pose. Otherwise the kart goes from where it is now to the launch, 12
+    // + 6 ticks on, pursuing its target at full throttle: the drive's accel0 (1 - (v / top)^2) a tick up to the top
+    // speed (the drive makes up the drag below it), and the shell keeps the speed it launches at.
+    float distance = core::length(planar(aimPoint - (skill.leadsTarget ? me.position : pm.position)));
+    distance *= 1.0f + aimDraw * skill.aimError;
+    float speed = 0.0f, travel = 0.0f;
+    if (skill.leadsTarget) {
+        speed = pm.speed;
+        for (int t = 0; t < kPlanAheadTicks + def.windupTicks; ++t) {
+            travel += speed * sim::kDt;
+            if (speed >= 0.0f && speed < h.topSpeed) {
+                const float r = speed / h.topSpeed;
+                speed += h.accel0 * (1.0f - r * r) * sim::kDt;
+            }
+        }
+    }
+    const float gravity = h.gravity * sim::kindDef(sim::EntityKind::Shell).gravityScale;
+    const float ahead = travel + core::length(sim::muzzle(me) - me.position);
+    const auto landing = [&](uint8_t c) {
+        const float range = sim::boomerRange(c);
+        return ahead + range + speed * std::sqrt(2.0f * range / gravity);
+    };
+    if (landing(1) > distance + def.splashRadius || landing(def.fullChargeTicks) < distance - def.splashRadius) {
+        return 0; // no charge lands within the splash of it
+    }
+    uint8_t c = 1;
+    while (c < def.fullChargeTicks && landing(c) < distance) {
+        ++c;
+    }
+    return c;
+}
+
+uint8_t fireButtons(bool want, const BotSkillDef& skill, FireMemory& m, uint8_t& charge, uint8_t hold)
 {
     charge = 0;
     const bool blind = m.blindPlans > 0;
@@ -227,8 +299,15 @@ uint8_t fireButtons(bool want, const BotSkillDef& skill, FireMemory& m, uint8_t&
     }
     m.heldPlans = want ? static_cast<uint8_t>(std::min(m.heldPlans + 1, 255)) : uint8_t{0};
     if (m.pressed) {
+        if (m.charge < hold) {
+            ++m.charge;
+            return sim::kFireHeld;
+        }
         m.pressed = false;
-        charge = 1;
+        charge = m.charge;
+        if (hold > 0) {
+            m.blindPlans = kPlanAheadTicks; // the Boomer fires on the release, not the press
+        }
         return sim::kFireReleased;
     }
     if (blind || m.heldPlans <= skill.reactionTicks) {
@@ -237,6 +316,7 @@ uint8_t fireButtons(bool want, const BotSkillDef& skill, FireMemory& m, uint8_t&
     m.pressed = true;
     m.heldPlans = 0;
     m.blindPlans = kPlanAheadTicks;
+    m.charge = 1;
     return sim::kFireHeld | sim::kFirePressed;
 }
 

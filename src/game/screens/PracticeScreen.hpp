@@ -5,7 +5,9 @@
 // your kart. Each frame it hands the match your input, pumps it once, and then, between pumps (rule P5), reads where
 // the karts are. With combat (M3, the default) it also turns the ledger into the match feed's cues (particles, sounds,
 // fades), fills the match HUD, follows your killer while you are wrecked, and ends with the winner and the results
-// (D13): Enter plays a new match, Q quits.
+// (D13): Enter plays a new match, Q quits. It draws presented() (M5 D14): the prediction, with a kart whose wreck is
+// still tentative held as it was, which is predicted() itself whenever nothing is held. M5: OnlineScreen makes one for
+// each online match (an online LocalMatchConfig), in the room's seat, with no play again.
 #pragma once
 
 #include "game/app/ChaseCamera.hpp"
@@ -75,7 +77,7 @@ struct CueEffect {
 
 class PracticeScreen final : public Screen {
   public:
-    explicit PracticeScreen(App& app);
+    PracticeScreen(App& app, LocalMatchConfig first); // first: matchConfigFrom(app.options()), or an online match
     ~PracticeScreen() override;
     PracticeScreen(const PracticeScreen&) = delete;
     PracticeScreen& operator=(const PracticeScreen&) = delete;
@@ -88,8 +90,9 @@ class PracticeScreen final : public Screen {
     // "wrecked") and score (the confirmed block's) of your kart; entities, pickups and wrecks (confirmed
     // EntitySpawned, LootPicked and KartWrecked, every seat's); respawns (Respawn cues); the ledger's plays, confirms
     // and cancels; cancel_then_play (Plays of an event already cancelled: there should be none); match_over and
-    // results; match, this match's number and seed (1, then 2, 3, ... with each play again). The counts are this
-    // match's: Enter's new match starts them again.
+    // results; match, this match's number and seed (1, then 2, 3, ... with each play again); presented_differs, whether
+    // a tentative wreck holds a kart in what is drawn (M5 D14). The counts are this match's: Enter's new match starts
+    // them again.
     [[nodiscard]] std::string telemetry() const override;
     // Stops the match. client_owner_thread_violations, server_owner_thread_violations, and spawn: the own seat's spawn
     // point as [x, z, yaw], which the drive smoke measures from; and hud_status_panel: the Status panel's inside as
@@ -97,6 +100,7 @@ class PracticeScreen final : public Screen {
     // scales.
     [[nodiscard]] std::string finish() override;
     [[nodiscard]] bool ready() const override;
+    [[nodiscard]] const LocalMatch& match() const; // the current one: OnlineScreen counts its owner-thread checks
 
   private:
     struct Round; // one match, and everything that is built afresh with it (wave-A contract notes)
@@ -104,6 +108,8 @@ class PracticeScreen final : public Screen {
     void present(float dtSeconds); // between pumps: the feed, the effects, the camera, the render list and the HUD
 
     App& app_;
+    bool online_;     // no play again
+    uint8_t ownSeat_; // 0 in practice (LocalMatch); online, StartMatch's
     std::unique_ptr<Round> round_;
     std::array<sim::SpawnPoint, sim::kMaxKarts> spawns_{};
     std::vector<core::Vec3> lootPoints_; // ArenaDef::lootPoints

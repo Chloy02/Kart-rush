@@ -5,8 +5,9 @@
 // against a baseline the client acked) and SnapshotPart (type 6, a full snapshot in 2 or 3 parts), the encoders the
 // server uses, and the decoder the client uses. Protocol contract items 3, 5, 6, 8, 9 and 10 (Wire.hpp) land here.
 //
-// Wire format (protocol 2, M3; little-endian bit packing after the type byte, see BitPacking.hpp). S is the snapshot's
-// tick, and every tick on the wire except S itself is an offset from it, so no field holds a full tick but S.
+// Wire format (protocol 2, M3, with protocol 4's u4 kinds; little-endian bit packing after the type byte, see
+// BitPacking.hpp). S is the snapshot's tick, and every tick on the wire except S itself is an offset from it, so no
+// field holds a full tick but S.
 //   delta, type 5: u32 S · u7 S-baseline (even, 2..126) · s8 lead · s8 newest held input - S (-128 = none) ·
 //                  u16 echoMs, then inputs, events, match state, karts and entities, each as a delta against the
 //                  baseline.

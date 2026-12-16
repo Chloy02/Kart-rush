@@ -4,26 +4,33 @@
 // The arena's navigation (M4 Task 2; D6, D7): Proving Grounds through Recast to a graph of Detour polygons, bounded by
 // the 24 m area cells (review B1), with all-pairs next-hop and distance tables and the per-bot queries. Its walls,
 // ledge and bridge are the cases the bots must route around. This file is also Recast's and Detour's link proof.
+// M6 Task 9 (D11) adds Lava Isle and Sky Docks, whose hazard, pad and teleporter boxes are holes in the mesh.
 #include "bots/NavGraph.hpp"
 
+#include "bots/BotFactory.hpp"
 #include "bots/BotRig.hpp"
 #include "core/FpEnv.hpp"
 #include "core/Vec3.hpp"
 #include "sim/SimHarness.hpp"
 #include "sim/kart/HandlingDef.hpp"
+#include "sim/kart/KartState.hpp"
 #include "sim/world/ArenaDef.hpp"
+#include "sim/world/Arenas.hpp"
 #include "sim/world/ProvingGrounds.hpp"
 #include "support/MathTestSupport.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <doctest/doctest.h>
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -100,14 +107,67 @@ float routeLength(const NavGraph& g, Vec3 p, uint16_t from, Vec3 q, uint16_t to)
 }
 
 // The points that must be on the mesh: every spawn and every loot point.
-std::vector<Vec3> keyPoints()
+std::vector<Vec3> keyPoints(const sim::ArenaDef& a = arena())
 {
     std::vector<Vec3> points;
-    for (const sim::SpawnPoint& s : arena().spawns) {
+    for (const sim::SpawnPoint& s : a.spawns) {
         points.push_back(s.ground);
     }
-    points.insert(points.end(), arena().lootPoints.begin(), arena().lootPoints.end());
+    points.insert(points.end(), a.lootPoints.begin(), a.lootPoints.end());
     return points;
+}
+
+#ifdef KR_SANITIZE
+constexpr bool kSanitized = true;
+#else
+constexpr bool kSanitized = false;
+#endif
+
+// M6's arenas (D11), each with its graph's pinned digest: generated on dev Linux, as Proving Grounds' is; a change to
+// NavConfig, the arena or the handling re-pins it, with the reason.
+struct NewArena {
+    std::string title;
+    sim::ArenaDef def;
+    uint64_t digest;
+};
+
+const std::array<NewArena, 2>& newArenas()
+{
+    static const std::array<NewArena, 2> arenas{{
+        {"Lava Isle", sim::lavaIsle(), 0x36d1e5e317414246},
+        {"Sky Docks", sim::skyDocks(), 0x74436799d99f0d25},
+    }};
+    return arenas;
+}
+
+// The process's one build of the arena's graph: the factory's.
+std::shared_ptr<const NavGraph> navOf(const sim::ArenaDef& a)
+{
+    return sharedNavGraph(a, sim::HandlingDef{});
+}
+
+// A hazard, pad or teleporter box, judged as the sim judges a kart's centre: min inclusive, max exclusive.
+struct FeatureBox {
+    Vec3 min, max;
+    [[nodiscard]] bool holds(Vec3 p) const
+    {
+        return p.x >= min.x && p.x < max.x && p.y >= min.y && p.y < max.y && p.z >= min.z && p.z < max.z;
+    }
+};
+
+std::vector<FeatureBox> featureBoxes(const sim::ArenaDef& a)
+{
+    std::vector<FeatureBox> boxes;
+    for (const sim::HazardBox& b : a.features.hazards) {
+        boxes.push_back({b.min, b.max});
+    }
+    for (const sim::JumpPad& b : a.features.pads) {
+        boxes.push_back({b.min, b.max});
+    }
+    for (const sim::Teleporter& b : a.features.teleporters) {
+        boxes.push_back({b.min, b.max});
+    }
+    return boxes;
 }
 
 // A point anywhere over the arena's floor, from a 32-bit LCG.
@@ -460,5 +520,87 @@ TEST_CASE("what a query costs, around the open site where the fights are (report
     CHECK(sink != 0);
     MESSAGE("us per query: nearestNode ", nearest, ", nodeAt ", at, ", clearLine (<= 42 m) ", line, ", edgeDistance ",
             edge);
+}
+
+TEST_CASE("Lava Isle and Sky Docks become graphs within maxNodes, each built in at most 0.6 s at -O2 (M6 D11)")
+{
+    for (const NewArena& a : newArenas()) {
+        const NavBuildStats& s = navOf(a.def)->stats();
+        CHECK(s.nodes >= 16);
+        CHECK(s.nodes <= kMaxNavNodes);
+        if (!kSanitized) {
+            CHECK(s.buildMs <= 600.0);
+        }
+        MESSAGE(a.title, ": nodes ", s.nodes, ", components ", s.components, ", soup triangles ", s.triangles,
+                ", largest polygon ", s.largestArea, " m2, build ", s.buildMs, " ms");
+    }
+}
+
+TEST_CASE("on Lava Isle and Sky Docks every spawn and every loot point snaps to a node, all of one component (D11)")
+{
+    for (const NewArena& a : newArenas()) {
+        const std::shared_ptr<const NavGraph> g = navOf(a.def);
+        NavQuery q(g);
+        std::vector<uint16_t> nodes;
+        for (const Vec3 p : keyPoints(a.def)) {
+            const uint16_t n = q.nearestNode(p, kSnapRadius);
+            CHECK_MESSAGE(n != kNoNode, a.title, ": no node within the snap radius of ", p);
+            if (n != kNoNode) {
+                nodes.push_back(n);
+            }
+        }
+        int apart = 0;
+        for (const uint16_t u : nodes) {
+            for (const uint16_t v : nodes) {
+                apart += std::isfinite(g->distance(u, v)) ? 0 : 1;
+            }
+        }
+        CHECK_MESSAGE(apart == 0, a.title, ": ", apart, " pairs of key points cannot reach each other");
+    }
+}
+
+TEST_CASE("no node of Lava Isle or Sky Docks is in a hazard, pad or teleporter box, at the floor or at a kart's ride "
+          "height, and no floor point over a box is on the mesh (D11)")
+{
+    const float ride = sim::rideHeight(sim::HandlingDef{});
+    for (const NewArena& a : newArenas()) {
+        const std::shared_ptr<const NavGraph> g = navOf(a.def);
+        NavQuery q(g);
+        const std::vector<FeatureBox> boxes = featureBoxes(a.def);
+        REQUIRE_FALSE(boxes.empty());
+        int inside = 0;
+        for (uint16_t n = 0; n < g->nodeCount(); ++n) {
+            const Vec3 c = g->centroid(n);
+            for (const FeatureBox& b : boxes) {
+                inside += b.holds(c) || b.holds(c + Vec3{0.0f, ride, 0.0f}) ? 1 : 0;
+            }
+        }
+        CHECK_MESSAGE(inside == 0, a.title, ": ", inside, " node centroids inside a feature box");
+        // A 1 m grid over each box's footprint, at its floor (its min y): the pads' and teleporters' deck, the pit's
+        // floor. nodeAt looks 2 m up and down.
+        int onMesh = 0;
+        Vec3 first{};
+        for (const FeatureBox& b : boxes) {
+            for (float x = b.min.x + 0.25f; x < b.max.x; x += 1.0f) {
+                for (float z = b.min.z + 0.25f; z < b.max.z; z += 1.0f) {
+                    if (q.nodeAt({x, b.min.y, z}) != kNoNode && onMesh++ == 0) {
+                        first = {x, b.min.y, z};
+                    }
+                }
+            }
+        }
+        CHECK_MESSAGE(onMesh == 0, a.title, ": ", onMesh, " floor points over feature boxes are on the mesh, first ",
+                      first);
+    }
+}
+
+TEST_CASE("Lava Isle's and Sky Docks' graphs have their pinned digests (D11), as Proving Grounds' has")
+{
+    for (const NewArena& a : newArenas()) {
+        const uint64_t d = navOf(a.def)->digest();
+        std::array<char, 24> hex{};
+        std::snprintf(hex.data(), hex.size(), "0x%016llx", static_cast<unsigned long long>(d));
+        CHECK_MESSAGE(d == a.digest, a.title, ": digest ", std::string(hex.data()));
+    }
 }
 } // TEST_SUITE("bots/nav-graph")

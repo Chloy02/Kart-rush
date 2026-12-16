@@ -232,6 +232,14 @@ std::string weaponText(sim::WeaponKind kind, int ammo, int cooldownTicks)
         return ammo > 0 ? std::string("SPIKE RING")
                         : "SPIKE RING · " +
                               std::to_string(secondsUp(static_cast<uint32_t>(std::max(cooldownTicks, 0)))) + "s";
+    case sim::WeaponKind::Boomer: // M6: plain text until M6 Task 19
+        return "BOOMER" + left;
+    case sim::WeaponKind::FrostBlaster:
+        return "FROST BLASTER" + left;
+    case sim::WeaponKind::Overdrive:
+        return "OVERDRIVE";
+    case sim::WeaponKind::Sentry:
+        return "SENTRY";
     case sim::WeaponKind::None:
         break;
     }

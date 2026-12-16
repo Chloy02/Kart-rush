@@ -4,6 +4,7 @@
 // Protocol 2 (M3 Task 2): the match block on the wire, pinned bit for bit and round-tripped exactly in full and as a
 // delta; the two new events, KartWrecked and LootPicked, round-tripped and refused field by field; wireFormEvent, the
 // one check the encoder and the server share (B1); validWorld's respawn point; and a protocol-1 Hello turned away.
+// Protocol 4 (M6 Task 15, D17) widens the event kind, the wreck's cause and the pickup's weapon to u4.
 #include "net/model/BitPacking.hpp"
 #include "net/model/SnapshotCodec.hpp"
 #include "net/model/Wire.hpp"
@@ -112,7 +113,7 @@ TEST_CASE("protocol 2: the match block's layout is pinned bit for bit, in full a
     cur.match.lootReadyTick[0] = s;
     cur.match.lootReadyTick[3] = s + 360;
     cur.match.lootReadyTick[15] = s + 0xFFFF;
-    CHECK(kProtocolVersion == 2);
+    CHECK(kProtocolVersion == 4); // re-pin, M6 D17: protocol 4 widens 4 codes to u4; the match block is protocol 2's
 
     Bits full; // RNG, cooldowns, then the block
     full.u64(cur.rngState).u64(cur.rngInc);
@@ -245,24 +246,26 @@ TEST_CASE("validWorld refuses a respawn point of 8 or more")
     CHECK_FALSE(detail::validWorld(w));
 }
 
-TEST_CASE("KartWrecked and LootPicked round-trip, as a delta and in full, at 23 bits each")
+TEST_CASE("KartWrecked and LootPicked round-trip, as a delta and in full, at 25 bits each")
 {
+    // Re-pin, M6 D17: 25 bits, was 23 (the kind and the cause or weapon are u4), and every cause 1-9 and weapon 1-8.
     const Tick s = 3000;
     QuantizedWorld base = worldAt(s - 10), cur = base;
     cur.tick = s;
     std::vector<SimEvent> events;
-    for (uint8_t cause = 1; cause <= 5; ++cause) {
-        events.push_back(wreck(s - cause, cause, cause == 5 ? kNoSeat : static_cast<uint8_t>(7 - cause),
+    for (uint8_t cause = 1; cause <= 9; ++cause) {
+        events.push_back(wreck(s - cause, cause % 8, cause == 5 ? kNoSeat : static_cast<uint8_t>((cause + 3) % 8),
                                static_cast<DamageCause>(cause)));
     }
     events.push_back(wreck(s - 1023, 7, 0, DamageCause::Ram));
     events.push_back(wreck(s, 0, kNoSeat, DamageCause::Void));
-    for (uint8_t w = 1; w <= 4; ++w) {
-        events.push_back(pickup(s - w, static_cast<uint8_t>(w * 2 - 1), w == 4 ? 15u : w, static_cast<WeaponKind>(w)));
+    for (uint8_t w = 1; w <= 8; ++w) {
+        events.push_back(
+            pickup(s - w, static_cast<uint8_t>((w * 2 - 1) % 8), w == 8 ? 15u : w, static_cast<WeaponKind>(w)));
     }
     events.push_back(pickup(s, 0, 0, WeaponKind::Stinger));
     for (const SimEvent& e : events) {
-        CHECK(detail::eventBits(e) == 23); // u3 kind · u10 age · u3 · u4 · u3
+        CHECK(detail::eventBits(e) == 25); // u4 kind · u10 age · u3 · u4 · u4
         CHECK(wireFormEvent(e));
     }
     SnapshotContent c = contentOf(cur);
@@ -273,8 +276,11 @@ TEST_CASE("KartWrecked and LootPicked round-trip, as a delta and in full, at 23 
     REQUIRE(fullTrip(c, back) == DecodeStatus::Complete);
     CHECK(sameContent(back, c));
     CHECK(back.events[4].seatB == kNoSeat);
-    CHECK(back.events[7].entity == 1);
-    CHECK(back.events[7].seatB == kNoSeat);
+    CHECK(back.events[8].reserved == static_cast<uint8_t>(DamageCause::Shatter)); // the new maxima: cause 9
+    CHECK(back.events[11].entity == 1);
+    CHECK(back.events[11].seatB == kNoSeat);
+    CHECK(back.events[18].reserved == static_cast<uint8_t>(WeaponKind::Sentry)); // and weapon 8
+    CHECK(back.events[18].entity == 15);
 }
 
 TEST_CASE("the decoder refuses a KartWrecked or LootPicked field the wire cannot mean")
@@ -285,7 +291,7 @@ TEST_CASE("the decoder refuses a KartWrecked or LootPicked field the wire cannot
     const auto decodeOne = [&](uint32_t kind, uint32_t a, uint32_t b, uint32_t c, SnapshotContent& out) {
         Bits bits;
         rawDelta(
-            bits, s, age, noInputs, [&](Bits& e) { e.u(1, 6).u(kind, 3).u(2, 10).u(a, 3).u(b, 4).u(c, 3); },
+            bits, s, age, noInputs, [&](Bits& e) { e.u(1, 6).u(kind, 4).u(2, 10).u(a, 3).u(b, 4).u(c, 4); },
             noEntities);
         SnapshotDecoder d;
         prime(d, contentOf(empty));
@@ -300,15 +306,19 @@ TEST_CASE("the decoder refuses a KartWrecked or LootPicked field the wire cannot
                   wreck(s - 2, 3, seatB == 8 ? kNoSeat : static_cast<uint8_t>(seatB), DamageCause::Rocket));
         }
     }
-    for (uint32_t cause = 0; cause < 8; ++cause) { // DamageCause is 1-5
+    for (uint32_t cause = 0; cause < 16; ++cause) { // re-pin, M6 D17: DamageCause is 1-9, in a u4 (0-15)
         CAPTURE(cause);
         CHECK(decodeOne(6, 1, 8, cause, out) ==
-              (cause >= 1 && cause <= 5 ? DecodeStatus::Complete : DecodeStatus::Malformed));
+              (cause >= 1 && cause <= 9 ? DecodeStatus::Complete : DecodeStatus::Malformed));
     }
-    for (uint32_t weapon = 0; weapon < 8; ++weapon) { // WeaponKind is 1-4
+    for (uint32_t weapon = 0; weapon < 16; ++weapon) { // re-pin, M6 D17: WeaponKind is 1-8, in a u4 (0-15)
         CAPTURE(weapon);
         CHECK(decodeOne(7, 2, 9, weapon, out) ==
-              (weapon >= 1 && weapon <= 4 ? DecodeStatus::Complete : DecodeStatus::Malformed));
+              (weapon >= 1 && weapon < kr::sim::kWeaponKinds ? DecodeStatus::Complete : DecodeStatus::Malformed));
+    }
+    for (const uint32_t kind : {0u, 8u, 15u}) { // M6 D17: EventKind is 1-7, in a u4; 8-15 name no event
+        CAPTURE(kind);
+        CHECK(decodeOne(kind, 1, 8, 1, out) == DecodeStatus::Malformed);
     }
     for (uint32_t box = 0; box < 16; ++box) { // every u4 is a box
         REQUIRE(decodeOne(7, 6, box, 3, out) == DecodeStatus::Complete);
@@ -357,7 +367,10 @@ TEST_CASE("wireFormEvent: every kind's own fields, the new kinds' use of reserve
     for (const uint8_t seatB : {uint8_t{8}, uint8_t{9}, uint8_t{15}, uint8_t{16}, uint8_t{0xFE}}) {
         CHECK_FALSE(wireFormEvent(wreck(t, 0, seatB, DamageCause::Mine)));
     }
-    for (const uint8_t cause : {uint8_t{0}, uint8_t{6}, uint8_t{7}, uint8_t{255}}) {
+    for (uint8_t cause = 1; cause <= 9; ++cause) { // re-pin, M6 D17: causes 6-9 travel since protocol 4
+        CHECK(wireFormEvent(wreck(t, 0, 1, static_cast<DamageCause>(cause))));
+    }
+    for (const uint8_t cause : {uint8_t{0}, uint8_t{10}, uint8_t{15}, uint8_t{255}}) {
         CHECK_FALSE(wireFormEvent(wreck(t, 0, 1, static_cast<DamageCause>(cause))));
     }
     SimEvent withEntity = wreck(t, 0, 1, DamageCause::Rocket);
@@ -372,7 +385,10 @@ TEST_CASE("wireFormEvent: every kind's own fields, the new kinds' use of reserve
     CHECK_FALSE(wireFormEvent(pickup(t, 3, id, WeaponKind::SpikeRing)));
     CHECK_FALSE(wireFormEvent(pickup(t, 8, 1, WeaponKind::Stinger)));
     CHECK_FALSE(wireFormEvent(pickup(t, 3, 1, WeaponKind::None)));
-    CHECK_FALSE(wireFormEvent(pickup(t, 3, 1, static_cast<WeaponKind>(5))));
+    CHECK(wireFormEvent(pickup(t, 3, 1, WeaponKind::Sentry)));
+    // Re-pin, M6 D17: 9 fits the u4 now, so wireFormEvent alone refuses it, as past WeaponKind's table (1-8).
+    CHECK_FALSE(wireFormEvent(pickup(t, 3, 1, static_cast<WeaponKind>(9))));
+    CHECK_FALSE(wireFormEvent(pickup(t, 3, 1, static_cast<WeaponKind>(15))));
     SimEvent withSeatB = pickup(t, 3, 1, WeaponKind::Stinger);
     withSeatB.seatB = 2;
     CHECK_FALSE(wireFormEvent(withSeatB));

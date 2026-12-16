@@ -4,9 +4,12 @@
 // The game's command line: everything after the program name when no headless mode was asked for.
 #pragma once
 
+#include "net/lobby/Discovery.hpp"
 #include "sim/tools/BotHook.hpp"
+#include "sim/world/Arenas.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,6 +34,20 @@ struct LaunchOptions {
     bool armedKarts = false;                      // --armed-karts: the scripted karts tap fire every 90 ticks (M3 D14)
     bool scriptedKarts = false; // --scripted-karts, or --armed-karts: M3's scripted karts instead of bots (M4 D13)
     sim::BotLevel botLevel = sim::BotLevel::Normal; // --bot-skill easy|normal|hard: the bots' level (M4 D13)
+
+    // M5 D21: online. --host and --join open the online screens instead of practice.
+    bool host = false;              // --host: host a match (not with --fixed-step or --join)
+    bool join = false;              // --join [ADDRESS[:PORT]]
+    std::string joinAddress;        // --join's ADDRESS without its port; empty: the LAN list
+    std::string name = "PLAYER";    // --name NAME, at most net::kNameBytes; the server sanitises it (D9)
+    uint16_t port = net::kGamePort; // --port N, 0-65535: the host's port (0: any free one), or --join's default
+    std::string password;           // --password P, at most net::kPasswordBytes
+    std::string bind = "0.0.0.0";   // --bind ADDR: the host's address (B3: tests and smokes give 127.0.0.1)
+
+    // M6 D24 (Task 17 parses them; Tasks 18 and 19 act on them): --practice skips the title, as --host and --join do;
+    // --arena NAME is practice's arena, by sim::parseArenaName's kebab name (the lobby's arena table spells the same).
+    bool practice = false;             // --practice
+    std::optional<sim::ArenaId> arena; // --arena proving-grounds|lava-isle|sky-docks; none: the setup's, else PG
 };
 
 enum class ParseStatus : uint8_t { Run, Help, Error };

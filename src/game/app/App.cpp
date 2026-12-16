@@ -133,7 +133,11 @@ int App::run()
         toggleFullscreen();
         fullscreenFailed_ = !fullscreen_;
     }
-    screen_ = makePracticeScreen(*this);
+    // M5 D21: --host and --join open the online screens. They will skip M6's title screen, as --practice does; until
+    // Task 18 adds the title, --practice changes nothing.
+    screen_ = options_.host || options_.join
+                  ? makeOnlineScreen(*this, OnlineChoice{options_.host, options_.joinAddress, options_.name, {}})
+                  : makePracticeScreen(*this);
     KR_LOG_INFO("%s %s: %dx%d", std::string(core::kProductName).c_str(), std::string(core::kVersion).c_str(),
                 GetScreenWidth(), GetScreenHeight());
 
@@ -165,6 +169,7 @@ int App::run()
     }
     const std::string screenSummary = screen_->finish();
     screen_.reset();
+    nextScreen_.reset();  // before the GL objects it may hold go with the renderer and the window
     renderer_.shutdown(); // before CloseWindow, which takes its GL objects with the context
     shutdownHud();        // the same
     sfx_.reset();         // closes the audio device, also before CloseWindow
@@ -284,7 +289,20 @@ void App::frameStep()
         recordFrame(gpu);
     }
     automation_->afterFrame(*screen_);
+    if (nextScreen_ != nullptr) {
+        screen_ = std::move(nextScreen_);
+    }
 }
+
+void App::setScreen(std::unique_ptr<Screen> next)
+{
+    nextScreen_ = std::move(next);
+}
+
+// Stubs: Task 18 loads, saves and applies the settings and the profile.
+void App::saveProfile() {}
+
+void App::applySettings() {}
 
 void App::recordFrame(const std::vector<GpuFrameTimes>& gpu)
 {

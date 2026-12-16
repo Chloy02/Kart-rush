@@ -16,6 +16,7 @@
 #include <atomic>
 #include <cstddef>
 #include <memory>
+#include <string>
 
 // CMake defines these only for kr_net. Without them <windows.h> defines min and max macros that break <algorithm>, and
 // pulls in a good deal that is never used.
@@ -78,7 +79,47 @@ HANDLE createTempFile(const fs::path& target, fs::path& tmp)
     return INVALID_HANDLE_VALUE;
 }
 
+// MoveFileExW, tried again while another program (a virus scanner, a backup tool, the search indexer) holds the target
+// open for a moment: 10 more tries, 20 ms apart (M6 D21). That shows as a sharing violation or, for a file open
+// without delete sharing, as access denied. Returns 0, or the last error.
+DWORD replaceFile(const fs::path& from, const fs::path& to)
+{
+    for (int retry = 0;; ++retry) {
+        // REPLACE_EXISTING swaps the file in as one step. WRITE_THROUGH makes the call return only once the move has
+        // reached the disk, which is what fsync of the file and of its directory do on POSIX.
+        if (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            return 0;
+        }
+        const DWORD code = GetLastError();
+        if (retry == 10 || (code != ERROR_SHARING_VIOLATION && code != ERROR_ACCESS_DENIED)) {
+            return code;
+        }
+        Sleep(20);
+    }
+}
+
+// Sets *error, if asked for, to `what` and the Windows error number (none for 0). Never throws: the caller is
+// noexcept, and a reason that cannot be built is left out.
+void explain(std::string* error, const char* what, DWORD code = 0) noexcept
+{
+    if (error == nullptr) {
+        return;
+    }
+    try {
+        *error = what;
+        if (code != 0) {
+            *error += " (Windows error " + std::to_string(code) + ")";
+        }
+    } catch (...) {
+    }
+}
+
 } // namespace
+
+fs::path userConfigDir()
+{
+    return userDataDir();
+}
 
 fs::path userDataDir()
 {
@@ -93,33 +134,46 @@ fs::path userDataDir()
     return fs::path(roaming) / fs::path(kProductFolder);
 }
 
-bool writeFileAtomically(const fs::path& path, std::string_view bytes) noexcept
+bool writeFileAtomically(const fs::path& path, std::string_view bytes, std::string* error) noexcept
 {
     try {
         if (!path.has_filename()) {
+            explain(error, "the path names no file");
             return false;
         }
         // Everything that can allocate, and so throw, comes before the temporary file exists: after it there are only
-        // system calls, so no way out can leave the file behind.
+        // system calls (explain() throws nothing), so no way out can leave the file behind.
         fs::path tmp;
         const HANDLE file = createTempFile(path, tmp);
         if (file == INVALID_HANDLE_VALUE) {
+            explain(error, "cannot create a temporary file beside it", GetLastError());
             return false;
         }
 
         // The data reaches the disk before the rename does, so a power cut cannot leave the new name pointing at a file
-        // with nothing in it.
-        const bool written = writeAll(file, bytes) && FlushFileBuffers(file);
-        const bool closed = CloseHandle(file) != 0; // also after a failed write: the handle is ours to release
-        // REPLACE_EXISTING swaps the file in as one step. WRITE_THROUGH makes the call return only once the move has
-        // reached the disk, which is what fsync of the file and of its directory do on POSIX.
-        if (!written || !closed ||
-            !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        // with nothing in it. GetLastError is read straight after the call that failed.
+        const char* failed = nullptr;
+        DWORD code = 0;
+        if (!writeAll(file, bytes) || !FlushFileBuffers(file)) {
+            failed = "cannot write the temporary file";
+            code = GetLastError();
+        }
+        if (!CloseHandle(file) && failed == nullptr) { // also after a failed write: the handle is ours to release
+            failed = "cannot close the temporary file";
+            code = GetLastError();
+        }
+        if (failed == nullptr) {
+            code = replaceFile(tmp, path);
+            failed = code != 0 ? "cannot rename the temporary file over it" : nullptr;
+        }
+        if (failed != nullptr) {
             DeleteFileW(tmp.c_str());
+            explain(error, failed, code);
             return false;
         }
         return true;
     } catch (...) {
+        explain(error, "out of memory");
         return false;
     }
 }

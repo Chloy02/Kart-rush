@@ -61,6 +61,9 @@ class Transport {
     [[nodiscard]] virtual bool poll(TransportEvent& out) = 0;
     // Closes the link to peer: the other end receives Disconnected. Nothing for an unknown peer.
     virtual void disconnect(PeerId peer) = 0;
+    // Sends what this endpoint has queued (M5 D2: ENet's packets wait for the host's next service otherwise). Every
+    // pump of the server, the client and the lobby ends with it. A no-op for a transport that sends at once.
+    virtual void flush() {}
 };
 
 } // namespace kr::net

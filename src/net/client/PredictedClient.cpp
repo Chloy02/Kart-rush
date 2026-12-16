@@ -9,6 +9,7 @@
 //                 replay. One that is out of the history, or ahead of the client, is a resync.
 //   3. resync     more than 8 ticks due, or a last known lead beyond +-16, restarts from the newest snapshot.
 //   4. ticks      for each due tick: sample the input, quantise, push history, step, ledger, send InputUp, smooth.
+//   5. present    M5 D14: presented() holds each kart with a tentative wreck as it was before it.
 // A replay never samples the input source: it steps the ticks on what the client already recorded, on what the server
 // has said, and on guesses.
 #include "net/client/PredictedClient.hpp"
@@ -45,6 +46,9 @@ constexpr int64_t kSrttGainDivisor = 8; // RFC 6298's alpha = 1/8
 // A pump this long after the previous one read packets that sat in the transport meanwhile, so their echoes are older
 // than the link by the client's own delay, and make no RTT sample (three ticks: well above a slow frame).
 constexpr int64_t kLateReadUs = 50'000;
+// M5 D14, review I3: the server repeats the levels of an input that arrives after its tick, so our own input counts as
+// known only while it arrives at least this many ticks early.
+constexpr int kKnownOwnLeadTicks = 2;
 
 // The client's clock in milliseconds, wrapping at 65,536: what InputUp carries and a snapshot echoes.
 [[nodiscard]] uint16_t millisecondsOf(int64_t nowUs)
@@ -54,7 +58,19 @@ constexpr int64_t kLateReadUs = 50'000;
 
 [[nodiscard]] const char* describe(RejectReason reason)
 {
-    return reason == RejectReason::MatchFull ? "the match is full" : "it runs another protocol version or build";
+    switch (reason) {
+    case RejectReason::MatchFull:
+        return "the match is full";
+    case RejectReason::VersionMismatch:
+        return "it runs another protocol version or build";
+    case RejectReason::BadPassword:
+        return "wrong password";
+    case RejectReason::LobbyFull:
+        return "the lobby is full";
+    case RejectReason::Kicked:
+        return "kicked";
+    }
+    return "an unknown reason";
 }
 
 } // namespace
@@ -81,7 +97,7 @@ static_assert(sizeof(PredictedClient) <= 64 * 1024, "keep the client small: its 
 // The client's match seed is moot (1, Simulation's default): its first snapshot brings the server's RNG words.
 PredictedClient::PredictedClient(ClientConfig cfg, Transport& transport, const Clock& clock, LocalInputSource input)
     : transport_(transport), clock_(clock), input_(std::move(input)), sim_(cfg.arena, cfg.handling, 1, cfg.rules),
-      decoder_(std::make_unique<SnapshotDecoder>())
+      decoder_(std::make_unique<SnapshotDecoder>()), arenaId_(cfg.arenaId)
 {
 }
 
@@ -136,7 +152,26 @@ core::Pose PredictedClient::renderPose(uint8_t seat, float alpha) const
     if (seat >= sim::kMaxKarts || sim_.state().karts[seat].active == 0) {
         return {};
     }
+    if (((heldSeats_ >> seat) & 1u) != 0) { // I4: both ends held, so no alpha draws the wreck early
+        const sim::KartState& held = presented_.karts[seat];
+        return {held.position, core::normalized(held.orientation)};
+    }
     return interpolatePose(previousPoses_[seat], currentPoses_[seat], alpha);
+}
+
+const sim::WorldState& PredictedClient::presented() const
+{
+    return heldSeats_ != 0 ? presented_ : sim_.state();
+}
+
+bool PredictedClient::connected() const
+{
+    return !disconnected_;
+}
+
+bool PredictedClient::rejected() const
+{
+    return rejected_;
 }
 
 void PredictedClient::pump()
@@ -151,6 +186,7 @@ void PredictedClient::pump()
     ledger_.clearActions(); // the presentation has had the previous pump's actions
     drain(now);
     if (rejected_ || !connected_) {
+        transport_.flush(); // the Hello that drain() may have sent (M5 D2)
         return;
     }
     if (joined_ && havePending_) {
@@ -168,8 +204,10 @@ void PredictedClient::pump()
         const sim::Tick present = sim_.state().tick;
         constexpr sim::Tick kForgetAge = kHistoryTicks + kLedgerForgetMarginTicks;
         ledger_.forgetBefore(present > kForgetAge ? present - kForgetAge : 0);
+        holdTentativeWrecks();
     }
     stats_.rate = tickClock_.rate();
+    transport_.flush(); // M5 D2: this pump's inputs leave now, not at the next poll
 }
 
 // ---- 1. drain ----
@@ -186,6 +224,7 @@ void PredictedClient::drain(int64_t nowUs)
             break;
         case TransportEventType::Disconnected:
             connected_ = false;
+            disconnected_ = true;
             KR_LOG_INFO("client: disconnected from the server");
             break;
         case TransportEventType::Received: {
@@ -245,6 +284,18 @@ void PredictedClient::onWelcome(std::span<const uint8_t> bytes, int64_t nowUs)
     }
     if (joined_) {
         return; // one seat per client
+    }
+    // D5, review B2: the server's match must be this client's. The length matters only with combat on.
+    const sim::MatchRules& rules = sim_.rules();
+    if (welcome.arenaId != arenaId_ || welcome.combat != rules.combat ||
+        (rules.combat && welcome.matchTicks != rules.matchTicks)) {
+        rejected_ = true;
+        KR_LOG_WARN("client: the server's match differs: arena %u, combat %d, %u ticks; this client's: arena %u, "
+                    "combat %d, %u ticks",
+                    static_cast<unsigned>(welcome.arenaId), welcome.combat ? 1 : 0,
+                    static_cast<unsigned>(welcome.matchTicks), static_cast<unsigned>(arenaId_), rules.combat ? 1 : 0,
+                    static_cast<unsigned>(rules.matchTicks));
+        return;
     }
     joined_ = true;
     seat_ = welcome.seat;
@@ -307,6 +358,8 @@ void PredictedClient::absorb(const SnapshotContent& content, int64_t nowUs)
     if (synced_ && header.inputLead != kLeadUnknown && s >= leadIgnoreBefore_) {
         tickClock_.onLeadReport(header.inputLead);
     }
+    // D14 (I3), raw: kLeadUnknown is below 2, and a stale report only keeps our input uncertain a little longer.
+    earlyInputs_ = header.inputLead != kLeadUnknown && header.inputLead >= kKnownOwnLeadTicks;
 
     const SnapshotInputs& inputs = content.inputs;
     for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
@@ -322,6 +375,14 @@ void PredictedClient::absorb(const SnapshotContent& content, int64_t nowUs)
         }
     }
     occupiedSeats_ = inputs.occupiedSeats;
+    // D14 (I3): the server holds our input at S (applied) and on the consecutive ticks of its held run.
+    ownHeldEnd_ = s + 1;
+    if (seat_ < sim::kMaxKarts && ((inputs.occupiedSeats >> seat_) & 1u) != 0) {
+        const InputRun& own = inputs.held[static_cast<size_t>(seat_)];
+        if (own.firstTick == s + 1) {
+            ownHeldEnd_ += static_cast<sim::Tick>(std::clamp(own.count, 0, kMaxInputsPerPacket));
+        }
+    }
 
     // The server repeats an event until it is acknowledged, and the client acks only newestComplete(), so a snapshot
     // that was superseded unread has its events resent: the ledger ignores a confirmed repeat. Then R6: every
@@ -394,7 +455,15 @@ void PredictedClient::reconcile(int64_t nowUs)
     logReconcile(trigger);
     if (trigger != ReplayTrigger::None) {
         replayMismatch();
+    } else {
+        // Verified: the history from S was stepped on exactly the inputs known now, so its events stand where those are
+        // all known.
+        certainEnd_ = newestTick_;
+        while (certainEnd_ < present && inputsKnown(certainEnd_)) {
+            ++certainEnd_;
+        }
     }
+    settleWrecks();
 }
 
 void PredictedClient::firstSync(int64_t nowUs)
@@ -406,6 +475,7 @@ void PredictedClient::firstSync(int64_t nowUs)
     tickClock_.start(nowUs, first);
     synced_ = true;
     logReconcile(ReplayTrigger::FirstSync);
+    settleWrecks();
     KR_LOG_INFO("client: synced at snapshot %u, predicting from tick %u", static_cast<unsigned>(newestTick_),
                 static_cast<unsigned>(first));
 }
@@ -413,7 +483,7 @@ void PredictedClient::firstSync(int64_t nowUs)
 // Step 4.3: the snapshot's own state, and the inputs known now, replace the prediction from S to the present.
 void PredictedClient::replayMismatch()
 {
-    const Positions before = positions();
+    const Poses before = simPoses();
     const sim::Tick present = sim_.state().tick;
     ledger_.beginReplay(newestTick_);
     replayTo(present, ++replayPass_);
@@ -421,20 +491,21 @@ void PredictedClient::replayMismatch()
     stats_.replayedTicks += present - newestTick_;
     ++stats_.corrections;
 
-    const Positions after = positions();
+    const Poses after = simPoses();
     for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
-        smoother_.onCorrection(seat, before[seat], after[seat]);
+        smoother_.onCorrection(seat, before[seat].position, after[seat].position, before[seat].rotation,
+                               after[seat].rotation);
     }
-    currentPoses_ = smoothedPoses(); // the smoother keeps the position where it was; the rotation may jump (D9)
+    currentPoses_ = smoothedPoses(); // the smoother keeps the pose where it was (M5 D15: the rotation too)
     const auto own = static_cast<size_t>(seat_);
-    stats_.localCorrectionMeters.push_back(core::length(after[own] - before[own]));
+    stats_.localCorrectionMeters.push_back(core::length(after[own].position - before[own].position));
 }
 
 // Step 5. The newest snapshot is restored whatever its age, and the recorded inputs are reused for every tick up to
 // newestRecorded(), so a resync that moves the clock back never asks the source for a tick twice (finding 25).
 void PredictedClient::resync(int64_t nowUs)
 {
-    const Positions before = positions();
+    const Poses before = simPoses();
     const sim::Tick first = initialPredictedTick(newestTick_, stats_.srttUs);
     ledger_.beginReplay(newestTick_);
     replayTo(first, ++replayPass_);
@@ -445,15 +516,17 @@ void PredictedClient::resync(int64_t nowUs)
 
     // The jump is counted, and no offset from before it is left to be dragged across the arena (R7). Every kart: a
     // resync moves them all.
-    const Positions after = positions();
+    const Poses after = simPoses();
     for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
-        smoother_.onCorrection(seat, before[seat], after[seat]);
+        smoother_.onCorrection(seat, before[seat].position, after[seat].position, before[seat].rotation,
+                               after[seat].rotation);
     }
     previousPoses_ = currentPoses_ = smoothedPoses(); // a snap, as R7 has it
     tickClock_.resync(nowUs, first);
     leadIgnoreBefore_ = first + kLeadWindowTicks;
     ++stats_.resyncs;
     logReconcile(ReplayTrigger::Resync);
+    settleWrecks();
     KR_LOG_WARN("client: resync from snapshot %u to tick %u", static_cast<unsigned>(newestTick_),
                 static_cast<unsigned>(first));
 }
@@ -481,6 +554,52 @@ bool PredictedClient::inputsDiffer(sim::Tick from) const
         }
     }
     return false;
+}
+
+bool PredictedClient::inputsKnown(sim::Tick tick) const
+{
+    for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
+        if (((occupiedSeats_ >> seat) & 1u) == 0) {
+            continue;
+        }
+        if (record_.best(seat, tick).guessed || (seat == seat_ && !earlyInputs_ && tick >= ownHeldEnd_)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void PredictedClient::settleWrecks()
+{
+    ledger_.dropTentativeBefore(newestTick_);
+    if (certainEnd_ > newestTick_) {
+        ledger_.promoteThrough(certainEnd_ - 1);
+    }
+}
+
+void PredictedClient::holdTentativeWrecks()
+{
+    uint8_t held = 0;
+    for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
+        const std::optional<sim::Tick> tick = ledger_.tentativeWreckTick(seat);
+        const HistoryEntry* entry = tick ? history_.find(*tick) : nullptr;
+        if (entry != nullptr) {
+            heldKarts_[seat] = entry->state.karts[seat]; // at the start of the wreck's tick: before it
+        } else if (!tick || ((heldSeats_ >> seat) & 1u) == 0) {
+            continue;
+        } // else the tick has left the history with no reconcile: the pose held last stays (review M6)
+        held = static_cast<uint8_t>(held | (1u << seat));
+    }
+    heldSeats_ = held;
+    if (heldSeats_ != 0) {
+        presented_ = sim_.state();
+        for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
+            if (((heldSeats_ >> seat) & 1u) != 0) {
+                presented_.karts[seat] = heldKarts_[seat];
+            }
+        }
+    }
+    stats_.tentativeWrecksDropped = ledger_.tentativeDropped();
 }
 
 // ---- stepping ----
@@ -525,27 +644,32 @@ void PredictedClient::stepTick(sim::Tick tick, const Gathered& in, uint32_t pass
         tickLog_(log);
     }
 
+    // D14: certainty grows by one tick when this one's inputs are all known and every tick before it, from S, was.
+    if (tick == certainEnd_ && inputsKnown(tick)) {
+        ++certainEnd_;
+    }
     events_.clear(); // once per tick, and `dropped` is read before the next clear
     sim_.advance(in.inputs, events_);
     if (pass == 0) {
         stats_.eventsDropped += events_.dropped;
     }
-    ledger_.onPredicted(tick, events_.view());
+    ledger_.onPredicted(tick, events_.view(), tick < certainEnd_);
 }
 
 void PredictedClient::replayTo(sim::Tick to, uint32_t pass)
 {
     sim_.restore(newest_);
+    certainEnd_ = newestTick_; // stepTick extends it while the inputs are known
     for (sim::Tick tick = newestTick_; tick < to; ++tick) {
         stepTick(tick, gather(tick), pass);
     }
 }
 
-PredictedClient::Positions PredictedClient::positions() const
+PredictedClient::Poses PredictedClient::simPoses() const
 {
-    Positions p{};
+    Poses p{};
     for (size_t seat = 0; seat < p.size(); ++seat) {
-        p[seat] = sim_.state().karts[seat].position;
+        p[seat] = {sim_.state().karts[seat].position, sim_.state().karts[seat].orientation};
     }
     return p;
 }
@@ -554,7 +678,8 @@ PredictedClient::Poses PredictedClient::smoothedPoses() const
 {
     Poses p{};
     for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
-        p[seat] = {renderPosition(seat), core::normalized(sim_.state().karts[seat].orientation)};
+        p[seat] = {renderPosition(seat),
+                   smoother_.renderRotation(seat, core::normalized(sim_.state().karts[seat].orientation))};
     }
     return p;
 }

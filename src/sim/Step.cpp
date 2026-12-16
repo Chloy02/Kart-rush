@@ -5,8 +5,7 @@
 #include "core/FpEnv.hpp"
 #include "core/Vec3.hpp"
 #include "sim/match/MatchPhases.hpp"
-#include "sim/match/Weapons.hpp"
-#include "sim/world/EntityCollision.hpp"
+#include "sim/world/ArenaFeatures.hpp"
 #include "sim/world/PhysicsWorld.hpp"
 
 #include <algorithm>
@@ -120,14 +119,14 @@ void tickTimers(WorldState& w)
     }
 }
 
-// A kart that has fallen out of the world goes back to its seat's spawn (m18). It is judged after every phase, so the
-// position that is out of range never reaches a snapshot.
+// A kart that has fallen out of the world (fellOut: below the kill height, or in a hazard, M6 D4) goes back to its
+// seat's spawn (m18). It is judged after every phase, so the position that is out of range never reaches a snapshot.
 void replaceFallenKarts(const StepContext& ctx, WorldState& w)
 {
     const std::array<SpawnPoint, kMaxKarts>& spawns = ctx.world.spawns();
     for (std::size_t seat = 0; seat < w.karts.size(); ++seat) {
         KartState& kart = w.karts[seat];
-        if (isLive(kart) && kart.position.y < kEntityKillHeight) {
+        if (isLive(kart) && fellOut(ctx.world.features(), kart)) {
             placeAtSpawn(kart, ctx.handling, spawns[seat]);
         }
     }
@@ -146,16 +145,14 @@ void stepCombat(const StepContext& ctx, WorldState& w, std::span<const InputCmd,
         std::copy(inputs.begin(), inputs.end(), cmds.begin());
     }
 
-    // Phases 1 and 2, a spiked kart on the Spike Ring's handling.
+    // Phases 1 and 2, a spiked kart on the Spike Ring's handling and one in Overdrive on Overdrive's (handlingFor).
     std::array<KartScratch, kMaxKarts> scratch{};
     for (std::size_t seat = 0; seat < w.karts.size(); ++seat) {
         KartState& kart = w.karts[seat];
         if (!isLive(kart)) {
             scratch[seat] = idleScratch(kart);
-        } else if (spikeActive(kart)) {
-            driveKart(ctx.world, spikedHandling(ctx.handling), kart, cmds[seat], scratch[seat], counters);
         } else {
-            driveKart(ctx.world, ctx.handling, kart, cmds[seat], scratch[seat], counters);
+            driveKart(ctx.world, handlingFor(kart, ctx.handling), kart, cmds[seat], scratch[seat], counters);
         }
     }
     clock.lap(Part::Drive);
@@ -184,9 +181,10 @@ void stepCombat(const StepContext& ctx, WorldState& w, std::span<const InputCmd,
         applyDamage(rules, ctx, w, damage, events);
     }
     clock.lap(Part::Entities);
-    // Phase 6: the timers, then respawns and void deaths, then the loot boxes. The last two run after the end too, for
-    // their clean-up (review minor 1).
+    // Phase 6: the timers, the arena's features (M6), then respawns and void deaths, then the loot boxes. The last two
+    // run after the end too, for their clean-up (review minor 1).
     tickTimers(w);
+    stepArenaFeatures(ctx, w);
     stepMatchFlow(ctx, w, events);
     stepLoot(ctx, w, events);
     clock.lap(Part::Timers);
@@ -260,6 +258,7 @@ void stepWorld(const StepContext& ctx, WorldState& w, std::span<const InputCmd, 
     clock.lap(Part::Entities);
     // Phase 6.
     tickTimers(w);
+    stepArenaFeatures(ctx, w);
     replaceFallenKarts(ctx, w);
     clock.lap(Part::Timers);
 

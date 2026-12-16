@@ -53,7 +53,7 @@ TEST_CASE("every entity kind, the crystal and the Spike Ring are small meshes th
 TEST_CASE("None and unknown kinds have no mesh")
 {
     CHECK(buildEntityMesh(EntityKind::None).vertices.empty());
-    CHECK(buildEntityMesh(static_cast<EntityKind>(7)).indices.empty());
+    CHECK(buildEntityMesh(static_cast<EntityKind>(10)).indices.empty()); // M6: 7 is now the Shell
 }
 
 TEST_CASE("a mine rests on its base, at -radius")

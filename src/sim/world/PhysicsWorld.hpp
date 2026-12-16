@@ -125,6 +125,9 @@ class PhysicsWorld {
     // The arena's loot points (M3), at most 16: box i stands at lootPoints()[i].
     [[nodiscard]] std::span<const core::Vec3> lootPoints() const;
 
+    // The arena's features (M6: hazards, pads, teleporters), copied at construction. The world builds no body for them.
+    [[nodiscard]] const ArenaFeatures& features() const;
+
     // Diagnostic: an FNV-1a hash of (body, subShape) over every hit Jolt's narrow phase hands to a query, in the order
     // it hands them over, before any sorting, on the owner's thread. A query that asks Jolt nothing adds nothing (a
     // sweep that mayTouchBodies lets the sweeper skip, a probe answered by its plane), and a query served by a region

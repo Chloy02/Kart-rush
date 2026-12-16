@@ -5,7 +5,8 @@
 // scale, and FXAA with the upscale into the backbuffer. Meshes and shaders go through raylib and rlgl; the few things
 // they cannot do (the shadow map, its texture unit, the GPU timestamps, the billboard batch's stream buffer) go
 // through Gl.cpp. M3 adds the entities, the loot crystals and the Spike Ring as meshes, one draw each (D17), and the
-// particles, tracers and shield rings as one billboard batch, drawn last in the scene pass with no shadow.
+// particles, tracers and shield rings as one billboard batch, drawn last in the scene pass with no shadow. M6 adds
+// the props, one instanced draw per kind per pass (D9), and the arena's own light, sky and fog (D10).
 #include "game/render/Renderer.hpp"
 
 #include "game/render/EmbeddedShaders.hpp"
@@ -28,14 +29,8 @@ namespace kr::game {
 
 namespace {
 
-constexpr int kShadowUnit = 8;                     // ADR-001; DrawMesh binds only the units its material has maps for
-constexpr core::Vec3 kSunDir{0.55f, -1.0f, 0.35f}; // the way sunlight travels (R1's sun), any length
-constexpr Vector3 kSunColor{0.80f, 0.76f, 0.68f};
-constexpr Vector3 kSkyLight{0.56f, 0.62f, 0.76f}; // the hemisphere's ambient, from above
-constexpr Vector3 kGroundLight{0.40f, 0.36f, 0.33f};
-constexpr Color kFog{178, 217, 250, 255}; // also the sky at the horizon
-constexpr Color kSkyTop{98, 166, 246, 255};
-constexpr Vector2 kFogRangeM{55.0f, 210.0f}; // ends well before the far plane, and hides the shadow box's far edge
+constexpr int kShadowUnit = 8;                       // ADR-001; DrawMesh binds only the units its material has maps for
+constexpr Vector3 kGroundLight{0.40f, 0.36f, 0.33f}; // the hemisphere's ambient, from below; the rest is SceneLook's
 
 constexpr float kWreckShade = 0.3f;              // a wreck is its kart, darkened (D22)
 constexpr Rgba8 kShieldColor{90, 220, 255, 255}; // glowing (alpha: emissive)
@@ -48,6 +43,12 @@ constexpr std::array<gl::VertexAttrib, 3> kBillboardAttribs{{
     {0, 3, false, static_cast<int>(offsetof(BillboardVertex, position))},
     {1, 2, false, static_cast<int>(offsetof(BillboardVertex, cornerU))},
     {2, 4, true, static_cast<int>(offsetof(BillboardVertex, color))},
+}};
+// lit_instanced.vert's and depth_instanced.vert's locations 6 and 7: vec4(position, scale) and vec2(sin, cos).
+static_assert(offsetof(PropInstance, scale) == 12 && offsetof(PropInstance, cosYaw) == 20);
+constexpr std::array<gl::VertexAttrib, 2> kPropAttribs{{
+    {6, 4, false, static_cast<int>(offsetof(PropInstance, position))},
+    {7, 2, false, static_cast<int>(offsetof(PropInstance, sinYaw))},
 }};
 
 // The GPU timestamps of a frame; the gaps between them are the passes.
@@ -125,6 +126,21 @@ Vector3 toRaylib(core::Vec3 v)
     return {v.x, v.y, v.z};
 }
 
+Vector3 toRaylib(const std::array<float, 3>& v)
+{
+    return {v[0], v[1], v[2]};
+}
+
+core::Vec3 toVec3(const std::array<float, 3>& v)
+{
+    return {v[0], v[1], v[2]};
+}
+
+Color toRaylib(Rgba8 c)
+{
+    return {c.r, c.g, c.b, c.a};
+}
+
 // Rotate, then translate (core::Pose's order).
 Matrix modelMatrix(const core::Pose& pose)
 {
@@ -137,11 +153,19 @@ struct ChunkMesh {
     bool castsShadow = true;
 };
 
+// A prop kind: its mesh, whose vertex array also reads the kind's instances (Gl.cpp).
+struct PropDraw {
+    Mesh mesh;
+    gl::InstanceBuffer instances;
+};
+
 } // namespace
 
 struct Renderer::Impl {
     RenderSettings settings;
     std::vector<ChunkMesh> arena;
+    std::vector<PropDraw> props;
+    SceneLook look;
     std::vector<Mesh> karts;    // one per seat
     std::vector<Mesh> wrecks;   // one per seat: its kart, darkened
     std::vector<Mesh> entities; // EntityKind k at k - 1
@@ -149,8 +173,9 @@ struct Renderer::Impl {
     float kartGroundY = 0.0f, kartReach = 1.0f; // kart space: the wheels' lowest point; the farthest from the centre
     core::Vec3 arenaMin, arenaMax;
     Material material{}; // raylib's default maps; each pass draws it with its own shader
-    Shader lit{}, depth{}, fxaa{}, particle{};
+    Shader lit{}, depth{}, fxaa{}, particle{}, litInstanced{}, depthInstanced{};
     int litLightVP = -1, litCameraPos = -1, fxaaRcpFrame = -1;
+    int instViewProj = -1, instLightVP = -1, instCameraPos = -1, depthInstViewProj = -1;
     int partViewProj = -1, partCamRight = -1, partCamUp = -1, partCamForward = -1, partCameraPos = -1;
     gl::StreamBuffer billboards;
     std::vector<BillboardVertex> batch; // this frame's, kept for its capacity
@@ -166,37 +191,59 @@ struct Renderer::Impl {
         stats.triangles += mesh.triangleCount;
     }
     void setLighting();
+    void drawProps(const Shader& shader, int viewProjLoc, const Matrix& viewProj);
     void drawDynamic(const RenderList& list, const Material& material);
     void drawBillboards(const RenderList& list, const CameraView& view);
 };
 
 void Renderer::Impl::setLighting()
 {
-    const core::Vec3 sun = core::normalized(kSunDir);
-    const Vector3 sunDir = toRaylib(sun);
-    const Vector3 fog{kFog.r / 255.0f, kFog.g / 255.0f, kFog.b / 255.0f};
+    const Vector3 sunDir = toRaylib(core::normalized(toVec3(look.sunDir)));
+    const Vector3 sunColor = toRaylib(look.sunColor), skyLight = toRaylib(look.skyLight);
+    const Vector3 fog{look.fog.r / 255.0f, look.fog.g / 255.0f, look.fog.b / 255.0f};
+    const Vector2 fogRange{look.fogNear, look.fogFar}; // ends before the far plane, and hides the shadow box's edge
     const float texel = 1.0f / static_cast<float>(shadow.size);
     const float normalOffset = 1.5f * kShadowBoxM * texel; // 1.5 shadow texels, in metres
     const int unit = kShadowUnit;
-    for (const Shader& s : {particle, lit}) { // lit last: init left it bound before M3
+    for (const Shader& s : {particle, litInstanced, lit}) { // lit last: init left it bound before M3
         SetShaderValue(s, GetShaderLocation(s, "sunDir"), &sunDir, SHADER_UNIFORM_VEC3);
-        SetShaderValue(s, GetShaderLocation(s, "sunColor"), &kSunColor, SHADER_UNIFORM_VEC3);
-        SetShaderValue(s, GetShaderLocation(s, "skyColor"), &kSkyLight, SHADER_UNIFORM_VEC3);
+        SetShaderValue(s, GetShaderLocation(s, "sunColor"), &sunColor, SHADER_UNIFORM_VEC3);
+        SetShaderValue(s, GetShaderLocation(s, "skyColor"), &skyLight, SHADER_UNIFORM_VEC3);
         SetShaderValue(s, GetShaderLocation(s, "groundColor"), &kGroundLight, SHADER_UNIFORM_VEC3);
         SetShaderValue(s, GetShaderLocation(s, "fogColor"), &fog, SHADER_UNIFORM_VEC3);
-        SetShaderValue(s, GetShaderLocation(s, "fogRange"), &kFogRangeM, SHADER_UNIFORM_VEC2);
+        SetShaderValue(s, GetShaderLocation(s, "fogRange"), &fogRange, SHADER_UNIFORM_VEC2);
     }
-    SetShaderValue(lit, GetShaderLocation(lit, "shadowTexel"), &texel, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(lit, GetShaderLocation(lit, "shadowNormalOffset"), &normalOffset, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(lit, GetShaderLocation(lit, "shadowMap"), &unit, SHADER_UNIFORM_INT);
+    for (const Shader& s : {litInstanced, lit}) {
+        SetShaderValue(s, GetShaderLocation(s, "shadowTexel"), &texel, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(s, GetShaderLocation(s, "shadowNormalOffset"), &normalOffset, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(s, GetShaderLocation(s, "shadowMap"), &unit, SHADER_UNIFORM_INT);
+    }
     litLightVP = GetShaderLocation(lit, "lightVP");
     litCameraPos = GetShaderLocation(lit, "cameraPos");
+    instViewProj = GetShaderLocation(litInstanced, "viewProj");
+    instLightVP = GetShaderLocation(litInstanced, "lightVP");
+    instCameraPos = GetShaderLocation(litInstanced, "cameraPos");
+    depthInstViewProj = GetShaderLocation(depthInstanced, "viewProj");
     fxaaRcpFrame = GetShaderLocation(fxaa, "rcpFrame");
     partViewProj = GetShaderLocation(particle, "viewProj");
     partCamRight = GetShaderLocation(particle, "camRight");
     partCamUp = GetShaderLocation(particle, "camUp");
     partCamForward = GetShaderLocation(particle, "camForward");
     partCameraPos = GetShaderLocation(particle, "cameraPos");
+}
+
+// Every prop, one instanced draw per kind (D9), in either pass: `shader` is the pass's instanced one.
+void Renderer::Impl::drawProps(const Shader& shader, int viewProjLoc, const Matrix& viewProj)
+{
+    if (props.empty()) {
+        return;
+    }
+    SetShaderValueMatrix(shader, viewProjLoc, viewProj);
+    for (const PropDraw& p : props) {
+        gl::drawInstanced(p.mesh.vaoId, 3 * p.mesh.triangleCount, p.instances, shader.id);
+        ++stats.drawCalls;
+        stats.triangles += static_cast<int64_t>(p.mesh.triangleCount) * p.instances.count;
+    }
 }
 
 // Everything but the arena, in either pass: karts (a wreck darkened, a spiked kart in its hoop), entities and crystals.
@@ -277,6 +324,12 @@ bool Renderer::init(const RenderSettings& s, const ArenaVisual& arena, std::span
             return false;
         }
     }
+    for (size_t kind = 0; kind < arena.props.size(); ++kind) {
+        if (const std::string problem = meshProblem(arena.props[kind].mesh); !problem.empty()) {
+            error = "prop batch " + std::to_string(kind) + ": " + problem;
+            return false;
+        }
+    }
     for (size_t seat = 0; seat < kartMeshes.size(); ++seat) {
         if (const std::string problem = meshProblem(kartMeshes[seat]); !problem.empty()) {
             error = "the kart mesh of seat " + std::to_string(seat) + ": " + problem;
@@ -288,14 +341,23 @@ bool Renderer::init(const RenderSettings& s, const ArenaVisual& arena, std::span
     if (!loadShader(r.lit, "lit.vert", "lit.frag", error) || !loadShader(r.depth, "depth.vert", "depth.frag", error) ||
         !loadShader(r.fxaa, "post.vert", "fxaa.frag", error) ||
         !loadShader(r.particle, "particle.vert", "particle.frag", error) ||
+        !loadShader(r.litInstanced, "lit_instanced.vert", "lit.frag", error) ||
+        !loadShader(r.depthInstanced, "depth_instanced.vert", "depth.frag", error) ||
         !gl::createShadowMap(r.shadow, s.shadowMapSize, error)) {
         shutdown();
         return false;
     }
+    r.look = arena.look;
     r.setLighting();
     r.material = LoadMaterialDefault();
     for (const ArenaChunk& chunk : arena.chunks) {
         r.arena.push_back({upload(chunk.mesh), chunk.castsShadow});
+    }
+    for (const PropBatch& batch : arena.props) { // uploaded once and kept (ADR-001 component 4)
+        PropDraw& p = r.props.emplace_back(PropDraw{upload(batch.mesh), {}});
+        gl::createInstanceBuffer(p.instances, p.mesh.vaoId, batch.instances.data(),
+                                 static_cast<int>(sizeof(PropInstance)), static_cast<int>(batch.instances.size()),
+                                 kPropAttribs);
     }
     for (const MeshData& kart : kartMeshes) {
         r.karts.push_back(upload(kart));
@@ -334,6 +396,11 @@ void Renderer::shutdown()
     for (const ChunkMesh& chunk : r.arena) {
         UnloadMesh(chunk.mesh);
     }
+    for (PropDraw& p : r.props) {
+        gl::destroyInstanceBuffer(p.instances);
+        UnloadMesh(p.mesh);
+    }
+    r.props.clear();
     for (const std::vector<Mesh>* meshes : {&r.karts, &r.wrecks, &r.entities}) {
         for (const Mesh& mesh : *meshes) {
             UnloadMesh(mesh);
@@ -350,7 +417,7 @@ void Renderer::shutdown()
     r.wrecks.clear();
     r.entities.clear();
     gl::destroyStreamBuffer(r.billboards);
-    for (Shader* shader : {&r.lit, &r.depth, &r.fxaa, &r.particle}) {
+    for (Shader* shader : {&r.lit, &r.depth, &r.fxaa, &r.particle, &r.litInstanced, &r.depthInstanced}) {
         if (shader->locs != nullptr) { // a shader that failed has its locations allocated too
             UnloadShader(*shader);
         }
@@ -382,7 +449,7 @@ void Renderer::drawWorld(const RenderList& list, const CameraView& view, int fra
         return; // a minimised window: nothing to draw into
     }
     if (!r.ready) {
-        ClearBackground(kFog);
+        ClearBackground(toRaylib(r.look.fog));
         return;
     }
     const auto scaled = [&r](int size) {
@@ -405,9 +472,10 @@ void Renderer::drawWorld(const RenderList& list, const CameraView& view, int fra
                           CAMERA_PERSPECTIVE};
 
     // The shadow pass: depth only, from the sun, over the box that follows the camera (D11).
-    const ShadowBox box = fitShadowBox(kSunDir, r.arenaMin, r.arenaMax, view, r.shadow.size);
+    const ShadowBox box = fitShadowBox(toVec3(r.look.sunDir), r.arenaMin, r.arenaMax, view, r.shadow.size);
     const Matrix lightView = MatrixLookAt(toRaylib(box.eye), toRaylib(box.target), toRaylib(box.up));
     const Matrix lightProjection = MatrixOrtho(box.left, box.right, box.bottom, box.top, box.nearM, box.farM);
+    const Matrix lightVP = MatrixMultiply(lightView, lightProjection);
     rlDrawRenderBatchActive(); // so that the first mark comes after the work already queued
     r.timer.mark(kMarkStart);
     gl::beginShadowPass(r.shadow);
@@ -423,6 +491,7 @@ void Renderer::drawWorld(const RenderList& list, const CameraView& view, int fra
                 r.count(chunk.mesh);
             }
         }
+        r.drawProps(r.depthInstanced, r.depthInstViewProj, lightVP);
         r.drawDynamic(list, depth); // particles cast no shadow (D17)
     }
     EndMode3D();
@@ -432,19 +501,25 @@ void Renderer::drawWorld(const RenderList& list, const CameraView& view, int fra
     // The scene pass, at the render scale: the sky's gradient, then the lit world.
     rlSetClipPlanes(static_cast<double>(kNearClipM), static_cast<double>(kFarClipM)); // BeginMode3D's projection
     BeginTextureMode(r.scene);
-    ClearBackground(kFog);
-    DrawRectangleGradientV(0, 0, w, h * 2 / 3, kSkyTop, kFog);
+    const Color fog = toRaylib(r.look.fog); // the sky at the horizon, and the void below it
+    ClearBackground(fog);
+    DrawRectangleGradientV(0, 0, w, h * 2 / 3, toRaylib(r.look.skyTop), fog);
     ++r.stats.drawCalls;
     r.stats.triangles += 2;
     BeginMode3D(camera);
     gl::bindTexture2D(kShadowUnit, r.shadow.texture);
-    SetShaderValueMatrix(r.lit, r.litLightVP, MatrixMultiply(lightView, lightProjection));
+    SetShaderValueMatrix(r.lit, r.litLightVP, lightVP);
     SetShaderValue(r.lit, r.litCameraPos, &camera.position, SHADER_UNIFORM_VEC3);
     Material lit = r.material;
     lit.shader = r.lit;
     for (const ChunkMesh& chunk : r.arena) {
         DrawMesh(chunk.mesh, lit, MatrixIdentity());
         r.count(chunk.mesh);
+    }
+    if (!r.props.empty()) {
+        SetShaderValueMatrix(r.litInstanced, r.instLightVP, lightVP);
+        SetShaderValue(r.litInstanced, r.instCameraPos, &camera.position, SHADER_UNIFORM_VEC3);
+        r.drawProps(r.litInstanced, r.instViewProj, MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection()));
     }
     r.drawDynamic(list, lit);
     r.drawBillboards(list, view);

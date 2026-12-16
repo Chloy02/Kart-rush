@@ -3,7 +3,8 @@
 //
 // ADR-003 phase 5: fire presses spawn test entities, then every entity moves and collides. Ported from spike S1's
 // phaseEntities. M1's test kinds report hits as events only (EntityHitKart). M3's weapon kinds take their own paths by
-// kind (Task 3): the Tri-Rocket's wind-up and blast, and the Pocket Mine's fall and rest. They push DamageEntry values
+// kind (Task 3): the Tri-Rocket's wind-up and blast, and the Pocket Mine's fall and rest. M6 Task 10 gives the Boomer's
+// shell and the Frost Blaster's shot the rocket's wind-up, and their own launch and hit. They push DamageEntry values
 // only when the step collects damage, and otherwise fly, fall and rest all the same.
 #include "core/FpEnv.hpp"
 #include "core/Quat.hpp"
@@ -22,6 +23,7 @@
 
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -120,17 +122,44 @@ float firstArenaBlock(PhaseContext& c, float radius, core::Vec3 p, core::Vec3 mo
     return kNoArenaHit;
 }
 
-// A Tri-Rocket's blast at `at` (D7), when the step collects damage: the kart it hit directly (or kNoSeat, for an
-// arena hit) takes the full damage alone, then every other live kart but the owner whose chassis surface is within
-// the splash radius takes the splash, in seat order. The karts are where this tick's earlier phases left them.
-void rocketBlast(PhaseContext& c, const EntityState& e, core::Vec3 at, uint8_t direct)
+// The weapon behind a projectile kind and the cause its hits report: M3's Tri-Rocket, M6's shell and frost shot.
+// M1's test kinds, and every other kind, have none (weapon None).
+struct Payload {
+    WeaponKind weapon = WeaponKind::None;
+    DamageCause cause = DamageCause::Rocket;
+};
+
+[[nodiscard]] Payload payloadOf(EntityKind kind)
 {
-    if (c.damage == nullptr) {
+    switch (kind) {
+    case EntityKind::Rocket:
+        return {WeaponKind::TriRockets, DamageCause::Rocket};
+    case EntityKind::Shell:
+        return {WeaponKind::Boomer, DamageCause::Shell};
+    case EntityKind::FrostShot:
+        return {WeaponKind::FrostBlaster, DamageCause::Frost};
+    default:
+        return {};
+    }
+}
+
+// A weapon projectile's hit at `at`, when the step collects damage (D7; M6 D12): the kart it hit directly (or kNoSeat,
+// for an arena hit) takes the full damage alone, lethal for a shell; then, for a kind with splash (a Tri-Rocket or a
+// shell, not a frost shot), every other live kart but the owner whose chassis surface is within the splash radius
+// takes the splash, in seat order. The karts are where this tick's earlier phases left them. A frost shot's freeze is
+// applyDamage's. M1's test kinds only report.
+void projectileHit(PhaseContext& c, const EntityState& e, core::Vec3 at, uint8_t direct)
+{
+    const Payload payload = payloadOf(e.kind);
+    if (c.damage == nullptr || payload.weapon == WeaponKind::None) {
         return;
     }
-    const WeaponDef& def = weaponDef(WeaponKind::TriRockets);
+    const WeaponDef& def = weaponDef(payload.weapon);
     if (direct != kNoSeat) {
-        c.damage->push(DamageEntry{direct, e.ownerSeat, def.damage, DamageCause::Rocket, false});
+        c.damage->push(DamageEntry{direct, e.ownerSeat, def.damage, payload.cause, e.kind == EntityKind::Shell});
+    }
+    if (def.splashDamage == 0) {
+        return; // a 0 splash would still be an entry, which shatters a frozen kart (D13)
     }
     for (std::size_t seat = 0; seat < kMaxKarts; ++seat) {
         const KartState& kart = c.state.karts[seat];
@@ -139,19 +168,18 @@ void rocketBlast(PhaseContext& c, const EntityState& e, core::Vec3 at, uint8_t d
         }
         if (distancePointSegment(at, kartSegment(c.handling, kart)) - c.handling.chassisRadius <= def.splashRadius) {
             c.damage->push(
-                DamageEntry{static_cast<uint8_t>(seat), e.ownerSeat, def.splashDamage, DamageCause::Rocket, false});
+                DamageEntry{static_cast<uint8_t>(seat), e.ownerSeat, def.splashDamage, payload.cause, false});
         }
     }
 }
 
 // A projectile: gravity, then one swept move against the arena and the karts. Returns true when it was removed.
-// A Tri-Rocket (kind Rocket) blasts where it stops; the test kinds only report.
+// A weapon projectile hits where it stops (projectileHit); the test kinds only report.
 bool stepProjectile(PhaseContext& c, std::size_t index)
 {
     EntityState& e = c.state.entities[index];
     const EntityKindDef& def = kindDef(e.kind);
     const EntityId id{e.id};
-    const bool rocket = e.kind == EntityKind::Rocket;
 
     core::Vec3 p = e.position;
     core::Vec3 v = e.velocity;
@@ -167,18 +195,14 @@ bool stepProjectile(PhaseContext& c, std::size_t index)
         sweepEntityVsKarts(p, move, def.radius, c.handling, c.state.karts, c.scratch, seatToIgnore(e, def), kartHits);
     if (kartHitCount > 0 && kartHitWinsOverArena(kartHits[0].fraction, arenaFraction)) {
         reportKartHit(c, e, kartHits[0].seat);
-        if (rocket) {
-            rocketBlast(c, e, p + move * kartHits[0].fraction, kartHits[0].seat);
-        }
+        projectileHit(c, e, p + move * kartHits[0].fraction, kartHits[0].seat);
         if (!def.bouncesOffArena) {
             return removeEntity(c, id);
         }
     }
 
     if (arenaFraction <= 1.0f) {
-        if (rocket) {
-            rocketBlast(c, e, p + move * arenaFraction, kNoSeat);
-        }
+        projectileHit(c, e, p + move * arenaFraction, kNoSeat);
         if (!def.bouncesOffArena) {
             return removeEntity(c, id);
         }
@@ -210,18 +234,39 @@ bool stepTrap(PhaseContext& c, std::size_t index)
     return endOfTick(c, index);
 }
 
-// D6: an arming Tri-Rocket rides its owner's muzzle, unswept, while its wind-up (aux) lasts: 6 ticks, the press tick's
-// included. In the tick after, it launches from the muzzle along the owner's forward at the weapon's speed plus the
-// owner's velocity, and flies that same tick. The owner's life does not matter: the press happened. But first the
-// way it rode unswept, from the owner's centre to the muzzle, is swept: the muzzle is 0.5 m past the capsule's nose,
-// so behind a wall the nose touches, and a rocket blocked on that way blasts there, as an arena hit (review I1).
-bool stepArmingRocket(PhaseContext& c, std::size_t index)
+// An arming projectile's wind-up is aux's low byte; a shell carries its charge in the high byte (M6, Boomer.cpp).
+constexpr uint16_t kWindupMask = 0xFF;
+
+// cos 45°, a literal: no libm in src/sim.
+constexpr float kCos45 = 0.70710678f;
+
+// The launch velocity of a weapon projectile, its owner's velocity included (D6): along the owner's forward at the
+// weapon's speed; or, for a shell (M6 D12), a 45° lob over the forward's ground direction at sqrt(g·R), R the range of
+// its charge, which lands it R from the muzzle on flat ground. sqrt is exact in IEEE (M1's rules).
+core::Vec3 launchVelocity(const PhaseContext& c, const EntityState& e, const KartState& owner)
+{
+    const core::Vec3 forward = core::rotate(owner.orientation, core::Vec3{0.0f, 0.0f, 1.0f});
+    if (e.kind != EntityKind::Shell) {
+        return forward * weaponDef(payloadOf(e.kind).weapon).speed + owner.velocity;
+    }
+    const float range = boomerRange(static_cast<uint8_t>(e.aux >> 8));
+    const float leg = std::sqrt(gravityOf(kindDef(e.kind), c.handling) * range) * kCos45;
+    const core::Vec3 ground = core::normalized(core::Vec3{forward.x, 0.0f, forward.z});
+    return (ground + core::Vec3{0.0f, 1.0f, 0.0f}) * leg + owner.velocity;
+}
+
+// D6, for every weapon projectile (M6: the shell and the frost shot too): an arming one rides its owner's muzzle,
+// unswept, while its wind-up lasts: 6 ticks, the fire tick's included. In the tick after, it launches from the muzzle
+// (launchVelocity), and flies that same tick. The owner's life does not matter: the press happened. But first the way
+// it rode unswept, from the owner's centre to the muzzle, is swept: the muzzle is 0.5 m past the capsule's nose, so
+// behind a wall the nose touches, and one blocked on that way hits there, as an arena hit (review I1).
+bool stepArming(PhaseContext& c, std::size_t index)
 {
     EntityState& e = c.state.entities[index];
     assert(e.ownerSeat < kMaxKarts);
     const KartState& owner = c.state.karts[e.ownerSeat];
     e.position = muzzle(owner);
-    if (e.aux > 0) {
+    if ((e.aux & kWindupMask) != 0) {
         --e.aux;
         return endOfTick(c, index);
     }
@@ -229,12 +274,11 @@ bool stepArmingRocket(PhaseContext& c, std::size_t index)
     core::Vec3 normal;
     const float blocked = firstArenaBlock(c, kindDef(e.kind).radius, owner.position, toMuzzle, normal);
     if (blocked <= 1.0f) {
-        rocketBlast(c, e, owner.position + toMuzzle * blocked, kNoSeat);
+        projectileHit(c, e, owner.position + toMuzzle * blocked, kNoSeat);
         return removeEntity(c, EntityId{e.id});
     }
-    e.velocity =
-        core::rotate(owner.orientation, core::Vec3{0.0f, 0.0f, 1.0f}) * weaponDef(WeaponKind::TriRockets).speed +
-        owner.velocity;
+    e.velocity = launchVelocity(c, e, owner);
+    e.aux = 0; // a shell's charge is spent
     e.flags = static_cast<uint8_t>(e.flags & ~kEntityArming);
     return stepProjectile(c, index);
 }
@@ -296,8 +340,8 @@ bool stepMine(PhaseContext& c, std::size_t index)
 bool stepEntity(PhaseContext& c, std::size_t index)
 {
     const EntityState& e = c.state.entities[index];
-    if (e.kind == EntityKind::Rocket && (e.flags & kEntityArming) != 0) {
-        return stepArmingRocket(c, index); // a launched one is a projectile, below
+    if ((e.flags & kEntityArming) != 0 && payloadOf(e.kind).weapon != WeaponKind::None) {
+        return stepArming(c, index); // a launched one is a projectile, below
     }
     if (e.kind == EntityKind::Mine) {
         return stepMine(c, index);
@@ -308,7 +352,10 @@ bool stepEntity(PhaseContext& c, std::size_t index)
     case EntityClass::Trap:
         return stepTrap(c, index);
     case EntityClass::Deployable:
-        break; // inert in M1 (TestTurret): it only ages
+        if (e.kind == EntityKind::Sentry) {
+            stepSentry(c.world, c.handling, c.state, c.state.entities[index], c.damage); // M6 Task 11
+        }
+        break; // M1's TestTurret is inert: it only ages
     }
     return endOfTick(c, index);
 }

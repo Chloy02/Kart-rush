@@ -4,7 +4,8 @@
 // The client half of the rollback netcode (Task 21): join and first sync, prediction without corrections, restore and
 // replay on a late input or a changed state, the server's repeat of a lost input, resyncs (lead, stall, a move back
 // that never re-records a tick), the lead and dilation, the RTT, the event ledger's bound, hostile packets and error
-// smoothing. Every case runs the real client against a scripted fake server: Wire, the snapshot codec, the input
+// smoothing; M5 (Task 6) adds the Welcome check (D5, B2), rotation smoothing in renderPose (D15) and a fuzz case. Every
+// case but the Welcome check's runs the real client against a scripted fake server: Wire, the snapshot codec, the input
 // pipeline and a reference Simulation stepped by the test, over a loopback link in virtual time. The server's seat 3 is
 // the client's; seats 0 and 4 are other players whose inputs the server forwards 12 ticks ahead, unless a case hides
 // them.
@@ -12,12 +13,14 @@
 
 #include "core/BuildFingerprint.hpp"
 #include "core/MathUtil.hpp"
+#include "core/Quat.hpp"
 #include "core/Vec3.hpp"
 #include "net/Clock.hpp"
 #include "net/client/InputRecord.hpp"
 #include "net/model/InputPipeline.hpp"
 #include "net/model/SnapshotCodec.hpp"
 #include "net/model/Wire.hpp"
+#include "net/server/MatchServer.hpp"
 #include "net/transport/LoopbackTransport.hpp"
 #include "net/transport/Transport.hpp"
 #include "sim/Events.hpp"
@@ -41,6 +44,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <set>
 #include <span>
 #include <utility>
@@ -859,5 +863,221 @@ TEST_CASE("the client is small enough for a small thread stack: its decoder is o
 {
     CHECK(sizeof(PredictedClient) < 64 * 1024);
     CHECK(sizeof(SnapshotDecoder) > 64 * 1024);
+}
+// ---- M5 Task 6: the Welcome check (D5, review B2), orientation smoothing in renderPose (D15), and the fuzz case ----
+
+namespace {
+
+struct WelcomeOutcome {
+    bool joined = false, rejected = false, synced = false;
+};
+
+// A real MatchServer with `server` and one client with `client`, on an instant loopback, for 1 s.
+WelcomeOutcome welcomeBetween(MatchConfig server, ClientConfig client)
+{
+    ManualClock clock;
+    LoopbackHub hub(clock);
+    const std::unique_ptr<Transport> serverEnd = hub.listen();
+    const std::unique_ptr<Transport> clientEnd = hub.connect();
+    server.expectedSeats = 1;
+    const auto match = std::make_unique<MatchServer>(std::move(server), *serverEnd, clock);
+    PredictedClient c(std::move(client), *clientEnd, clock, {});
+    for (int i = 0; i < 1000; ++i) {
+        clock.advanceUs(kMs);
+        match->pump();
+        c.pump();
+    }
+    return {c.joined(), c.rejected(), c.synced()};
+}
+
+kr::sim::MatchRules rulesOf(bool combat, uint32_t matchTicks)
+{
+    kr::sim::MatchRules r;
+    r.combat = combat;
+    r.matchTicks = matchTicks;
+    return r;
+}
+
+[[nodiscard]] double degreesBetween(kr::core::Quat a, kr::core::Quat b)
+{
+    const double dot = std::fabs(static_cast<double>(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w));
+    return 2.0 * std::acos(std::min(dot, 1.0)) * 180.0 / 3.14159265358979323846;
+}
+
+} // namespace
+
+TEST_CASE("Welcome check (B2): with combat on, a Welcome of another match length is refused, and never syncs")
+{
+    MatchConfig server;
+    server.rules = rulesOf(true, 1200);
+    ClientConfig client;
+    client.rules = rulesOf(true, 1800);
+    const WelcomeOutcome o = welcomeBetween(server, client);
+    CHECK(o.rejected);
+    CHECK_FALSE(o.synced);
+    CHECK_FALSE(o.joined);
+
+    // The same length syncs: the refusal above is the length's.
+    client.rules.matchTicks = 1200;
+    const WelcomeOutcome same = welcomeBetween(server, client);
+    CHECK_FALSE(same.rejected);
+    CHECK(same.synced);
+}
+
+TEST_CASE("Welcome check (B2): with combat off the length has no effect, so another one is accepted")
+{
+    MatchConfig server;
+    server.rules = rulesOf(false, 1200);
+    const WelcomeOutcome o = welcomeBetween(server, ClientConfig{});
+    CHECK_FALSE(o.rejected);
+    CHECK(o.synced);
+}
+
+TEST_CASE("Welcome check (D5): another arena, or combat on one end only, is refused")
+{
+    ClientConfig otherArena;
+    otherArena.arenaId = 255;
+    const WelcomeOutcome arena = welcomeBetween(MatchConfig{}, otherArena);
+    CHECK(arena.rejected);
+    CHECK_FALSE(arena.synced);
+
+    MatchConfig combat;
+    combat.rules.combat = true;
+    const WelcomeOutcome oneSided = welcomeBetween(combat, ClientConfig{});
+    CHECK(oneSided.rejected);
+    CHECK_FALSE(oneSided.synced);
+}
+
+TEST_CASE("Welcome check (B2): the rig's default-built Welcome{} matches ClientConfig{}, and syncs")
+{
+    Rig rig;
+    rig.run(1'500'000);
+    CHECK(rig.client.joined());
+    CHECK_FALSE(rig.client.rejected());
+    CHECK(rig.client.synced());
+}
+
+TEST_CASE(
+    "D15: renderPose smooths a 30 degree rotation correction: the drawn kart turns a few degrees a tick while the "
+    "sim jumps, and settles on the sim's rotation")
+{
+    Rig rig;
+    const kr::core::Quat turn{0.0f, 0.25881904f, 0.0f, 0.96592583f}; // 30 degrees about +Y
+    rig.server.tamper = [turn](WorldState& w, Tick t) {
+        if (t == 60) {
+            w.karts[kSeat].orientation = kr::core::normalized(turn * w.karts[kSeat].orientation);
+        }
+    };
+    struct Sample {
+        Tick tick;
+        kr::core::Quat sim, drawn;
+    };
+    std::vector<Sample> samples;
+    rig.run(3'000'000, [&] {
+        const Tick tick = rig.client.predictedTick();
+        if (rig.client.synced() && (samples.empty() || samples.back().tick != tick)) {
+            samples.push_back({tick, kr::core::normalized(rig.client.predicted().karts[kSeat].orientation),
+                               rig.client.renderPose(kSeat, 1.0f).rotation});
+        }
+    });
+    REQUIRE(rig.client.stats().corrections >= 1);
+    double worstSim = 0.0, worstDrawn = 0.0;
+    for (size_t i = 1; i < samples.size(); ++i) {
+        if (samples[i].tick != samples[i - 1].tick + 1) {
+            continue;
+        }
+        worstSim = std::max(worstSim, degreesBetween(samples[i].sim, samples[i - 1].sim));
+        worstDrawn = std::max(worstDrawn, degreesBetween(samples[i].drawn, samples[i - 1].drawn));
+    }
+    CHECK(worstSim > 25.0); // the sim itself turned by 30 degrees in one tick
+    CHECK(worstDrawn < 8.0);
+    // 2 s later the offset has gone: the kart is drawn exactly at the sim's rotation.
+    const kr::core::Quat sim = kr::core::normalized(rig.client.predicted().karts[kSeat].orientation);
+    const kr::core::Quat drawn = rig.client.renderPose(kSeat, 1.0f).rotation;
+    CHECK(drawn.x == sim.x);
+    CHECK(drawn.y == sim.y);
+    CHECK(drawn.z == sim.z);
+    CHECK(drawn.w == sim.w);
+}
+
+TEST_CASE("fuzz: 20,000 mutated and truncated snapshot, relay, Welcome and Reject packets into a joined client: no "
+          "crash, and the malformed count rises")
+{
+    Rig rig(0);
+    rig.run(1'000'000);
+    REQUIRE(rig.client.synced());
+    REQUIRE_FALSE(rig.server.firstFull.empty());
+
+    std::vector<std::pair<Channel, std::vector<uint8_t>>> bases;
+    for (const std::vector<uint8_t>& part : rig.server.firstFull) {
+        bases.emplace_back(Channel::Snapshots, part); // the full parts: every entity and kart field
+    }
+    std::array<uint8_t, kMaxPacketPayload> buffer{};
+    InputRelayMsg relay;
+    relay.serverTick = rig.server.tick();
+    for (const uint8_t seat : {uint8_t{0}, uint8_t{4}}) {
+        RelayRun& run = relay.runs[static_cast<size_t>(relay.runCount++)];
+        run.seat = seat;
+        run.inputs.firstTick = relay.serverTick + 1;
+        run.inputs.count = 4;
+        for (int k = 0; k < 4; ++k) {
+            run.inputs.cmds[static_cast<size_t>(k)] = othersInput(seat, relay.serverTick + 1 + Tick(k));
+        }
+    }
+    const auto add = [&](Channel channel, size_t size) {
+        REQUIRE(size > 0);
+        bases.emplace_back(channel,
+                           std::vector<uint8_t>(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(size)));
+    };
+    add(Channel::Inputs, encode(relay, buffer));
+    Welcome welcome;
+    welcome.seat = kSeat;
+    add(Channel::Reliable, encode(welcome, buffer));
+    add(Channel::Reliable, encode(Reject{RejectReason::MatchFull}, buffer));
+
+    std::mt19937_64 rng(1); // the raw engine's output is the same everywhere; no distribution is used
+    const uint32_t before = rig.client.stats().malformedPackets;
+    int sent = 0;
+    while (sent < 20'000) {
+        for (int k = 0; k < 100; ++k) {
+            const auto& base = bases[rng() % bases.size()];
+            Channel channel = rng() % 8 == 0 ? static_cast<Channel>(rng() % 3) : base.first;
+            std::vector<uint8_t> bytes = base.second;
+            for (uint64_t m = 1 + rng() % 4; m > 0; --m) {
+                switch (rng() % 4) {
+                case 0: // flip a bit
+                    if (!bytes.empty()) {
+                        bytes[rng() % bytes.size()] ^= static_cast<uint8_t>(1u << (rng() % 8));
+                    }
+                    break;
+                case 1: // a random byte
+                    if (!bytes.empty()) {
+                        bytes[rng() % bytes.size()] = static_cast<uint8_t>(rng());
+                    }
+                    break;
+                case 2: // truncated
+                    bytes.resize(rng() % (bytes.size() + 1));
+                    break;
+                default: // extended
+                    for (uint64_t extra = 1 + rng() % 8; extra > 0; --extra) {
+                        bytes.push_back(static_cast<uint8_t>(rng()));
+                    }
+                    break;
+                }
+            }
+            // A well-formed Reject ends the client's match on purpose: it is not a malformed packet.
+            Reject reject;
+            if (channel == Channel::Reliable && decode(bytes, reject)) {
+                continue;
+            }
+            sent += rig.server.sendRaw(channel, bytes) ? 1 : 0; // a packet over the payload limit is never sent
+        }
+        rig.pumpOnce();
+    }
+    rig.run(50 * kMs);
+    MESSAGE("malformed: " << rig.client.stats().malformedPackets - before << " of " << sent);
+    CHECK(rig.client.stats().malformedPackets > before + 5'000);
+    CHECK_FALSE(rig.client.rejected());
+    CHECK(rig.client.connected());
 }
 } // TEST_SUITE("net/client")

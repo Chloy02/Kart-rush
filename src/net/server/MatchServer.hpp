@@ -53,6 +53,7 @@ struct MatchConfig {
     // The seats a match offers, and how many must be occupied (clients plus brains) before the tick clock starts.
     uint8_t maxSeats = 8, expectedSeats = 1;
     sim::MatchRules rules{}; // M3: the match's rules, the same on every client (D1, D3); combat off by default
+    uint8_t arenaId = 0;     // M5: the arena's id in ArenaIds, which Welcome carries with rules.combat and matchTicks
 };
 
 // A server-side seat's driver, in ADR-006's hook shape: the input for planTick, from the world as it is now.
@@ -107,6 +108,11 @@ class MatchServer {
     // brain is called once per plan tick, in order: ticks 0-11 from the tick-0 state when the match starts, then S + 12
     // at S. Never copy a brain that has run: a std::function copy forks its state.
     void setSeatBrain(uint8_t seat, SeatBrain brain);
+    // M5 D4 (Task 4). Before the start: `seat` is held for `peer`. That peer's Hello is seated there; once any seat is
+    // reserved, a Hello from a peer with no free reservation gets Reject{MatchFull}. setSeatBrain on a reserved seat
+    // whose peer has not said Hello takes it (D6's Hello deadline). False, changing nothing, after the start, or for a
+    // seat that is out of range, occupied or already reserved.
+    bool reserveSeat(uint8_t seat, PeerId peer);
     // Called after each tick is advanced, with that tick's events.
     void setTickObserver(TickObserver observer);
 
@@ -126,6 +132,7 @@ class MatchServer {
         Kind kind = Kind::Empty;
         bool connected = false; // a client that is still there to send to
         PeerId peer = 0;
+        std::optional<PeerId> reservedFor; // M5 D4: only this peer's Hello takes the seat
         SeatInputBuffer inputs;
         SeatBrain brain;
         EventOutbox outbox;
@@ -172,7 +179,8 @@ class MatchServer {
     std::array<uint8_t, kMaxPacketPayload> packet_{};
     TickObserver observer_;
     bool started_ = false;
-    int64_t startUs_ = 0; // the clock reading at which tick 0 began
+    bool reserved_ = false; // a seat was reserved: only members are seated (M5 D4)
+    int64_t startUs_ = 0;   // the clock reading at which tick 0 began
     uint8_t joinedSinceLastTick_ = 0;
     sim::Tick ticksRun_ = 0; // counted by runTick() alone, so that it can check the state's own clock
     uint32_t eventsDropped_ = 0;

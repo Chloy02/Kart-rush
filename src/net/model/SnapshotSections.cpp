@@ -1,17 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The snapshot's sections (protocol 2, M3), one encoder and one decoder each (SnapshotCodec.cpp frames them into
+// The snapshot's sections (protocol 4, M6), one encoder and one decoder each (SnapshotCodec.cpp frames them into
 // packets). Every section has a delta form against a baseline and a full form, and the full form is the delta's
 // without its "changed" bits and with every group present. The karts and the entities are coded here; the inputs in
 // SnapshotCodec.cpp; the events and the match state in SnapshotMatchSections.cpp.
 //
 //   inputs   u8 occupied. Per occupied seat, ascending: cmd applied at S · u1 repeated · u4 heldCount; when
 //            heldCount > 0, u6 firstHeld-S-1 and cmdSeq(heldCount).
-//   events   u6 count (at most 32). Per event, in the order given: u3 kind · u10 S-tick, then by kind: KartBump
+//   events   u6 count (at most 32). Per event, in the order given: u4 kind · u10 S-tick, then by kind: KartBump
 //            u3 seatA · u3 seatB; Entity{Spawned, Despawned, Evicted} eid; EntityHitKart u3 seatA · eid; KartWrecked
-//            u3 seatA · u4 seatB (8 = none) · u3 cause; LootPicked u3 seatA · u4 box · u3 weapon. eid is u3 owner ·
-//            u16 spawn tick low bits · u8 slot, so an entity event carries nothing but its id.
+//            u3 seatA · u4 seatB (8 = none) · u4 cause; LootPicked u3 seatA · u4 box · u4 weapon. eid is u3 owner ·
+//            u16 spawn tick low bits · u8 slot, so an entity event carries nothing but its id. (Protocol 4, M6 D17: the
+//            kind, the cause and the weapon were u3.)
 //   match    RNG: in a delta u1 changed, then u64 state · u64 inc (an even inc is Malformed). Cooldowns: in a delta u1
 //            changed, then 28 x u4 for the pairs i < j. Match block (M3): in a delta u1 changed, then per seat u8
 //            score · u8 deaths · u3 respawnPoint, and per box (16) u1 zero, else u16 readyTick-S (a waiting box is
@@ -25,8 +26,9 @@
 //            then 4 groups, each preceded by u1 changed: position posD · velocity velE · ticksLeft (u16, unless it is
 //            the prediction) · misc u16 aux, u8 bounces, u8 flags · u7 new, then full entities. A full snapshot's
 //            entities are the full ones, in the entity parts.
-//   entity   u3 owner · u8 slot · u16 S-spawnTick · u3 kind · pos · velE · u16 ticksLeft · aux (u1 zero, else u16) · u8
-//            bounces · u8 flags: at most 191 bits. The id is rebuilt from the owner, the spawn tick and the slot.
+//   entity   u3 owner · u8 slot · u16 S-spawnTick · u4 kind (u3 before protocol 4) · pos · velE · u16 ticksLeft · aux
+//            (u1 zero, else u16) · u8 bounces · u8 flags: at most 192 bits. The id is rebuilt from the owner, the spawn
+//            tick and the slot.
 // pos is 3 x s21 at 1/1024 m; posD is, per axis, u1 small then an s12 delta (2 m either way) or an s21 absolute value;
 // velE is u1 zero, else 3 x s16.
 //
@@ -61,7 +63,9 @@ constexpr int32_t kDeltaMin = -(1 << (kDeltaBits - 1)), kDeltaMax = (1 << (kDelt
 // Used by the encoders' asserts, which a release build does not compile.
 [[maybe_unused]] constexpr uint32_t kMaxAge16 = 0xFFFF;
 constexpr uint32_t kNoAttacker = 15;
+constexpr int kKindBits = 4; // an entity's kind (M6 D17: the Sentry is 9)
 static_assert(sim::kMaxEntities <= 64, "entity indices are u6, counts are u7");
+static_assert(static_cast<int>(sim::EntityKind::Sentry) < (1 << kKindBits), "every entity kind fits its u4");
 
 constexpr QuantizedKart kZeroKart{};
 constexpr QuantizedEntity kZeroEntity{};
@@ -435,7 +439,7 @@ size_t fullEntityBits(const QuantizedEntity& e)
 {
     const size_t velocity = isZero(e.velocity) ? 1 : 49;
     const size_t aux = e.aux == 0 ? 1 : 17;
-    return 3 + 8 + 16 + 3 + 63 + velocity + 16 + aux + 8 + 8;
+    return 3 + 8 + 16 + kKindBits + 63 + velocity + 16 + aux + 8 + 8;
 }
 
 void writeFullEntity(BitSink& s, const QuantizedEntity& e, Tick now)
@@ -447,7 +451,7 @@ void writeFullEntity(BitSink& s, const QuantizedEntity& e, Tick now)
     s.bits(e.ownerSeat, 3);
     s.bits(sim::slotOf(EntityId{e.id}), 8);
     s.bits(now - e.spawnTick, 16);
-    s.bits(e.kind, 3);
+    s.bits(e.kind, kKindBits);
     writePos(s, e.position);
     writeVelE(s, e.velocity);
     s.bits(e.ticksLeft, 16);
@@ -464,7 +468,7 @@ bool readFullEntity(BitReader& r, Tick now, QuantizedEntity& out)
     const auto owner = static_cast<uint8_t>(r.readBits(3));
     const auto slot = static_cast<uint8_t>(r.readBits(8));
     const uint32_t age = r.readBits(16);
-    const auto kind = static_cast<uint8_t>(r.readBits(3));
+    const auto kind = static_cast<uint8_t>(r.readBits(kKindBits));
     if (r.failed() || age > now || !knownKind(kind)) {
         return false;
     }

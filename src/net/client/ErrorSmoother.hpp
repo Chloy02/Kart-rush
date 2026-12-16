@@ -6,10 +6,11 @@
 // correction tick, and the offset then decays away.
 //
 // This is presentation, not simulation (ADR-004): nothing here reaches WorldState or a hash, so plain floats are fine,
-// and the rendered position of a kart is never fed back into the sim. Position only in M1; orientation joins it with
-// rendering in M2.
+// and the rendered position of a kart is never fed back into the sim. Position since M1; the rotation since M5 (D15),
+// as an offset that multiplies the simulation's, decayed at the position's rate.
 #pragma once
 
+#include "core/Quat.hpp"
 #include "core/Vec3.hpp"
 #include "sim/SimTypes.hpp"
 
@@ -28,6 +29,9 @@ inline constexpr float kDecayPerTick = 0.9f;
 inline constexpr float kVisibleJump = 0.5f;
 // What lets visibleJumps() count only snaps: a smoothed correction's largest per-tick move is below a visible jump.
 static_assert((1.0f - kDecayPerTick) * kSnapDistance < kVisibleJump);
+// M5 D15: a rotation correction over 60 degrees snaps, and one under 1 degree is ignored. A unit quaternion's |w| is
+// cos(angle / 2), so these are the |w| of a 60 and of a 1 degree turn, and the comparisons need no trigonometry.
+inline constexpr float kSnapAngleCos = 0.8660254f, kIgnoreAngleCos = 0.99996192f;
 
 class ErrorSmoother {
   public:
@@ -40,14 +44,24 @@ class ErrorSmoother {
     // A seat out of range is ignored. A position with a non-finite component is a snap rather than undefined
     // behaviour: NaN fails every comparison, so the test is written as "not within the snap distance".
     void onCorrection(uint8_t seat, core::Vec3 simBefore, core::Vec3 simAfter);
+    // M5 D15: the position as above, and the rotation the same way: the drawn rotation, offset × sim, stays what it
+    // was, so offset = offset × rotBefore × rotAfter⁻¹. A new offset over 60 degrees (|w| < kSnapAngleCos) snaps and
+    // one under 1 degree (|w| > kIgnoreAngleCos) is ignored; neither counts in visibleJumps(), which stays the
+    // position's (ADR-004). A rotation with a non-finite component snaps.
+    void onCorrection(uint8_t seat, core::Vec3 simBefore, core::Vec3 simAfter, core::Quat rotBefore,
+                      core::Quat rotAfter);
 
     // One simulated tick has passed: every offset decays by kDecayPerTick. An offset that has become too small to see
     // is set to exactly 0, so that a settled kart renders exactly where the sim is, and the offset never decays into
-    // denormal floats.
+    // denormal floats. A rotation offset is normalised-lerped towards the identity by 1 − kDecayPerTick, on the shorter
+    // arc, which turns it by at most that share of what is left; it settles to exactly the identity too.
     void advanceTick();
 
     // The position to draw: the simulation's position plus the seat's offset. A seat out of range gives simPosition.
     [[nodiscard]] core::Vec3 renderPosition(uint8_t seat, core::Vec3 simPosition) const;
+    // M5 D15: the rotation to draw, the seat's offset × simRotation; simRotation itself, bit for bit, when the seat has
+    // no offset or is out of range.
+    [[nodiscard]] core::Quat renderRotation(uint8_t seat, core::Quat simRotation) const;
 
     // Corrections after which the rendered position jumped by more than kVisibleJump in a single tick (per tick, not
     // per rendered frame: a frame that spans several ticks can show a larger move). Only a snap can do it: a smoothed
@@ -58,6 +72,7 @@ class ErrorSmoother {
 
   private:
     std::array<core::Vec3, sim::kMaxKarts> offset_{};
+    std::array<core::Quat, sim::kMaxKarts> rotation_{}; // identities
     std::array<uint32_t, sim::kMaxKarts> jumps_{};
 };
 

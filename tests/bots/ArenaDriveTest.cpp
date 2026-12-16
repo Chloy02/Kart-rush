@@ -1,0 +1,102 @@
+// SPDX-FileCopyrightText: 2026 Kart Rush contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// M6 FX1: the ground map (NavGraph) and the drive that keeps off lethal ground with it. Proving Grounds has no map, so
+// its bots drive as M4's; on Lava Isle and Sky Docks the map marks the lava and the void, measured round rails and
+// walls, and a bot left by an edge, facing it, does not go over.
+#include "bots/BotFactory.hpp"
+#include "bots/BotRig.hpp"
+#include "bots/NavGraph.hpp"
+#include "core/Vec3.hpp"
+#include "sim/Events.hpp"
+#include "sim/SimTypes.hpp"
+#include "sim/WorldState.hpp"
+#include "sim/kart/HandlingDef.hpp"
+#include "sim/match/MatchRules.hpp"
+#include "sim/tools/BotHook.hpp"
+#include "sim/world/ArenaDef.hpp"
+#include "sim/world/Arenas.hpp"
+#include "sim/world/ProvingGrounds.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <doctest/doctest.h>
+#include <span>
+
+using namespace kr;
+using core::Vec3;
+
+namespace {
+
+// One normal bot alone on the arena, placed at `at` facing yawRad, for `seconds`: its uncredited falls.
+int fallsAlone(const sim::ArenaDef& arena, Vec3 at, float yawRad, int seconds)
+{
+    const sim::MatchRules rules = test::botCombatRules(seconds);
+    test::BotRig rig(arena, rules);
+    rig.place(0, at, yawRad);
+    rig.setDriver(0, test::makeBot(0, sim::BotLevel::Normal, 0x01, rules, 1, arena));
+    int falls = 0;
+    rig.run(seconds * sim::kTickHz, [&](const sim::WorldState&, std::span<const sim::SimEvent> events) {
+        for (const sim::SimEvent& e : events) {
+            falls += e.kind == sim::EventKind::KartWrecked && e.seatA == 0 && e.seatB >= sim::kMaxKarts;
+        }
+    });
+    return falls;
+}
+
+} // namespace
+
+TEST_SUITE("bots/arena-drive") {
+TEST_CASE("Proving Grounds has no ground map: its edge readings carry none, so its bots drive as M4's")
+{
+    const auto pg = test::provingGroundsNav();
+    CHECK_FALSE(pg->hasGround());
+    CHECK(std::isinf(pg->lethalDistance(sim::proving::kOpenSiteCentre)));
+    bots::NavQuery q(pg);
+    CHECK(q.edgeDistance(sim::proving::kOpenSiteCentre, 3.0f).ground == nullptr);
+}
+
+TEST_CASE("Lava Isle's ground map: the pit is lethal, its rim 3 m off is near it, and the rim wall shuts the sea out")
+{
+    const auto lava = bots::sharedNavGraph(sim::lavaIsle(), sim::HandlingDef{});
+    REQUIRE(lava->hasGround());
+    CHECK(lava->lethalDistance({0.0f, 0.0f, 0.0f}) == 0.0f);                               // over the pit's lava
+    CHECK(lava->lethalDistance({12.0f, 0.0f, 0.0f}) == doctest::Approx(3.3).epsilon(0.1)); // 3 m from its edge
+    CHECK(lava->lethalDistance({45.0f, 0.0f, 0.0f}) > 20.0f);  // by the rim wall: the lava sea is behind it
+    CHECK(lava->lethalDistance({32.0f, 3.0f, 32.0f}) > 20.0f); // a plateau: its drop is not lethal
+    bots::NavQuery q(lava);
+    CHECK(q.edgeDistance({20.0f, 0.0f, 0.0f}, 3.0f).ground == lava.get());
+}
+
+TEST_CASE("Sky Docks' ground map: the docks' open edges are near the void, the railed hub and bridges are not")
+{
+    const auto sky = bots::sharedNavGraph(sim::skyDocks(), sim::HandlingDef{});
+    REQUIRE(sky->hasGround());
+    CHECK(sky->lethalDistance({20.0f, 0.0f, 35.0f}) == 0.0f); // off the north dock's east edge
+    CHECK(sky->lethalDistance({0.0f, 0.0f, 35.0f}) == doctest::Approx(10.0).epsilon(0.1)); // the dock's middle
+    CHECK(sky->lethalDistance({0.0f, 0.0f, 0.0f}) > 20.0f);                                // the hub: railed all round
+    CHECK(sky->lethalDistance({0.0f, 0.0f, 20.0f}) > 5.0f); // a bridge: railed, the void 3 m off behind the rail
+    // Tops are to Recast's 0.2 m cell height, rounded up.
+    CHECK(std::fabs(sky->groundTop({0.0f, 0.0f, 35.0f}) - 0.0f) <= 0.21f); // the deck
+    CHECK(std::fabs(sky->groundTop({2.9f, 0.0f, 20.0f}) - 0.8f) <= 0.21f); // a bridge rail
+    CHECK(std::isinf(sky->groundTop({20.0f, 0.0f, 35.0f})));               // the void
+}
+
+TEST_CASE("a bot left 3 m from a lethal edge, facing it, does not go over in 10 s (Sky Docks' docks, Lava Isle's pit)")
+{
+    // North dock: its east edge at x 10; its far end at z 49. Lava Isle: the pit's east edge at x 9.
+    struct Start {
+        const char* where;
+        Vec3 at;
+        float yawRad;
+    };
+    const sim::ArenaDef sky = sim::skyDocks(), lava = sim::lavaIsle();
+    for (const Start& s : {Start{"Sky Docks, the north dock's east edge", {7.0f, 0.0f, 37.0f}, 1.5707964f},
+                           Start{"Sky Docks, the north dock's far end", {-4.0f, 0.0f, 46.0f}, 0.0f},
+                           Start{"Sky Docks, the north dock's west edge", {-7.0f, 0.0f, 42.0f}, -1.5707964f},
+                           Start{"Lava Isle, the pit's east edge", {12.0f, 0.0f, 4.0f}, -1.5707964f}}) {
+        CAPTURE(s.where);
+        CHECK(fallsAlone(s.where[0] == 'S' ? sky : lava, s.at, s.yawRad, 10) == 0);
+    }
+}
+} // TEST_SUITE("bots/arena-drive")

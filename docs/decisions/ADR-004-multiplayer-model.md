@@ -10,6 +10,7 @@
   - every snapshot is a complete world state;
   - the packet limit is enforced by mechanism;
   - the gate assumes one projectile per 15 ticks per seat.
+- **M5 online (2026-12-15):** ENet behind the transport interface, protocol 3 with the lobby, and the netem gate on real ENet sessions. **Amended:** a predicted wreck is no longer shown immediately, but once it is certain or the server confirms it, and a false wreck is now a shown wreck that is undone (D14). Rotation corrections are smoothed (D15). See "M5 online values".
 - **M4 bots (2026-12-14):** bot inputs travel as relayed inputs, like any remote kart's, within the budgets. The bot net gate measured a down peak of 126.3 kbps. See "M4 bot values".
 - **M3 combat (2026-12-08):** protocol 2, two-phase damage, ties by PCG draw, and the spawn carried in state, not in the kill event (D9). The combat gate holds the budgets: down peak 120.6 kbps. See "M3 combat values".
 - **M2 presentation (2026-11-26):** the game draws one tick behind the newest prediction (D10), and orientation smoothing waits for M5 (D9). See "M2 presentation values".
@@ -99,9 +100,9 @@ In a kart-battle game, karts collide and weapons hit, so **every outcome must ag
 - **Entity ids are `(owner seat, spawn tick, slot within that tick)`.** A replay that adds or drops one spawn can't renumber the other entities.
 
 **Wrecks and the kill feed**
-- Every kart is wrecked at its predicted kill tick, on both server and client, by the same rules, and the wreck is shown immediately.
+- Every kart is wrecked at its predicted kill tick, on both server and client, by the same rules. **Amended at M5 (D14):** the wreck is shown once it is certain or the server confirms it, not immediately; until then the kart is held (see "M5 online values").
 - **The kill feed, score and death camera wait for the server's confirmed kill event.**
-- A mispredicted wreck is undone by the next correction. How often that happens is measured as the "false wreck rate" in the netem gate.
+- A mispredicted wreck is undone by the next correction. How often a *shown* wreck is undone is the "false wreck rate" of the netem gate (M5, D14).
 
 **Respawn**
 - The server chooses the spawn point at the death tick. It travels in the match state, in the next snapshot, not in the kill event (M3, D9; see "M3 combat values").
@@ -165,7 +166,7 @@ The netem gate (ADR-005) measures these **on the i7-1185G7 dev laptop**: wire by
 | Sim step | ≤ 100 µs typical (8 karts + 20 live entities); ≤ 150 µs worst case (the 64-entity cap); single thread (= ADR-003 S1) |
 | Correction | ≤ 3 ms worst case (19 replayed ticks × 150 µs at 250 ms RTT). Typical replay cost: about 3.6% of a core at 150 ms RTT, 5.7% at 250 ms. With ADR-001's ≤ 13 ms render budget, a frame still fits in 16.7 ms. |
 | Visible corrections (provisional) | After smoothing, the local kart jumps more than 0.5 m at most once per 10 s, at 150 ± 20 ms RTT with 2% loss. S1 and the netem gate set the final number. |
-| False wrecks (provisional) | ≤ 1% of predicted wrecks are undone |
+| False wrecks (provisional) | ≤ 1% of shown wrecks are undone (amended at M5, D14: of predicted wrecks before) |
 | Windows vs Linux | A Windows client on a Linux server: ≤ 1.5× a Linux client's correction rate (ADR-002) |
 | RTT | Good ≤ 150 ms; playable ≤ 250 ms. Beyond that, input delay is added to cap the rollback depth. |
 
@@ -309,6 +310,68 @@ D-numbers are the [M4 plan](../superpowers/plans/2026-12-09-m4-bots.md)'s; ADR-0
   - Down peak 126.3 kbps (≤ 256). Predicted wrecks that the server overturned: 0 of 12.
   - Bot guesses are reported, not gated, as in M1.
 
+### M5 online values (2026-12-15)
+
+D-numbers are the [M5 plan](../superpowers/plans/2026-12-15-m5-online.md)'s, approved by its controller under the owner's delegation; the owner can overrule any of them, D14 first. Changing one is a protocol or rules change, so the owner is asked first.
+
+**Protocol 3** (`kProtocolVersion` = 3 in M5, D5)
+- **Six lobby messages,** all on the reliable channel, which the room keeps and never hands the match:
+  - `Join`: the version, the build fingerprint, the name and the password (59 B);
+  - `LobbyState`: the phase, the countdown, the settings, the recipient's slot, the dedicated and password flags, the server's name, and 8 slots of 19 B (189 B in all);
+  - `Ready` (2 B), `Settings` (7 B; the host's, in the lobby only), `StartMatch` (16 B: the arena, combat, the match's ticks, the seed and the recipient's seat) and `ReturnToLobby` (1 B).
+- **Three new Reject reasons:** `BadPassword` (3), `LobbyFull` (4) and `Kicked` (5).
+- **Welcome grows from 18 to 24 B** with `arenaId`, `combat` and `matchTicks`: the match length that M1 left for M5. The client compares the arena and the combat switch with what `StartMatch` announced, and the length only with combat on (with it off, the length has no effect). A mismatch refuses the match ("the server's match differs"); it is never a desync.
+- **Frozen for every later protocol:** `Join`'s first 11 bytes (the type, `protocolVersion` and `buildFingerprint`) and `Reject`'s 2 bytes. The server reads that prefix before it checks the size, so another version's `Join` gets `Reject{VersionMismatch}`, and so does a `Hello` from a peer that never joined (a 0.5 client).
+- **The snapshot is unchanged,** so every M1–M4 bandwidth figure and golden holds.
+- **Decoders** accept exact sizes only, booleans 0 or 1, enums in range, arena ids in the table (`net/model/ArenaIds`; a u8 on the wire), `matchSeconds` 10–600, `maxPlayers` 1–8 and slots below 8. Names are bytes on the wire; the server makes them printable ASCII, at most 16 bytes (`sanitizeName`), before any other client sees them.
+- **M6 has since moved the protocol to 4** (M6 Task 15): u4 event and entity kinds, damage causes 1–9 and weapons 1–8, and a 4-byte kart look at the end of `Join` and in every `LobbyState` slot. The sizes are now: Welcome 24 B, `Join` 63 B (its 11-byte frozen prefix unchanged), a lobby slot 23 B and `LobbyState` 221 B. Discovery replies carry the protocol version, so a protocol-3 server is not listed by a protocol-4 game.
+
+**ENet** (`EnetTransport`, D2)
+- **Channels:** 0 Reliable (`ENET_PACKET_FLAG_RELIABLE`), 1 Inputs (unreliable sequenced, ENet's default) and 2 Snapshots (`ENET_PACKET_FLAG_UNSEQUENCED`). CRC32 checksums are on (`enet_crc32`), which `kMaxPacketPayload` = 1,360 B already assumes.
+- **The throttle is held open,** `enet_peer_throttle_configure(peer, ENET_PEER_PACKET_THROTTLE_INTERVAL, ENET_PEER_PACKET_THROTTLE_SCALE, 0)`, so ENet never drops snapshots as RTT rises. **Peer timeouts** are 5 s minimum and 10 s maximum, so a vanished peer gives `Disconnected` (the client timeouts M1 left for M5). Both are set at `Connected`, on both ends, because ENet's connect handshake copies the other end's values over the peer's.
+- **Limits** (`EnetLimits`): peers = the most players + 2, so there is room to refuse a joiner with a `Reject`; 3 channels; `maximumPacketSize` 4 KiB; `maximumWaitingData` 64 KiB; `duplicatePeers` 8, because friends behind one NAT share an address.
+- **The listener's guard:** a token bucket per peer, 120 packets a second with a burst of 60 (a client sends about 63 a second, and up to 8 at once after a catch-up). Unreliable excess is dropped and counted. Reliable excess is delivered, because ENet has already acknowledged it to the sender, and more than 100 such packets disconnect the peer (the close review's M2). A packet over 1,360 B or on a channel above 2 is dropped as malformed and counted.
+- **Peer ids:** clients are 1, 2, … in connect order, never reused; the server is 0 to a client.
+- **Duplicate suppression** (left open by the M1 values; read in `protocol.c`, not tested): each unsequenced packet carries a 16-bit group number, and the receiver keeps a bitmap of the 1,024 groups of the current window. A group already marked is dropped, as is any group older than the window or more than 32 windows ahead; a group in a newer window moves the window on and clears the bitmap. So ENet drops a duplicated snapshot datagram, and the snapshot decoder drops a stale snapshot anyway.
+- **`Transport::flush()`** (new; a no-op on the loopback) sends what a pump queued. `MatchServer`, `PredictedClient`, `Room` and `LobbyClient` end every pump with it, so an input never waits up to a frame for ENet's next service.
+- **The host's own client** stays on the in-process loopback (D3). A `MergedTransport` joins it to the ENet endpoint, with bit 31 set in its peer ids, so a render hitch on the host never times out the host's own session.
+
+**The room** (`Room`, `RoomThread`, `HostedRoom`; D4, D6, D7)
+- **Above an unchanged `MatchServer`:** the room owns the transport and hands the match its share through a `SubTransport`. A lobby slot is the match seat. At `StartMatch` the room reserves each member's seat and gives the empty ones to bots; the client then says `Hello` as in M1. A `Hello` from a peer that is not a member gets `Reject{MatchFull}`.
+- **The countdown** starts when the first human readies: 10 s on a dedicated server (`--countdown`), 3 s for a game host. It starts the match at once when every human present is ready, and stops when nobody is.
+- **Seats:** bots, when on, fill every empty seat up to 8, and `maxPlayers` caps the humans. A member that has not said `Hello` 5 s after `StartMatch` has gone out loses its seat to a bot, so the match always starts. The bots' brains are built before the `StartMatch` goes out, so a slow graph build never eats those 5 s, and a dedicated server builds the graph of every arena in its rotation before its lobby opens. A late `Hello` gets `Reject{MatchFull}`, and that member sits the match out in the lobby and plays the next (the close review's I1).
+- **Joining and leaving:** a connection that has not sent a valid `Join` within 5 s is disconnected; 100 malformed packets get it `Reject{Kicked}`. Passwords are at most 32 bytes, compared in constant time and never logged. A newcomer during a match waits in the lobby; a leaver's seat idles (M1's contract item 7).
+- **`LobbyState`** goes out at most every 100 ms, the newest state, so a member toggling Ready cannot make the room send more (the close review's M1).
+- **After the match:** `ReturnToLobby` comes 13 s after its end (3 s for the winner, 10 s of results).
+- **Settings:** the arena, the length (120, 180 or 300 s), bots on or off and their level, and the most players. Only the host sends them, and only in the lobby; anything else is ignored and counted. A dedicated server takes its settings from its command line, rotates its `--arenas` one per match, and seeds matches 1, 2, … unless `--seed`.
+- **One source for an online match's rules,** `onlineRules(StartMatch)` (`net/model/OnlineRules`): the room, `--net-client` and the game's online mode all call it.
+
+**The wreck hold** (D14; amends "Wrecks and the kill feed")
+- **The simulation is unchanged:** both ends still wreck at the predicted tick, so determinism and rollback are untouched. Only presentation waits.
+- **Certain:** every occupied seat's input in [S, t] is known (applied, forwarded, or the client's own, never a guess), where S is the newest snapshot the client has reconciled and t the wreck's tick. The client's own input counts as known only while the server reports a lead of at least 2 ticks for it, because the server replaces a late input with the previous levels; otherwise it waits for the server's applied echo. A pass over known inputs from the server's state is the server's pass: the audit's spurious-correction count, gated at 0, proves it.
+- **The ledger** holds an uncertain `KartWrecked` as *tentative*, with no effect or sound. It plays it once it becomes certain or the server confirms it, and drops it silently when a replay no longer makes it, or at the cancel horizon (`tentativeWrecksDropped`).
+- **Presentation** draws `PredictedClient::presented()` and `renderPose()`: the prediction, except that a kart with a tentative wreck is held, state and drawn pose, as it was at the start of its wreck tick. That costs at most about one RTT of delay on an uncertain wreck, which the kill feed already waits.
+- **The false-wreck metric from M5 on:** a wreck that was shown, then undone (Play, then Cancel). The budget stays ≤ 1%, of shown wrecks. The simulation-level count is reported as `tentative_wrecks_dropped`. The gate is not vacuous: it needs at least 10 server wrecks, every client's confirmed wrecks equal to the server's, and a show delay p95 of at most 30 ticks.
+- **Measured:** M3's combat gate (`net/CombatGateTest`, 150 ± 20 ms with 2% loss) went from 11 undone of 75 shown wrecks (14.7%) to 0 of 63. v0.5.0's `--sim-match --combat --clients 8` at the same link showed 11 of 91 (12.1%).
+- **Known gap (the close review's I2):** a relayed input is not always the input the server applied. A late input is merged into the next tick the server takes, keeping only its edges (fire pressed or released, and the charge), and that tick may already have been relayed to the other clients without them. Those clients count the relayed input as known, so a wreck that depends on the merged fire, or on its absence, can be judged certain and shown, and the next snapshot's replay undoes it. It needs a late input carrying an edge and a wreck that depends on it within about one RTT, so it is rare: the netem gate showed 0 shown false wrecks in about 290, and the 1% budget would absorb it. Fixes for later, cheapest first: count "edges merged into an already-relayed tick" on the server and report it in the netem gate; merge pending edges into the first tick after the newest one relayed to any client (no wire change, but a late fire moves by a few ticks); or stop relaying a seat's run at the first tick that will receive merged edges.
+- **If the owner overrules D14,** the fallback is to show a wreck at once and report the rate.
+
+**Orientation smoothing** (D15; M2's D9 deferral)
+- `ErrorSmoother` keeps a rotation offset, and the drawn rotation is the offset × the simulation's.
+- A correction over 60° snaps, and one under 1° is ignored. The offset decays towards identity by an nlerp of 0.1 a tick (× 0.9, the position's rate).
+- The comparisons use |w| against cos(θ/2) constants, so they need no trigonometry.
+- "Visible correction" stays the position's 0.5 m jump: a rotation snap is not counted.
+
+**The netem gate** (D16, D17; ADR-005 has the relay)
+- **`net/NetemGateRealtimeTest`,** on the wall clock: an `EnetTransport` server pumped on the test thread, and 8 clients, each through its own `NetemRelay` on 127.0.0.1 and each driven by a normal bot, with combat, at seed 1. Bandwidth is the relays' real datagrams, plus 28 B each (IPv4 and UDP).
+- **Case 150:** 150 ± 20 ms RTT (75 ± 10 ms each way) with 2% loss each way; a 45 s match in a 60 s run. It gates `netemBudgetsOk()`: `budgetsOk()`, at most 1 visible correction per 10 s (gated from M5 on), shown false wrecks ≤ 1% with at least 10 server wrecks, a wreck show delay p95 ≤ 30 ticks, a snapshot delivery ≥ 0.95 (so a throttle that drops snapshots fails), and a relay that really lost datagrams.
+- **Case 250:** a flat 250 ms (125 ms each way); a 20 s match in a 30 s run. It gates every client synced, the match completed, the confirmed events and standings agreeing, and the bandwidth. **Its replay p95 is reported, not gated** (the close's ruling): it measured 21 ticks against M1's gate of 19, where virtual time measures 18 (M1) and ENet with 2 clients 19. One test thread pumping 9 endpoints in real time adds about 2 ticks; that is the harness, not the netcode.
+- **Under the sanitizers:** 2 clients for 10 s, structural checks only.
+- **Measured on a loaded machine** (2026-12-15, with M6 building alongside): case 150, down peak 125.3 kbps (≤ 256), up peak 34.5 kbps (≤ 48), 0 visible jumps per 10 s, 16 server wrecks, 0 shown false wrecks, show delay p95 13 ticks (≤ 30), snapshot delivery 0.969 (≥ 0.95), replay p95 14 ticks (≤ 19). Case 250 passed its gates, with a replay p95 of 21 ticks (reported).
+- **The final gate, on a quiet machine:** on 2026-12-16 at load 1.7–3.2: case 150 down 119.8 / up 34.1 kbps, 0 visible jumps, 16 server wrecks shown 128 times on 8 clients with 0 false, show delay p95 13 ticks, delivery 0.970, replay p95 14; case 250 down 123.5 / up 35.2 kbps, 0 false wrecks, 0 resyncs, replay p95 19 (reported); test-online.sh: Linux, Wine and host digests all equal, 0 resyncs, room owner-thread violations 0.
+
+**Unchanged:** the snapshot decoder's per-owner entity caps (M2's "revisit in M5"). The entity store's guard keeps the client memory-safe, and the `PredictedClient` fuzz case (20,000 mutated and truncated packets) proves it on internet-shaped input, so nothing more is added. No shared number changes.
+
 ### Host loss and cheating
 
 - **Host loss:** the 3-minute match ends with a clear message (v1).
@@ -353,6 +416,6 @@ D-numbers are the [M4 plan](../superpowers/plans/2026-12-09-m4-bots.md)'s; ADR-0
 - **Required gates** (ADR-005's release gate):
   - determinism hash;
   - **rollback equivalence with quantisation:** a server continuing from the quantised state and a client replaying from it must be bit-identical N ticks later;
-  - **netem soak:** 150 ± 20 ms with 2% loss, and 250 ms. Headless bot clients play against `kartrush-server`, and the gate checks that confirmed events agree across clients, plus correction rate, false wreck rate and worst-case bandwidth;
+  - **netem soak:** 150 ± 20 ms with 2% loss, and 250 ms. Headless bot clients play against `kartrush-server`, and the gate checks that confirmed events agree across clients, plus correction rate, false wreck rate and worst-case bandwidth. As built in M5 it is `net/NetemGateRealtimeTest`: bot clients against a `MatchServer` over real ENet, through a user-space relay (ADR-005); `test-online.sh` plays `kartrush-server` across processes;
   - HillRush-style multi-instance play-tests.
 - **The listen-server host plays with 0 ms latency and full authority.** That is acceptable among friends only.

@@ -9,6 +9,7 @@
 #include "core/Quat.hpp"
 #include "core/Vec3.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -59,6 +60,56 @@ TEST_CASE("a burst of N gives N particles, each born at age 0 within the longest
     system.emit(static_cast<Burst>(200), kAt, 7); // a value no burst has
     CHECK(system.particles().empty());
     CHECK(burstSize(static_cast<Burst>(200)) == 0);
+}
+
+TEST_CASE("M6's bursts look like what they are, none of them the spark it stood in for")
+{
+    const auto emitted = [](Burst b) {
+        ParticleSystem system;
+        system.emit(b, kAt, 11);
+        return std::vector<Particle>(system.particles().begin(), system.particles().end());
+    };
+    const auto all = [](const std::vector<Particle>& ps, auto pred) { return std::ranges::all_of(ps, pred); };
+    const auto any = [](const std::vector<Particle>& ps, auto pred) { return std::ranges::any_of(ps, pred); };
+    const auto cold = [](const Particle& p) { return p.color0.b > p.color0.r; };
+    const auto warmGlow = [](const Particle& p) { return p.color0.a == 255 && p.color0.r > p.color0.b; };
+    const auto glows = [](const Particle& p) { return p.color0.a == 255; };
+    const auto lit = [](const Particle& p) { return p.color0.a == 0; }; // smoke, dust or mist
+    const auto falls = [](const Particle& p) { return p.gravity > 0.0f; };
+    const auto rises = [](const Particle& p) { return p.gravity < 0.0f; };
+
+    const std::vector<Particle> spark = emitted(Burst::HitSpark);
+    for (int i = static_cast<int>(Burst::ShellBlast); i < kBursts; ++i) {
+        CAPTURE(i);
+        const std::vector<Particle> ps = emitted(burstOf(i));
+        REQUIRE(!ps.empty());
+        CHECK_FALSE((ps.size() == spark.size() && sameBytes(ps, spark)));
+    }
+
+    // The Boomer's shell: fire and smoke, the biggest blast there is (its splash reaches 4 m).
+    const std::vector<Particle> shell = emitted(Burst::ShellBlast);
+    CHECK(any(shell, warmGlow));
+    CHECK(any(shell, lit));
+    CHECK(burstSize(Burst::ShellBlast) > burstSize(Burst::Explosion));
+    CHECK(burstSize(Burst::ShellBlast) > burstSize(Burst::MineBlast));
+    // Frost: cold all through. A shatter's shards fall; a frost hit is smaller than a shatter.
+    CHECK(all(emitted(Burst::FrostHit), cold));
+    const std::vector<Particle> shatter = emitted(Burst::Shatter);
+    CHECK(all(shatter, cold));
+    CHECK(any(shatter, falls));
+    CHECK(burstSize(Burst::Shatter) > burstSize(Burst::FrostHit));
+    // Overdrive and the teleporter glow; the teleporter's sparkle and a pad's lift rise.
+    CHECK(all(emitted(Burst::OverdriveOn), glows));
+    const std::vector<Particle> teleport = emitted(Burst::Teleport);
+    CHECK(all(teleport, glows));
+    CHECK(all(teleport, rises));
+    const std::vector<Particle> pad = emitted(Burst::PadLaunch);
+    CHECK(all(pad, [](const Particle& p) { return p.velocity.y > 0.8f * kr::core::length(p.velocity); }));
+    // A sentry lands in a puff of dust.
+    CHECK(any(emitted(Burst::SentryDeploy), lit));
+    // Lava: glowing molten drops that fall back.
+    const std::vector<Particle> lava = emitted(Burst::LavaSplash);
+    CHECK(any(lava, [&](const Particle& p) { return warmGlow(p) && falls(p); }));
 }
 
 TEST_CASE("every particle dies within its lifetime, and they move meanwhile")

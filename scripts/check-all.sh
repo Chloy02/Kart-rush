@@ -31,7 +31,9 @@
 #   initorder        the CPU check runs first                     check-initorder.sh
 #   shaders          GLSL validation                              check-shaders.sh
 #   linux            portable Linux binaries in AlmaLinux 8       build-linux.sh
-#   windows          MinGW cross-build, then its tests in Wine    build-windows.sh, test-windows.sh
+#   windows          MinGW cross-build, then its tests in Wine,   build-windows.sh, test-windows.sh,
+#                    then online play: Linux and Wine clients     test-online.sh (it runs the linux
+#                    against a Linux server and a Linux host      step's binaries too)
 #
 # Every step runs even if an earlier one fails, except those that cannot mean
 # anything without it: they are marked SKIP and count as failures. Each step's
@@ -89,7 +91,7 @@ what[maths]="libm-free sim, Jolt allowlist, FP flags"
 what[initorder]="CPU check is first in .init_array"
 what[shaders]="GLSL validation (glslang)"
 what[linux]="AlmaLinux 8 release build and tests"
-what[windows]="MinGW build and tests under Wine"
+what[windows]="MinGW build and tests under Wine; online play, Linux and Wine"
 # A step that needs another one is skipped when that one did not pass.
 for step in format reuse dev asan ci; do needs[$step]="bootstrap-tools"; done
 for step in maths initorder; do needs[$step]="ci"; done
@@ -175,7 +177,9 @@ step_maths() { scripts/check-maths.sh; }
 step_initorder() { scripts/check-initorder.sh; }
 step_shaders() { scripts/check-shaders.sh; }
 step_linux() { scripts/build-linux.sh; }
-step_windows() { scripts/build-windows.sh && scripts/test-windows.sh; }
+# M5 D18: test-online.sh plays Linux and Wine clients against a Linux server and a Linux host, so it needs the linux
+# step's binaries too; it says so and fails when they are missing.
+step_windows() { scripts/build-windows.sh && scripts/test-windows.sh && scripts/test-online.sh; }
 
 # --- running them ----------------------------------------------------------
 

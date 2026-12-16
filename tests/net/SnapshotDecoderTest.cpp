@@ -138,12 +138,12 @@ TEST_CASE("the decoder rejects what dequantize would trust")
     };
     const RawEntity a{1, 0, 5, 1, {}}, b{1, 1, 5, 2, {}}, c{2, 0, 9, 3, {}}; // ids ascend: owner, then tick, then slot
     CHECK(status(3, {a, b, c}) == DecodeStatus::Complete);
-    for (const uint32_t kind : {0u, 7u}) { // None and the kind nobody has (M3: 5 and 6 are the Rocket and the Mine)
+    for (const uint32_t kind : {0u, 10u, 15u}) { // None and kinds nobody has: re-pin, M6 made 7-9 kinds (u4 since 4)
         RawEntity bad = b;
         bad.kind = kind;
         CHECK(status(3, {a, bad, c}) == DecodeStatus::Malformed);
     }
-    for (const uint32_t kind : {1u, 2u, 3u, 4u, 5u, 6u}) { // M3: a kind with a kindDef row is known (Task 1)
+    for (const uint32_t kind : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u}) { // a kind with a kindDef row is known (M6: 7-9)
         RawEntity good = b;
         good.kind = kind;
         CHECK(status(3, {a, good, c}) == DecodeStatus::Complete);
@@ -477,7 +477,7 @@ TEST_CASE("each count field refuses its first illegal value")
         CAPTURE(n);
         CHECK(delta(noInputs, bumps(n, n), noEntities, empty) == verdict(n <= 32));
     }
-    const auto aged = [](uint32_t ticks) { return [=](Bits& b) { b.u(1, 6).u(1, 3).u(ticks, 10).u(1, 3).u(2, 3); }; };
+    const auto aged = [](uint32_t ticks) { return [=](Bits& b) { b.u(1, 6).u(1, 4).u(ticks, 10).u(1, 3).u(2, 3); }; };
     CHECK(delta(noInputs, aged(s), noEntities, empty) == DecodeStatus::Complete);      // an event of tick 0
     CHECK(delta(noInputs, aged(s + 1), noEntities, empty) == DecodeStatus::Malformed); // of the tick before it
     CHECK(delta(noInputs, aged(1023), noEntities, empty) == DecodeStatus::Malformed);
@@ -548,19 +548,31 @@ TEST_CASE("a snapshot is exactly one message at every bit alignment, as a delta 
             CHECK(status(stray) == DecodeStatus::Malformed);
         }
     };
-    for (uint32_t k = 0; k < 8; ++k) { // a bump is 19 bits, so the end of the message takes every alignment
+    // Re-pin, protocol 4: a bump is 20 bits, which gives two alignments, so k wrecks (25 bits) give all eight.
+    const auto wrecks = [](uint32_t n) {
+        return [n](Bits& b) {
+            b.u(n, 6);
+            for (uint32_t i = 0; i < n; ++i) {
+                b.u(6, 4).u(0, 10).u(1, 3).u(8, 4).u(5, 4); // KartWrecked: seat 1, no credit, Void
+            }
+        };
+    };
+    for (uint32_t k = 0; k < 8; ++k) {
         Bits b;
-        rawDelta(b, s, 10, noInputs, bumps(k, k), noEntities);
+        rawDelta(b, s, 10, noInputs, wrecks(k), noEntities);
         check(b, asDelta);
     }
     CHECK(std::ranges::all_of(seen, [](bool b) { return b; }));
     seen = {};
-    for (uint32_t k = 0; k < 8; ++k) { // an entity is 127 bits
+    for (uint32_t k = 0; k < 8; ++k) { // an entity is 128 bits
         Bits b;
         rawEntityPart(b, s, 1, 2, k, 0, ascending(k));
         check(b, asEntityPart);
     }
-    CHECK(std::ranges::all_of(seen, [](bool b) { return b; }));
+    // Re-pin, protocol 4: every full entity is now a whole number of bytes (128, + 48 moving, + 16 with an aux), so an
+    // entity part always ends 1 bit into its last byte (65 + 8k bits): that one alignment, and its padding, are
+    // checked.
+    CHECK(seen == std::array<bool, 8>{false, true, false, false, false, false, false, false});
 }
 
 TEST_CASE("a third tick with two assemblies in progress evicts the oldest, and an older part is stale")

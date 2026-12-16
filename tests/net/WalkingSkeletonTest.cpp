@@ -145,6 +145,10 @@ TEST_CASE("a Hello from another build or another protocol version gets Reject Ve
     {
         hello.protocolVersion = static_cast<uint16_t>(kProtocolVersion + 1);
     }
+    SUBCASE("M5's protocol 3, whose snapshots cannot carry M6's weapons (D17)")
+    {
+        hello.protocolVersion = 3;
+    }
 
     ManualClock clock;
     LoopbackHub hub(clock);
@@ -195,8 +199,13 @@ TEST_CASE("the handshake messages are byte-aligned little-endian, and round-trip
     welcome.serverTick = 0x04030201;
     welcome.matchSeed = 0x0C0B0A0908070605;
     welcome.echoClientTimeUs = 0x100F0E0D;
-    const std::array<uint8_t, 18> welcomeBytes = {2,    7,    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-                                                  0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10};
+    welcome.arenaId = 0;
+    welcome.combat = true;
+    welcome.matchTicks = 0x8CA0; // 600 s, the longest a decoder takes (re-pin, M7: was 0x14131211)
+    // M5 (protocol 3): 24 bytes, was 18; the arena, the combat flag and the match length follow the echo.
+    const std::array<uint8_t, 24> welcomeBytes = {2,    7,    0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
+                                                  0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E,
+                                                  0x0F, 0x10, 0,    1,    0xA0, 0x8C, 0,    0};
     CHECK(std::ranges::equal(encoded(welcome), welcomeBytes));
     Welcome welcomeBack;
     REQUIRE(decode(welcomeBytes, welcomeBack));
@@ -204,6 +213,9 @@ TEST_CASE("the handshake messages are byte-aligned little-endian, and round-trip
     CHECK(welcomeBack.serverTick == welcome.serverTick);
     CHECK(welcomeBack.matchSeed == welcome.matchSeed);
     CHECK(welcomeBack.echoClientTimeUs == welcome.echoClientTimeUs);
+    CHECK(welcomeBack.arenaId == welcome.arenaId);
+    CHECK(welcomeBack.combat == welcome.combat);
+    CHECK(welcomeBack.matchTicks == welcome.matchTicks);
 
     for (const RejectReason reason : {RejectReason::MatchFull, RejectReason::VersionMismatch}) {
         Reject reject;
@@ -230,7 +242,7 @@ TEST_CASE("the handshake decoders reject a wrong type byte, a wrong size or a va
     welcome.matchSeed = 42;
     welcome.echoClientTimeUs = 1000;
     const std::vector<uint8_t> good = encoded(welcome);
-    REQUIRE(good.size() == 18);
+    REQUIRE(good.size() == 24); // M5: protocol 3's Welcome, which protocol 4 keeps as it is (M6 D17)
     std::vector<uint8_t> truncated(good.begin(), good.end() - 1);
     std::vector<uint8_t> extended = good;
     extended.push_back(0);
@@ -238,7 +250,10 @@ TEST_CASE("the handshake decoders reject a wrong type byte, a wrong size or a va
     helloType[0] = static_cast<uint8_t>(MessageType::Hello);
     std::vector<uint8_t> seatEight = good;
     seatEight[1] = static_cast<uint8_t>(kr::sim::kMaxKarts);
-    for (const std::vector<uint8_t>& bad : {truncated, extended, helloType, seatEight, std::vector<uint8_t>{}}) {
+    std::vector<uint8_t> arenaThree = good; // M6: 0-2 are arenas (Proving Grounds, Lava Isle, Sky Docks), 3 is none
+    arenaThree[18] = 3;
+    for (const std::vector<uint8_t>& bad :
+         {truncated, extended, helloType, seatEight, arenaThree, std::vector<uint8_t>{}}) {
         Welcome out;
         out.seat = 3;
         out.serverTick = 9;
@@ -263,13 +278,21 @@ TEST_CASE("the handshake decoders reject a wrong type byte, a wrong size or a va
         CHECK(out.clientTimeUs == 5);
     }
 
+    for (const uint8_t arena : {uint8_t{1}, uint8_t{2}}) { // M6 D17: Lava Isle and Sky Docks are on the wire
+        std::vector<uint8_t> bytes = good;
+        bytes[18] = arena;
+        Welcome out;
+        REQUIRE(decode(bytes, out));
+        CHECK(out.arenaId == arena);
+    }
+
     const std::array<uint8_t, 2> reasonZero = {3, 0};
-    const std::array<uint8_t, 2> reasonThree = {3, 3};
+    const std::array<uint8_t, 2> reasonSix = {3, 6}; // M5: 3 is BadPassword now, and 5 Kicked is the last
     const std::array<uint8_t, 1> rejectShort = {3};
     const std::array<uint8_t, 3> rejectLong = {3, 1, 0};
     const std::array<uint8_t, 2> notReject = {2, 1};
     for (const std::span<const uint8_t> bad :
-         {std::span<const uint8_t>(reasonZero), std::span<const uint8_t>(reasonThree),
+         {std::span<const uint8_t>(reasonZero), std::span<const uint8_t>(reasonSix),
           std::span<const uint8_t>(rejectShort), std::span<const uint8_t>(rejectLong),
           std::span<const uint8_t>(notReject)}) {
         Reject out{RejectReason::MatchFull};
@@ -290,7 +313,7 @@ TEST_CASE("the handshake decoders reject a wrong type byte, a wrong size or a va
     CHECK(encode(hello, small) == 15);
     CHECK(untouchedFrom(15));
 
-    // Only the seven message types are types; an empty packet has none.
+    // Only the thirteen message types are types (M5: the six lobby messages); an empty packet has none.
     CHECK_FALSE(peekType({}).has_value());
     int known = 0;
     for (int value = 0; value < 256; ++value) {
@@ -300,7 +323,7 @@ TEST_CASE("the handshake decoders reject a wrong type byte, a wrong size or a va
             CHECK(static_cast<int>(*type) == value);
         }
     }
-    CHECK(known == 7);
+    CHECK(known == 13);
 }
 
 TEST_CASE("the loopback hub numbers clients in connect order, delivers payloads whole, and never truncates")

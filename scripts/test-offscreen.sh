@@ -50,6 +50,15 @@
 #          no results and a tick under 100; the summary says 0 GL errors and 0
 #          owner-thread violations. Its opponent is a bot, so play again reuses the cached
 #          navigation graph (M4 D20).
+#   host   not with --quick, M5 D21's host smoke, in real time: --host --bind 127.0.0.1
+#          --port 0 --autodrive --match-seconds 20 --seconds 45 --size 640x360 with
+#          tests/fixtures/game/host-smoke.txt, on loopback only (B3: never 0.0.0.0 or UDP 47830
+#          here), so the log must say "hosting on 127.0.0.1:" and "LAN discovery on 127.0.0.1:".
+#          Exit 0; the P9 line; the telemetry's phase shows the lobby before the first match,
+#          then the match synced and over (match_over), then the lobby again; the summary says 0
+#          GL errors and 0 client owner-thread violations (the room's server runs on the room
+#          thread, which reports no count); lobby.png and match.png exist, for the review.
+#          Reported: when each came, and the match's resyncs and corrections.
 #   golden the goldens (D14): --fixed-step --scripted-karts (M3's karts, so that M4's bots
 #          change no golden) --karts 8 --size 640x360 --render-scale 1.0 with
 #          tests/fixtures/game/golden.txt, whose spawn.png and drive.png must match
@@ -77,7 +86,7 @@
 # display) is tried again, up to 3 times in all, 1 to 3 s apart.
 #
 # Usage: scripts/test-offscreen.sh [--quick] [--record]
-#   --quick   leaves out the runs in real time (smoke-realtime); check-all --quick passes it
+#   --quick   leaves out the runs in real time (smoke-realtime, host); check-all --quick passes it
 #             on. The other runs are --fixed-step, in virtual time, so other load on the
 #             machine changes nothing in them.
 #   --record  rewrites the goldens (spawn.png, drive.png) and goldens.json from this run
@@ -392,6 +401,73 @@ EOF
     notes+=("again: $why")
 else
     problems+=("again: ${why:-the telemetry check failed}")
+fi
+
+# --- host -------------------------------------------------------------------------------------
+
+if ((quick == 0)); then
+    offscreen "$out/host.log" --size 640x360 "$kartrush" --host --bind 127.0.0.1 --port 0 --autodrive \
+        --match-seconds 20 --seconds 45 --size 640x360 --script tests/fixtures/game/host-smoke.txt \
+        --telemetry "$out/host.jsonl" --screenshot-dir "$out/shots/host"
+    ((status == 0)) || problems+=("host: exit status $status, wanted 0 (see $out/host.log)")
+    for line in 'no sound: rule P9' 'hosting on 127\.0\.0\.1:' 'LAN discovery on 127\.0\.0\.1:'; do
+        grep -q "$line" "$out/host.log" || problems+=("host: no '$line' line in $out/host.log")
+    done
+    for shot in lobby match; do
+        [[ -f "$out/shots/host/$shot.png" ]] || problems+=("host: no screenshot $out/shots/host/$shot.png")
+    done
+    if [[ ! -f "$out/host.jsonl" ]]; then
+        problems+=("host: no telemetry in $out/host.jsonl (see $out/host.log)")
+    elif why=$("$python" -I - "$out/host.jsonl" <<'EOF'
+import json, sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as file:
+        lines = [json.loads(line) for line in file]
+except (OSError, ValueError) as error:
+    print(f"the telemetry is not JSON lines: {error}")
+    sys.exit(1)
+frames = lines[:-1]
+summary = lines[-1].get("summary") if lines else None
+if not frames or not isinstance(summary, dict):
+    print("no frame lines, or no summary after them")
+    sys.exit(1)
+problems = []
+
+
+def first(test, start=0):
+    return next((i for i in range(start, len(frames)) if test(frames[i])), None)
+
+
+lobby = first(lambda line: line.get("phase") == "lobby")
+match = first(lambda line: line.get("in_match") is True)
+synced = first(lambda line: line.get("in_match") is True and line.get("synced") is True)
+over = first(lambda line: line.get("match_over") is True)
+back = first(lambda line: line.get("phase") == "lobby", over) if over is not None else None
+if lobby is None or match is None or lobby > match:
+    problems.append(f"the lobby did not show before the first match (lobby at {lobby}, match at {match})")
+if synced is None:
+    problems.append("the match never synced")
+if over is None:
+    problems.append("the match was never over (match_over)")
+elif back is None:
+    problems.append("the lobby did not come back after the match")
+for key in ("gl_errors", "exit", "client_owner_thread_violations"):
+    if summary.get(key) != 0:
+        problems.append(f"the summary's {key} is {summary.get(key)}, wanted 0")
+if problems:
+    print("; ".join(problems))
+    sys.exit(1)
+end = frames[back - 1]
+print(f"lobby at {frames[lobby]['t']:.1f} s, synced at {frames[synced]['t']:.1f} s, over at {frames[over]['t']:.1f} s, "
+      f"back in the lobby at {frames[back]['t']:.1f} s; {end.get('resyncs')} resyncs, {end.get('corrections')} "
+      f"corrections, {summary.get('matches')} matches started, {len(frames)} frames")
+EOF
+    ); then
+        notes+=("host: $why")
+    else
+        problems+=("host: ${why:-the telemetry check failed}")
+    fi
 fi
 
 # --- golden -----------------------------------------------------------------------------------

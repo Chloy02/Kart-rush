@@ -20,8 +20,11 @@ enum class EntityKind : uint8_t {
     TestBouncer = 2,
     TestMine = 3,
     TestTurret = 4,
-    Rocket = 5, // M3: a Tri-Rocket, from its press tick (D6)
-    Mine = 6    // M3: a Pocket Mine
+    Rocket = 5,    // M3: a Tri-Rocket, from its press tick (D6)
+    Mine = 6,      // M3: a Pocket Mine
+    Shell = 7,     // M6: a Boomer's shell, from its release tick, arming on the muzzle
+    FrostShot = 8, // M6: a Frost Blaster's shot, arming on the muzzle
+    Sentry = 9     // M6: a Sentry turret (D15)
 };
 enum class EntityClass : uint8_t { Projectile, Trap, Deployable };
 
@@ -32,13 +35,16 @@ struct EntityKindDef {
     uint16_t lifetimeTicks;
     bool bouncesOffArena; // otherwise an arena hit despawns it
     bool harmlessToOwner;
+    friend bool operator==(const EntityKindDef&, const EntityKindDef&) = default;
 };
 
 // The definition of kind k:
 //   TestRocket  {Projectile, 0.25, 0,   180,  false, false}   TestBouncer {Projectile, 0.25, 0.5, 600, true,  false}
 //   TestMine    {Trap,       0.40, 0,   1800, false, true }   TestTurret  {Deployable, 0.50, 0,   600, false, true }
 //   Rocket      {Projectile, 0.25, 0,   186,  false, true }   Mine        {Trap,       0.40, 1.0, 1800, false, true}
-// (the Rocket's 186: 6 arming + 180 flying).
+//   Shell       {Projectile, 0.30, 1.0, 246,  false, true }   FrostShot   {Projectile, 0.25, 0,   126,  false, true}
+//   Sentry      {Deployable, 0.50, 1.0, 600,  false, true }   (M6)
+// (the Rocket's 186: 6 arming + 180 flying; the Shell's 246: 6 + 240; the FrostShot's 126: 6 + 120).
 // Total: None, and any value no kind has (as a corrupt snapshot could carry), give the all-zero definition rather than
 // read past the table.
 [[nodiscard]] const EntityKindDef& kindDef(EntityKind k);

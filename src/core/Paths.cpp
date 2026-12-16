@@ -16,6 +16,7 @@
 #include <fcntl.h>
 #include <pwd.h>
 #include <sys/types.h>
+#include <system_error>
 #include <unistd.h>
 #include <vector>
 
@@ -136,6 +137,22 @@ void syncDirectory(const fs::path& directory)
     }
 }
 
+// Sets *error, if asked for, to `what` and the system's words for errno `code` (none for 0). Never throws: the caller
+// is noexcept, and a reason that cannot be built is left out.
+void explain(std::string* error, const char* what, int code = 0) noexcept
+{
+    if (error == nullptr) {
+        return;
+    }
+    try {
+        *error = what;
+        if (code != 0) {
+            *error += ": " + std::generic_category().message(code);
+        }
+    } catch (...) {
+    }
+}
+
 } // namespace
 
 PathsEnv currentPathsEnv()
@@ -158,32 +175,54 @@ fs::path userDataDir()
     return userDataDir(currentPathsEnv());
 }
 
-bool writeFileAtomically(const fs::path& path, std::string_view bytes) noexcept
+fs::path userConfigDir()
+{
+    return userConfigDir(currentPathsEnv());
+}
+
+bool writeFileAtomically(const fs::path& path, std::string_view bytes, std::string* error) noexcept
 {
     try {
         if (!path.has_filename()) {
+            explain(error, "the path names no file");
             return false;
         }
         // Everything that can allocate, and so throw, comes before the temporary file exists: after it there are only
-        // system calls, so no way out can leave the file behind.
+        // system calls (explain() throws nothing), so no way out can leave the file behind.
         const fs::path directory = path.parent_path();
         fs::path tmp;
         const int fd = createTempFile(path, tmp);
         if (fd < 0) {
+            explain(error, "cannot create a temporary file beside it", errno);
             return false;
         }
 
         // The data reaches the disk before the rename does. Otherwise a power cut could leave the new name pointing at
-        // a file with nothing in it, which is the very thing this function exists to prevent.
-        const bool written = writeAll(fd, bytes) && ::fsync(fd) == 0;
-        const bool closed = ::close(fd) == 0; // also after a failed write: the descriptor is ours to release
-        if (!written || !closed || ::rename(tmp.c_str(), path.c_str()) != 0) {
+        // a file with nothing in it, which is the very thing this function exists to prevent. errno is read straight
+        // after the call that failed, before anything else can change it.
+        const char* failed = nullptr;
+        int code = 0;
+        if (!writeAll(fd, bytes) || ::fsync(fd) != 0) {
+            failed = "cannot write the temporary file";
+            code = errno;
+        }
+        if (::close(fd) != 0 && failed == nullptr) { // also after a failed write: the descriptor is ours to release
+            failed = "cannot close the temporary file";
+            code = errno;
+        }
+        if (failed == nullptr && ::rename(tmp.c_str(), path.c_str()) != 0) {
+            failed = "cannot rename the temporary file over it";
+            code = errno;
+        }
+        if (failed != nullptr) {
             ::unlink(tmp.c_str());
+            explain(error, failed, code);
             return false;
         }
         syncDirectory(directory);
         return true;
     } catch (...) {
+        explain(error, "out of memory");
         return false;
     }
 }

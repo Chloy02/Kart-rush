@@ -9,6 +9,7 @@
 
 #include "bots/BotPose.hpp"
 #include "bots/BotSkill.hpp"
+#include "bots/NavGraph.hpp"
 #include "core/Vec3.hpp"
 #include "sim/SimTypes.hpp"
 #include "sim/kart/HandlingDef.hpp"
@@ -20,17 +21,20 @@
 namespace kr::bots {
 
 struct DriveTarget {
-    core::Vec3 aim;            // the lookahead point, reachable in a straight line
-    core::Vec3 then;           // the route's next point after aim (aim itself at the goal): the turn ahead
-    float edgeDistance = 1e9f; // NavQuery::edgeDistance at the kart
-    bool ram = false;          // Spike Ring charge: full throttle, no braking for the turn (the edge cap holds)
+    core::Vec3 aim;           // the lookahead point, reachable in a straight line
+    core::Vec3 then;          // the route's next point after aim (aim itself at the goal): the turn ahead
+    EdgeReading edgeDistance; // NavQuery::edgeDistance at the kart, with the graph's ground map if it has one
+    bool ram = false;         // Spike Ring charge: full throttle, no braking for the turn (the edge cap holds)
 };
 
 // Pursue: pure pursuit forward. Reverse: back to an aim close behind. UTurn: full lock forward round to an aim far
 // behind, on the side chosen when it began, until the aim is within 60 degrees. Back (Task 6; review C1): an aim
 // inside the circle that full lock drives at a standstill is out of reach going on, so a three-point turn: the other
 // way with the opposite lock, which swings the nose (or, reversing, the tail) towards it, until it is in reach.
-enum class DriveMode : uint8_t { Pursue, Reverse, UTurn, Back };
+// Turn (M6 FX1; only with a ground map): a three-point turn that keeps one sense of rotation, the nose towards the aim
+// as it was when it began: forward legs on that lock, reverse legs on the other, each until its way runs onto lethal
+// ground, the kart stops, or the leg is long enough; done when the aim is ahead and in reach.
+enum class DriveMode : uint8_t { Pursue, Reverse, UTurn, Back, Turn };
 
 struct DriveMemory {
     bool seen = false;
@@ -49,10 +53,17 @@ struct DriveMemory {
     // one that stuck.
     uint8_t backTicks = 0;
     int8_t backThrottle = 0, recoverThrottle = -127;
+    // M6 FX1's: Turn's plan ticks so far, and its leg's (the leg's way is backThrottle's, its lock turnSteer's).
+    uint16_t turnTicks = 0;
+    uint8_t legTicks = 0;
+    bool legStraight = false, legCrawl = false; // a leg on no lock (out of a strip too narrow to turn in); at a crawl
 };
 
 // Steer and throttle for the plan tick from `me` at state tick `tick` (12 ticks earlier); the buttons are 0. Call it
 // once per plan tick, in order; a stuck recovery under way overrides the target. Start a respawned kart on a fresh m.
+// With a ground map on t.edgeDistance (M6 FX1: an arena with hazard boxes), the drive keeps off lethal ground: it
+// slows near it, steers the pursuit off it, checks a U-turn's circle, a recovery's way and Back's before taking them,
+// and turns to an aim behind with Turn instead of reversing to it. Without one it drives exactly as M4's.
 [[nodiscard]] sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::HandlingDef& h,
                                   const BotSkillDef& skill, const DriveTarget& t, DriveMemory& m);
 [[nodiscard]] int8_t coarseSteer(float wanted, int8_t last); // D9; wanted in [-1, 1]

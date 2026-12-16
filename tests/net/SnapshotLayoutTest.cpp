@@ -66,10 +66,10 @@ TEST_CASE("a delta's layout is pinned bit for bit")
     e.u(0x21, 8);
     e.s(100, 8).s(-50, 8).u(3, 3).u(0, 1).u(2, 4).u(0, 6).s(10, 8).s(127, 8).u(0, 3).u(1, 1);
     e.s(-127, 8).s(0, 8).u(4, 3).u(200, 8).u(1, 1).u(0, 4);
-    e.u(3, 6);
-    e.u(1, 3).u(3, 10).u(2, 3).u(6, 3);
-    e.u(2, 3).u(0, 10).u(0, 3).u(1010, 16).u(0, 8);
-    e.u(4, 3).u(1, 10).u(5, 3).u(1, 3).u(990, 16).u(0, 8);
+    e.u(3, 6); // re-pin, protocol 4: each event's kind is a u4
+    e.u(1, 4).u(3, 10).u(2, 3).u(6, 3);
+    e.u(2, 4).u(0, 10).u(0, 3).u(1010, 16).u(0, 8);
+    e.u(4, 4).u(1, 10).u(5, 3).u(1, 3).u(990, 16).u(0, 8);
     e.u(1, 1).u64(cur.rngState).u64(cur.rngInc);
     e.u(1, 1);
     for (int i = 0; i < kPairCooldownCount; ++i) {
@@ -102,11 +102,11 @@ TEST_CASE("a delta's layout is pinned bit for bit")
         .u(7, 16)
         .u(0, 8)
         .u(0, 8);
-    e.u(1, 7)
+    e.u(1, 7) // re-pin, protocol 4: the new entity's kind is a u4
         .u(0, 3)
         .u(0, 8)
         .u(0, 16)
-        .u(2, 3)
+        .u(2, 4)
         .s(-1, 21)
         .s(2, 21)
         .s(-3, 21)
@@ -149,7 +149,7 @@ TEST_CASE("a full snapshot's parts are pinned bit for bit")
 
     Bits p0;
     partHeader(p0, s, 0, 2).s(-128, 8).s(-128, 8).u(9, 16).u(0, 8);
-    p0.u(1, 6).u(5, 3).u(1, 10).u(4, 3).u(1500, 16).u(2, 8);
+    p0.u(1, 6).u(5, 4).u(1, 10).u(4, 3).u(1500, 16).u(2, 8); // re-pin, protocol 4: the event's kind is a u4
     p0.u64(w.rngState).u64(w.rngInc);
     for (int i = 0; i < kPairCooldownCount; ++i) {
         p0.u(0, 4);
@@ -168,8 +168,8 @@ TEST_CASE("a full snapshot's parts are pinned bit for bit")
         p0.u(0, 1);
     }
     Bits p1;
-    partHeader(p1, s, 1, 2).u(1, 7).u(0, 7).u(1, 7);
-    p1.u(4, 3).u(2, 8).u(500, 16).u(2, 3).s(7, 21).s(-8, 21).s(9, 21).u(0, 1).s(-1, 16).s(2, 16).s(-3, 16).u(70, 16);
+    partHeader(p1, s, 1, 2).u(1, 7).u(0, 7).u(1, 7); // re-pin, protocol 4: the entity's kind is a u4
+    p1.u(4, 3).u(2, 8).u(500, 16).u(2, 4).s(7, 21).s(-8, 21).s(9, 21).u(0, 1).s(-1, 16).s(2, 16).s(-3, 16).u(70, 16);
     p1.u(0, 1).u(5, 16).u(2, 8).u(1, 8);
 
     SnapshotParts parts;
@@ -345,6 +345,35 @@ TEST_CASE("an id kept under another kind is a removal and an addition, and decod
     setEntities(cur, {after});
     SnapshotContent back;
     REQUIRE(roundTrip(contentOf(cur), base, back) == DecodeStatus::Complete);
+    CHECK(back.state == cur);
+}
+
+TEST_CASE(
+    "protocol 4: every entity kind to the Sentry (9) round-trips, new in a delta and in full, in at most 192 bits")
+{
+    // M6 D17: kinds 7-9 need the u4 (a u3 writes the Sentry, 9, as 1). A moving entity with an aux is the dearest.
+    const Tick s = 6000;
+    QuantizedWorld base = worldAt(s - 20), cur = base;
+    cur.tick = s;
+    std::vector<QuantizedEntity> list;
+    for (uint8_t kind = 1; kind <= static_cast<uint8_t>(EntityKind::Sentry); ++kind) {
+        QuantizedEntity e = mover(static_cast<EntityKind>(kind), kind % kMaxKarts, s - kind, kind, kind * 1000);
+        e.aux = static_cast<uint16_t>(kind * 7);
+        CHECK(detail::fullEntityBits(e) == 192);
+        list.push_back(e);
+    }
+    setEntities(cur, list);
+    SnapshotContent back;
+    REQUIRE(roundTrip(contentOf(cur), base, back) == DecodeStatus::Complete);
+    CHECK(back.state == cur);
+    SnapshotParts parts;
+    REQUIRE(encodeFullSnapshot(contentOf(cur), parts));
+    SnapshotDecoder d;
+    DecodeStatus status{};
+    for (int p = 0; p < parts.count; ++p) {
+        status = d.decode(part(parts, p), back);
+    }
+    REQUIRE(status == DecodeStatus::Complete);
     CHECK(back.state == cur);
 }
 

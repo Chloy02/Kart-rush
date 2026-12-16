@@ -46,6 +46,7 @@ constexpr GLenum GL_DEPTH_TEST = 0x0B71;
 constexpr GLenum GL_TEXTURE_2D = 0x0DE1;
 constexpr GLenum GL_TEXTURE_BORDER_COLOR = 0x1004;
 constexpr GLenum GL_UNSIGNED_BYTE = 0x1401;
+constexpr GLenum GL_UNSIGNED_SHORT = 0x1403;
 constexpr GLenum GL_UNSIGNED_INT = 0x1405;
 constexpr GLenum GL_FLOAT = 0x1406;
 constexpr GLenum GL_DEPTH_COMPONENT = 0x1902;
@@ -73,6 +74,7 @@ constexpr GLenum GL_QUERY_RESULT = 0x8866;
 constexpr GLenum GL_QUERY_RESULT_AVAILABLE = 0x8867;
 constexpr GLenum GL_ARRAY_BUFFER = 0x8892;
 constexpr GLenum GL_STREAM_DRAW = 0x88E0;
+constexpr GLenum GL_STATIC_DRAW = 0x88E4;
 constexpr GLenum GL_SHADING_LANGUAGE_VERSION = 0x8B8C;
 constexpr GLenum GL_FRAMEBUFFER_COMPLETE = 0x8CD5;
 constexpr GLenum GL_DEPTH_ATTACHMENT = 0x8D00;
@@ -126,6 +128,8 @@ struct Api {
     void(KR_APIENTRY* VertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*);
     void(KR_APIENTRY* EnableVertexAttribArray)(GLuint);
     void(KR_APIENTRY* DrawArrays)(GLenum, GLint, GLsizei);
+    void(KR_APIENTRY* VertexAttribDivisor)(GLuint, GLuint);
+    void(KR_APIENTRY* DrawElementsInstanced)(GLenum, GLsizei, GLenum, const void*, GLsizei);
     void(KR_APIENTRY* UseProgram)(GLuint);
 };
 
@@ -171,6 +175,20 @@ void KR_APIENTRY debugMessage(GLenum source, GLenum type, GLuint id, GLenum seve
     }
     ++g_debugMessages;
     KR_LOG_WARN("GL debug [source 0x%X, type 0x%X, id %u, severity 0x%X]: %s", source, type, id, severity, message);
+}
+
+// The attributes of the buffer bound to GL_ARRAY_BUFFER, into the bound vertex array, read once per vertex (divisor 0)
+// or once per instance (1).
+void setAttribs(std::span<const VertexAttrib> attribs, int stride, GLuint divisor)
+{
+    for (const VertexAttrib& a : attribs) {
+        // The offset into the bound buffer, passed as a pointer: GL's own convention.
+        const void* offset = reinterpret_cast<const void*>(static_cast<std::uintptr_t>(a.offset));
+        g.VertexAttribPointer(a.location, a.components, a.normalizedBytes ? GL_UNSIGNED_BYTE : GL_FLOAT,
+                              a.normalizedBytes ? GL_TRUE : GL_FALSE, stride, offset);
+        g.EnableVertexAttribArray(a.location);
+        g.VertexAttribDivisor(a.location, divisor);
+    }
 }
 
 } // namespace
@@ -220,6 +238,8 @@ bool init(ProcLoader loader, std::string& error)
     load(loader, g.VertexAttribPointer, "glVertexAttribPointer", missing);
     load(loader, g.EnableVertexAttribArray, "glEnableVertexAttribArray", missing);
     load(loader, g.DrawArrays, "glDrawArrays", missing);
+    load(loader, g.VertexAttribDivisor, "glVertexAttribDivisor", missing);
+    load(loader, g.DrawElementsInstanced, "glDrawElementsInstanced", missing);
     load(loader, g.UseProgram, "glUseProgram", missing);
     if (!missing.empty()) {
         g = {};
@@ -360,13 +380,7 @@ void createStreamBuffer(StreamBuffer& out, int stride, int capacity, std::span<c
     g.GenBuffers(1, &out.vbo);
     g.BindBuffer(GL_ARRAY_BUFFER, out.vbo);
     g.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(stride) * capacity, nullptr, GL_STREAM_DRAW);
-    for (const VertexAttrib& a : attribs) {
-        // The offset into the bound buffer, passed as a pointer: GL's own convention.
-        const void* offset = reinterpret_cast<const void*>(static_cast<std::uintptr_t>(a.offset));
-        g.VertexAttribPointer(a.location, a.components, a.normalizedBytes ? GL_UNSIGNED_BYTE : GL_FLOAT,
-                              a.normalizedBytes ? GL_TRUE : GL_FALSE, stride, offset);
-        g.EnableVertexAttribArray(a.location);
-    }
+    setAttribs(attribs, stride, 0);
     g.BindVertexArray(0); // raylib binds its own before each draw, and must find none of ours
     g.BindBuffer(GL_ARRAY_BUFFER, 0);
 }
@@ -397,6 +411,40 @@ void drawStream(const StreamBuffer& buffer, const void* vertices, int count, uns
     g.BindVertexArray(0);
     g.UseProgram(0); // rlgl binds its current shader again before its next draw
     g.BindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void createInstanceBuffer(InstanceBuffer& out, unsigned vao, const void* instances, int stride, int count,
+                          std::span<const VertexAttrib> attribs)
+{
+    out = {};
+    out.count = std::max(count, 0);
+    g.BindVertexArray(vao);
+    g.GenBuffers(1, &out.vbo);
+    g.BindBuffer(GL_ARRAY_BUFFER, out.vbo);
+    g.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(stride) * out.count, instances, GL_STATIC_DRAW);
+    setAttribs(attribs, stride, 1);
+    g.BindVertexArray(0); // first, so that unbinding the buffer below leaves the vertex array's attributes alone
+    g.BindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void destroyInstanceBuffer(InstanceBuffer& buffer)
+{
+    if (buffer.vbo != 0) {
+        g.DeleteBuffers(1, &buffer.vbo);
+    }
+    buffer = {};
+}
+
+void drawInstanced(unsigned vao, int indexCount, const InstanceBuffer& instances, unsigned program)
+{
+    if (vao == 0 || instances.vbo == 0 || instances.count <= 0 || indexCount <= 0) {
+        return;
+    }
+    g.UseProgram(program);
+    g.BindVertexArray(vao);
+    g.DrawElementsInstanced(GL_TRIANGLES, indexCount, GL_UNSIGNED_SHORT, nullptr, instances.count);
+    g.BindVertexArray(0);
+    g.UseProgram(0); // rlgl binds its current shader again before its next draw
 }
 
 bool GpuTimer::init(int marks)

@@ -5,6 +5,7 @@
 // decays; ADR-004's snap and ignore distances; the visible-jump counter.
 #include "net/client/ErrorSmoother.hpp"
 
+#include "core/Quat.hpp"
 #include "core/Vec3.hpp"
 #include "sim/SimTypes.hpp"
 
@@ -23,6 +24,34 @@ namespace {
 float offsetOf(const ErrorSmoother& s, uint8_t seat, Vec3 sim)
 {
     return length(s.renderPosition(seat, sim) - sim);
+}
+
+constexpr double kDegree = 3.14159265358979323846 / 180.0;
+
+// A turn of `degrees` about +Y.
+kr::core::Quat yawDeg(double degrees)
+{
+    const double half = degrees * kDegree / 2.0;
+    return {0.0f, static_cast<float>(std::sin(half)), 0.0f, static_cast<float>(std::cos(half))};
+}
+
+// The angle between two rotations, in degrees (q and -q are one rotation). Tests may use trigonometry; the smoother
+// does not.
+double degreesBetween(kr::core::Quat a, kr::core::Quat b)
+{
+    // conjugate(a) * b in double, and its angle from atan2, which stays precise for small angles where acos does not.
+    const double ax = -a.x, ay = -a.y, az = -a.z, aw = a.w;
+    const double bx = b.x, by = b.y, bz = b.z, bw = b.w;
+    const double x = aw * bx + ax * bw + ay * bz - az * by;
+    const double y = aw * by - ax * bz + ay * bw + az * bx;
+    const double z = aw * bz + ax * by - ay * bx + az * bw;
+    const double w = aw * bw - ax * bx - ay * by - az * bz;
+    return 2.0 * std::atan2(std::sqrt(x * x + y * y + z * z), std::fabs(w)) / kDegree;
+}
+
+bool same(kr::core::Quat a, kr::core::Quat b)
+{
+    return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
 }
 
 } // namespace
@@ -184,5 +213,81 @@ TEST_CASE("a seat out of range is harmless, and a non-finite position is a snap,
     CHECK(s.visibleJumps(0) == 1);
     s.advanceTick();
     CHECK(s.renderPosition(0, sim) == sim);
+}
+
+// ---- M5 D15 (Task 6): orientation smoothing ----
+
+TEST_CASE("D15: a 30 degree rotation correction draws the old rotation, then decays by at most 0.1 of what is left a "
+          "tick, below 1 degree within 45 ticks")
+{
+    ErrorSmoother s;
+    const Vec3 p{1.0f, 0.0f, 2.0f};
+    const kr::core::Quat before = yawDeg(10.0), after = yawDeg(40.0);
+    s.onCorrection(2, p, p, before, after);
+    CHECK(degreesBetween(s.renderRotation(2, after), before) < 1e-3);
+    CHECK(s.renderPosition(2, p) == p);
+    CHECK(s.visibleJumps(2) == 0);
+
+    double left = degreesBetween(s.renderRotation(2, after), after);
+    CHECK(left == doctest::Approx(30.0).epsilon(1e-3));
+    int below1 = -1;
+    for (int tick = 1; tick <= 45; ++tick) {
+        const kr::core::Quat drawn = s.renderRotation(2, after);
+        s.advanceTick();
+        const double now = degreesBetween(s.renderRotation(2, after), after);
+        CHECK(now < left);
+        CHECK(degreesBetween(s.renderRotation(2, after), drawn) <= 0.1 * left + 1e-3);
+        if (below1 < 0 && now < 1.0) {
+            below1 = tick;
+        }
+        left = now;
+    }
+    CHECK(below1 > 0);
+    // Other seats are untouched, and the offset settles to exactly nothing.
+    CHECK(same(s.renderRotation(3, after), after));
+    for (int tick = 0; tick < 200; ++tick) {
+        s.advanceTick();
+    }
+    CHECK(same(s.renderRotation(2, after), after));
+}
+
+TEST_CASE("D15: a rotation correction over 60 degrees snaps, one under 1 degree is ignored, and neither is a visible "
+          "jump")
+{
+    ErrorSmoother s;
+    const Vec3 p{};
+    s.onCorrection(0, p, p, yawDeg(0.0), yawDeg(70.0));
+    CHECK(same(s.renderRotation(0, yawDeg(70.0)), yawDeg(70.0)));
+    s.onCorrection(1, p, p, yawDeg(20.0), yawDeg(20.5));
+    CHECK(same(s.renderRotation(1, yawDeg(20.5)), yawDeg(20.5)));
+    // 59 degrees still smooths.
+    s.onCorrection(2, p, p, yawDeg(0.0), yawDeg(59.0));
+    CHECK(degreesBetween(s.renderRotation(2, yawDeg(59.0)), yawDeg(0.0)) < 1e-2);
+    for (uint8_t seat = 0; seat < 3; ++seat) {
+        CHECK(s.visibleJumps(seat) == 0);
+    }
+}
+
+TEST_CASE("D15: q and -q are one rotation, a second correction adds to a pending offset, and a NaN rotation never "
+          "poisons it")
+{
+    ErrorSmoother s;
+    const Vec3 p{};
+    const kr::core::Quat a = yawDeg(10.0), b = yawDeg(30.0);
+    const kr::core::Quat minusB{-b.x, -b.y, -b.z, -b.w};
+    s.onCorrection(0, p, p, a, minusB);
+    CHECK(degreesBetween(s.renderRotation(0, minusB), a) < 1e-3);
+    // The kart is corrected again before the offset has gone: what is drawn still does not move.
+    const kr::core::Quat drawn = s.renderRotation(0, minusB);
+    s.onCorrection(0, p, p, minusB, yawDeg(45.0));
+    CHECK(degreesBetween(s.renderRotation(0, yawDeg(45.0)), drawn) < 1e-3);
+
+    const float nan = std::nanf("");
+    s.onCorrection(1, p, p, a, kr::core::Quat{nan, 0.0f, 0.0f, 1.0f});
+    const kr::core::Quat drawnNan = s.renderRotation(1, b);
+    CHECK(same(drawnNan, b));
+    // Out of range: harmless.
+    s.onCorrection(kr::sim::kMaxKarts, p, p, a, b);
+    CHECK(same(s.renderRotation(kr::sim::kMaxKarts, b), b));
 }
 } // TEST_SUITE("net/smoothing")

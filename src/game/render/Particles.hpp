@@ -28,9 +28,26 @@ struct Particle {
 };
 static_assert(sizeof(Particle) == 60); // no padding: equal systems compare equal byte for byte
 
-// What a cue (MatchFeed's CueKind) or a wreck's trail emits.
-enum class Burst : uint8_t { Explosion, MineBlast, Wreck, Pickup, HitSpark, Respawn, SpikeOn, Smoke };
-inline constexpr int kBursts = 8;
+// What a cue (MatchFeed's CueKind) or a wreck's trail emits. M6's eight follow Smoke.
+enum class Burst : uint8_t {
+    Explosion,
+    MineBlast,
+    Wreck,
+    Pickup,
+    HitSpark,
+    Respawn,
+    SpikeOn,
+    Smoke,
+    ShellBlast,
+    FrostHit,
+    Shatter,
+    OverdriveOn,
+    SentryDeploy,
+    PadLaunch,
+    Teleport,
+    LavaSplash,
+};
+inline constexpr int kBursts = 16;
 inline constexpr float kMaxParticleLifeSeconds = 3.0f; // no particle of any burst lives longer
 [[nodiscard]] int burstSize(Burst burst);              // how many particles one emit adds; 0 for an unknown burst
 

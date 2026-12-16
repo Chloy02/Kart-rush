@@ -734,7 +734,7 @@ else
 fi
 EOF
     for step in bootstrap-tools check-format check-reuse test-offscreen check-boundaries check-maths check-initorder \
-        check-shaders build-linux build-windows test-windows; do
+        check-shaders build-linux build-windows test-windows test-online; do
         cp "$d/scripts/stub" "$d/scripts/$step.sh"
         chmod +x "$d/scripts/$step.sh"
     done
@@ -835,6 +835,15 @@ reports: $(grep -c '"bot_seats": 8,' "$case_dir/build/check/soak.log" 2>&1)"
         'soak: the hard bot soak at seed 2 exited with status 1' \
         'stub kartrush: the hard bot soak at seed 2 misses a budget on purpose' \
         'soak: the hard bot soak passed at 2 of 3 seeds' 'soak: the easy bot soak passed at 3 of 3 seeds' 'reports: 9$'
+    # M5 D18: the windows step ends with the online matches, after the Wine tests.
+    acase "a failing test-online.sh fails the windows step, and its log is shown" 1 fail-test-online "" \
+        '13  linux +PASS' '14  windows +FAIL' '---- windows failed' 'stub test-online: failing on purpose' \
+        'check-all: FAIL: 1 of 14 steps failed \(windows\)'
+    fresh all
+    run "$case_dir" ./scripts/check-all.sh
+    ((status != 0)) || output=$(grep -E '^(build|test)-windows|^test-online' "$case_dir/stub-args.txt" 2>&1)
+    verdict "check-all: the windows step runs test-online.sh after the Wine tests (M5 D18)" 0 \
+        $'^build-windows \ntest-windows \ntest-online $'
     acase "a failing off-screen gate is FAIL, its log is shown, and the steps after it still run" 1 \
         fail-test-offscreen --quick ' 6  offscreen +FAIL' ' 7  asan +PASS' '---- offscreen failed' \
         'stub test-offscreen: failing on purpose' 'check-all: FAIL: 1 of 12 steps failed \(offscreen\)'

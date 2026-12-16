@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The game's entry point. It answers --version, runs the headless tools (--handling-test, --bench-sim, --sim-match,
-// --compare-images), which never reach the game, and otherwise starts the game.
+// --net-client, --compare-images), which never reach the game, and otherwise starts the game.
 #include "bots/BotFactory.hpp"
 #include "core/Version.hpp"
 #include "cpucheck/CpuCheck.hpp"
@@ -10,6 +10,7 @@
 #include "game/app/ImageCompare.hpp"
 #include "game/app/LaunchOptions.hpp"
 #include "game/app/Platform.hpp"
+#include "net/tools/NetClient.hpp"
 #include "net/tools/SimMatch.hpp"
 #include "sim/tools/HeadlessTools.hpp"
 
@@ -31,13 +32,16 @@ struct HeadlessMode {
     int (*run)(std::span<const std::string_view> args);
 };
 
-// The bench and the match receive the real bots here (M4 D14): the tools below kr_bots never include bots/ (P10).
-constexpr std::array<HeadlessMode, 4> kHeadlessModes{{
+// The bench, the match and the net client receive the real bots here (M4 D14, M5 D13): the tools below kr_bots never
+// include bots/ (P10).
+constexpr std::array<HeadlessMode, 5> kHeadlessModes{{
     {"--handling-test", &kr::sim::runHandlingTest},
     {"--bench-sim",
      [](std::span<const std::string_view> a) { return kr::sim::runSimBench(a, kr::bots::botFactory()); }},
     {"--sim-match",
      [](std::span<const std::string_view> a) { return kr::net::runSimMatch(a, kr::bots::botFactory()); }},
+    {"--net-client",
+     [](std::span<const std::string_view> a) { return kr::net::runNetClientMain(a, kr::bots::botFactory()); }},
     {"--compare-images", &kr::game::runCompareImages},
 }};
 
@@ -55,6 +59,8 @@ void printUsage()
                 "  --handling-test  run the handling scenarios and print the results as JSON\n"
                 "  --bench-sim      time the simulation step\n"
                 "  --sim-match      run a match over the loopback transport and print its statistics as JSON\n"
+                "  --net-client     join a room (or host one) with a bot driving, play one match and print a report\n"
+                "                   as JSON; --net-client --help lists its options\n"
                 "  --compare-images A.png B.png [--region x,y,w,h] [--exact]\n"
                 "                   compare two screenshots under the goldens' tolerance and print the diff as JSON\n",
                 name, kProgram.data(), name, kProgram.data(), name, kProgram.data(), static_cast<int>(game.size()),

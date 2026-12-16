@@ -3,6 +3,7 @@
 #include "game/app/LaunchOptions.hpp"
 
 #include "game/render/Renderer.hpp"
+#include "net/model/Wire.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -32,6 +33,24 @@ bool parseDecimal(std::string_view text, float& value)
     char* stop = nullptr;
     value = std::strtof(copy.c_str(), &stop);
     return !copy.empty() && copy[0] >= '0' && copy[0] <= '9' && stop == copy.c_str() + copy.size();
+}
+
+// --join's ADDRESS[:PORT]: the address into joinAddress and its port, 1 to 65535, if any, into port (so it beats
+// --port); false if it is malformed.
+bool parseJoin(std::string_view value, LaunchOptions& out)
+{
+    const size_t colon = value.find(':');
+    int port = out.port;
+    if (colon != std::string_view::npos && (!parseWhole(value.substr(colon + 1), port) || port < 1 || port > 65535)) {
+        return false;
+    }
+    const std::string_view address = value.substr(0, colon);
+    if (address.empty()) {
+        return false;
+    }
+    out.joinAddress = address;
+    out.port = static_cast<uint16_t>(port);
+    return true;
 }
 
 // Reads the value of `option` into `out`; false if it is not a valid one.
@@ -82,6 +101,27 @@ bool parseValue(std::string_view option, std::string_view value, LaunchOptions& 
             return false;
         }
         out.botLevel = *level;
+    } else if (option == "--port") {
+        int port = 0;
+        if (!parseWhole(value, port) || port < 0 || port > 65535) {
+            return false;
+        }
+        out.port = static_cast<uint16_t>(port);
+    } else if (option == "--name") {
+        if (value.size() > net::kNameBytes) {
+            return false;
+        }
+        out.name = value;
+    } else if (option == "--password") {
+        if (value.size() > net::kPasswordBytes) {
+            return false;
+        }
+        out.password = value;
+    } else if (option == "--arena") {
+        out.arena = sim::parseArenaName(value);
+        return out.arena.has_value();
+    } else if (option == "--bind") {
+        out.bind = value;
     } else if (option == "--script") {
         out.script = value;
     } else if (option == "--telemetry") {
@@ -120,9 +160,19 @@ ParseStatus parseLaunchOptions(std::span<const std::string_view> args, LaunchOpt
             out.scriptedKarts = true; // only the scripted karts are armed (M4 D13)
         } else if (arg == "--scripted-karts") {
             out.scriptedKarts = true;
+        } else if (arg == "--practice") {
+            out.practice = true;
+        } else if (arg == "--host") {
+            out.host = true;
+        } else if (arg == "--join") {
+            out.join = true;
+            if (i + 1 < args.size() && !args[i + 1].starts_with('-')) { // optional: not when another option is next
+                out.joinAddress = args[++i];                            // split after the loop, whatever --port says
+            }
         } else if (arg == "--size" || arg == "--render-scale" || arg == "--karts" || arg == "--frames" ||
                    arg == "--seconds" || arg == "--script" || arg == "--telemetry" || arg == "--screenshot-dir" ||
-                   arg == "--frame-report" || arg == "--match-seconds" || arg == "--bot-skill") {
+                   arg == "--frame-report" || arg == "--match-seconds" || arg == "--bot-skill" || arg == "--port" ||
+                   arg == "--name" || arg == "--password" || arg == "--bind" || arg == "--arena") {
             if (i + 1 == args.size()) {
                 error = std::string(arg) + " needs a value";
                 return ParseStatus::Error;
@@ -136,6 +186,15 @@ ParseStatus parseLaunchOptions(std::span<const std::string_view> args, LaunchOpt
             error = (arg.starts_with('-') ? "unknown option " : "unexpected argument ") + std::string(arg);
             return ParseStatus::Error;
         }
+    }
+    if (const std::string address = out.joinAddress; !address.empty() && !parseJoin(address, out)) {
+        error = "--join '" + address + "' is not ADDRESS or ADDRESS:PORT with a port of 1 to 65535";
+        return ParseStatus::Error;
+    }
+    // D21: a host runs on the wall clock, as its room does; and it hosts or joins, not both.
+    if (out.host && (out.fixedStep || out.join)) {
+        error = out.join ? "--host and --join cannot go together" : "--host needs real time: not with --fixed-step";
+        return ParseStatus::Error;
     }
     return ParseStatus::Run;
 }
@@ -166,9 +225,21 @@ std::string_view launchOptionsHelp()
            "  --karts N             you and N - 1 opponents, 1 to 8 (default 8)\n"
            "  --bot-skill LEVEL     the opponents' level: easy, normal or hard (default normal)\n"
            "  --match-seconds N     the match's length in seconds, 10 to 600 (default 180)\n"
+           "  --practice            start practice at once, without the title\n"
+           "  --arena NAME          practice on proving-grounds, lava-isle or sky-docks (default proving-grounds)\n"
            "  --no-audio            play without sound\n"
            "  --no-vsync            do not wait for the display's refresh, and set no frame-rate target\n"
            "  --gl-debug            log the OpenGL driver's debug messages\n"
+           "\n"
+           "Online (the game's port is UDP 47831, LAN discovery UDP 47830):\n"
+           "  --host                host a match: R readies you in its lobby, 1 to 5 change its settings\n"
+           "  --join [ADDRESS[:PORT]]\n"
+           "                        join the match at ADDRESS; without one, pick a match on the LAN\n"
+           "  --name NAME           your name in the lobby, at most 16 characters (default PLAYER)\n"
+           "  --port N              the port to host on, 0 for any free one, or to join (default 47831)\n"
+           "  --password P          the match's password, at most 32 characters (default none)\n"
+           "  --bind ADDR           the address to host on (default 0.0.0.0, every interface); with a loopback\n"
+           "                        address such as 127.0.0.1, LAN discovery stays on this machine\n"
            "\n"
            "Testing options:\n"
            "  --fixed-step          virtual time: one tick per frame, the server inline\n"

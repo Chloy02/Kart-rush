@@ -35,6 +35,14 @@ std::string_view causeName(uint8_t cause)
         return "SPIKES";
     case sim::DamageCause::Void:
         return "VOID";
+    case sim::DamageCause::Shell: // M6: plain text until M6 Task 19
+        return "BOOMER";
+    case sim::DamageCause::Frost:
+        return "FROST";
+    case sim::DamageCause::Sentry:
+        return "SENTRY";
+    case sim::DamageCause::Shatter:
+        return "SHATTER";
     }
     return "WRECK";
 }

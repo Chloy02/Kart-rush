@@ -22,8 +22,9 @@ void fireWeapons(const StepContext& ctx, WorldState& w, std::span<const InputCmd
     }
     for (std::size_t seat = 0; seat < w.karts.size(); ++seat) {
         KartState& k = w.karts[seat];
-        // A wrecked kart neither fires nor has its weapon touched (the wreck itself clears it, Task 6).
-        if (!takesPartInEntityPhase(k) || k.weapon == static_cast<uint8_t>(WeaponKind::None)) {
+        // A wrecked kart neither fires nor has its weapon touched (the wreck itself clears it, Task 6). Nor does a
+        // frozen one (M6 D13): no press, and a running Stinger pauses while its cooldown still counts.
+        if (!takesPartInEntityPhase(k) || k.weapon == static_cast<uint8_t>(WeaponKind::None) || frozen(k)) {
             continue;
         }
         if (k.weaponCooldown > 0) {
@@ -50,10 +51,31 @@ void fireWeapons(const StepContext& ctx, WorldState& w, std::span<const InputCmd
                 }
             }
             break;
+        case WeaponKind::FrostBlaster:
+        case WeaponKind::Sentry:
+            if (pressed) {
+                --k.ammo;
+                k.weaponCooldown = def.cooldownTicks;
+                if (kind == WeaponKind::FrostBlaster) {
+                    fireFrost(w, s, events);
+                } else {
+                    deploySentry(w, s, events);
+                }
+            }
+            break;
+        case WeaponKind::Boomer:
+            // Fired on the release, with the ticks held (M6 D12); a release with no charge is nothing.
+            if ((inputs[seat].buttons & kFireReleased) != 0 && inputs[seat].charge >= 1) {
+                --k.ammo;
+                k.weaponCooldown = def.cooldownTicks;
+                fireShell(w, s, inputs[seat].charge, events);
+            }
+            break;
         case WeaponKind::SpikeRing:
+        case WeaponKind::Overdrive:
             if (pressed) {
                 k.ammo = 0;
-                k.weaponCooldown = def.cooldownTicks; // spikeActive while it runs
+                k.weaponCooldown = def.cooldownTicks; // spikeActive, or overdriveActive, while it runs
             }
             break;
         case WeaponKind::Stinger:

@@ -3,7 +3,8 @@
 //
 // M3's combat gate (Task 13): first B1 end to end, a server tick whose events include a KartWrecked and a LootPicked
 // reaching every client; then whole combat matches on the loopback, at 150 +- 20 ms with 2% loss, held to the events'
-// and the standings' agreement and to the budgets.
+// and the standings' agreement and to the budgets. M6 Task 15 adds the v1 gate: all 8 weapons from the boxes
+// (v1MatchRules) over protocol 4.
 #include "core/Vec3.hpp"
 #include "net/client/EventLedger.hpp"
 #include "net/server/MatchServer.hpp"
@@ -13,15 +14,19 @@
 #include "sim/SimTypes.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/KartState.hpp"
+#include "sim/match/MatchRules.hpp"
 #include "sim/match/MatchState.hpp"
 #include "sim/match/Weapons.hpp"
 #include "sim/world/ArenaDef.hpp"
+#include "sim/world/EntityState.hpp"
 #include "sim/world/ProvingGrounds.hpp"
 #include "support/MatchServerTestSupport.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <doctest/doctest.h>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,6 +55,29 @@ constexpr CombatRun kGateRun = kSanitized ? CombatRun{2, 6, 20.0, 15.0} : Combat
 [[nodiscard]] SimEvent wreckEvent(Tick tick, uint8_t victim, uint8_t credited, kr::sim::DamageCause cause)
 {
     return {tick, EventKind::KartWrecked, victim, credited, static_cast<uint8_t>(cause), 0};
+}
+
+// The entity kind each weapon makes (M3 D6, M6 D12-D15), by WeaponKind; None for one that makes none.
+constexpr std::array<kr::sim::EntityKind, kr::sim::kWeaponKinds> kEntityOf{
+    kr::sim::EntityKind::None,      kr::sim::EntityKind::None, kr::sim::EntityKind::Rocket,
+    kr::sim::EntityKind::Mine,      kr::sim::EntityKind::None, kr::sim::EntityKind::Shell,
+    kr::sim::EntityKind::FrostShot, kr::sim::EntityKind::None, kr::sim::EntityKind::Sentry};
+
+// The entity kinds the server's events show spawned, bit k for EntityKind k. EntitySpawned names only the id, so the
+// kind is the one its owner's weapon makes: the weapon of the owner's last pickup, as a kart picks up only
+// empty-handed (D5) and nothing else spawns entities.
+[[nodiscard]] uint32_t entityKindsSpawned(std::span<const SimEvent> events)
+{
+    std::array<uint8_t, kr::sim::kMaxKarts> held{};
+    uint32_t kinds = 0;
+    for (const SimEvent& e : events) {
+        if (e.kind == EventKind::LootPicked && e.seatA < held.size()) {
+            held[e.seatA] = e.reserved;
+        } else if (e.kind == EventKind::EntitySpawned && e.seatA < held.size() && held[e.seatA] < kEntityOf.size()) {
+            kinds |= 1u << static_cast<unsigned>(kEntityOf[held[e.seatA]]);
+        }
+    }
+    return kinds;
 }
 
 [[nodiscard]] SimEvent pickupEvent(Tick tick, uint8_t seat, uint32_t box)
@@ -295,5 +323,71 @@ TEST_CASE("the combat gate: armed karts at 150 +- 20 ms with 2% loss; the events
     CHECK(r.eventOverflow == 0);
     CHECK(r.eventsDropped == 0);
     CHECK(r.budgetsOk());
+}
+
+TEST_CASE("the v1 gate: all 8 weapons from the boxes over protocol 4, at 150 +- 20 ms with 2% loss (M6 D16, D17)")
+{
+    MatchRunOptions o; // 150 +- 20 ms, 2% loss: the default links
+    o.clients = kGateRun.clients;
+    o.serverSeats = kGateRun.serverSeats;
+    o.seconds = kGateRun.seconds;
+    o.firePressEveryTicks = kGatedFireCadenceTicks; // every seat fires every 15 ticks
+    // Seed 2: the first whose match spawns every v1 entity kind. The scripted drivers take 15-19 boxes a match, so
+    // seed 1 never rolls Pocket Mines or a Boomer; seeds 1-8 all measured 116-127 kbps down and 33-37 kbps up.
+    o.seed = 2;
+    o.rules = kr::sim::v1MatchRules(static_cast<uint32_t>(kGateRun.matchSeconds));
+    MatchRunDetail detail;
+    const MatchRunReport r = runLoopbackMatch(o, &detail);
+
+    uint32_t picked = 0; // bit k: WeaponKind k came out of a box
+    for (const SimEvent& e : detail.audit.serverEvents) {
+        if (e.kind == EventKind::LootPicked) {
+            picked |= 1u << e.reserved;
+        }
+    }
+    const uint32_t kinds = entityKindsSpawned(detail.audit.serverEvents);
+    const auto digits = [](uint32_t mask) { // "1268": bits 1, 2, 6 and 8
+        std::string out;
+        for (unsigned k = 0; k < 16; ++k) {
+            if ((mask & (1u << k)) != 0) {
+                out += std::to_string(k);
+            }
+        }
+        return out;
+    };
+    const auto bit = [](kr::sim::EntityKind k) { return 1u << static_cast<unsigned>(k); };
+    const uint32_t v1Kinds = bit(kr::sim::EntityKind::Rocket) | bit(kr::sim::EntityKind::Mine) |
+                             bit(kr::sim::EntityKind::Shell) | bit(kr::sim::EntityKind::FrostShot) |
+                             bit(kr::sim::EntityKind::Sentry);
+    MESSAGE("v1: " << o.clients << " clients + " << o.serverSeats << " server seats, a " << kGateRun.matchSeconds
+                   << " s match in " << o.seconds << " s: down peak " << r.downKbpsPeak
+                   << " kbps (M3's 120.6), up peak " << r.upKbpsPeak << " kbps (gates " << kDownKbpsGate << ", "
+                   << kUpKbpsGate << "); " << r.combatTally.kills << " kills, " << r.combatTally.deaths << " deaths, "
+                   << r.combatTally.pickups << " pickups; weapons picked " << digits(picked)
+                   << ", entity kinds spawned " << digits(kinds) << "; replay P95 " << r.replayTicksP95 << ", "
+                   << r.corrections << " corrections, " << r.resyncs << " resyncs, outbox high water "
+                   << r.pendingEventsHighWater << ", budgetsOk " << r.budgetsOk());
+    INFO(r.toJson());
+
+    CHECK(r.clientsSynced == static_cast<uint32_t>(o.clients));
+    CHECK(r.silentLinkDirections == 0);
+    CHECK(r.serverTicks >= o.rules.matchTicks + kEventAuditHorizonTicks);
+    REQUIRE(detail.clients.size() == static_cast<size_t>(o.clients));
+    for (const MatchClientDetail& c : detail.clients) {
+        INFO("seat " << int{c.seat});
+        CHECK(c.stats.malformedPackets == 0); // every snapshot decoded: no code lost its high bits
+        if (!kSanitized) { // the sanitised run's 15 s v1 match can end with no wreck at all (seen under ASan)
+            CHECK(c.confirmedWrecks >= 1);
+        }
+        CHECK(c.downKbpsPeak <= kDownKbpsGate);
+        CHECK(c.upKbpsPeak <= kUpKbpsGate);
+    }
+    CHECK(r.eventsAgree);
+    CHECK(r.standingsAgree);
+    CHECK(r.eventOverflow == 0);
+    CHECK(r.eventsDropped == 0);
+    if (!kSanitized) {           // a 15 s match (the sanitised run) is too short to promise each of the five
+        CHECK(kinds == v1Kinds); // every kind of entity v1 makes, on the wire
+    }
 }
 } // TEST_SUITE("net/combat-gate")

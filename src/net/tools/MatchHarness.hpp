@@ -14,6 +14,7 @@
 //             reproducible, and the same seed gives the same report to the last digit;
 //   realtime  a MatchServerThread on a SteadyClock, and this thread pumps the clients every millisecond: how the game
 //             runs, with the run's figures no longer reproducible.
+// M5 (D17) adds a third, the netem gate's: real ENet sessions through impairment relays (Network::Enet).
 #pragma once
 
 #include "net/client/PredictedClient.hpp"
@@ -46,6 +47,16 @@ inline constexpr uint16_t kGatedFireCadenceTicks = 15;
 // eight ticks per pump, and a client's RTT samples are suppressed when it goes 50 ms between two pumps.
 inline constexpr int64_t kVirtualPumpStepUs = 1'000;
 
+// M5 (D17): how the clients reach the server.
+//   Loopback  the LoopbackHub, its links impaired as `up` and `down` say (virtual or real time);
+//   Enet      a MatchServer on an EnetTransport on 127.0.0.1:0, pumped inline on this thread on a SteadyClock, so its
+//             state stays readable for the audits and the standings; each client on an EnetTransport through its own
+//             NetemRelay(up, down) (D16). The match lasts `seconds` from its first tick, as in real-time mode. Not with
+//             `realtime`. The links' figures are the relays': real datagrams, + 28 B each (NetemRelay::wireBytes()),
+//             and a packet over the limit is refused by EnetTransport::send(), so oversizePackets stays 0 there: it
+//             would show as a snapshot not delivered, or a client not synced.
+enum class Network : uint8_t { Loopback, Enet };
+
 struct MatchRunOptions {
     int clients = 8, serverSeats = 0; // clients + serverSeats <= 8; server seats are seats 0 ... serverSeats - 1
     double seconds = 60;
@@ -62,6 +73,11 @@ struct MatchRunOptions {
     // server seats as the bot mask; virtual time only, where the stuck runs are measured. None: M1's ScriptedDriver.
     std::optional<sim::BotLevel> botLevel;
     sim::BotFactory bots;
+    Network network = Network::Loopback; // M5 (D17)
+    // M5 (D17): with a level, each client's input comes from a bot made by `bots` (which must be set) at its first
+    // input call, with its seat and a bot mask of 0xFF; the arena's graph is warmed by one request before the run.
+    // None: M1's ScriptedDriver.
+    std::optional<sim::BotLevel> clientBots;
 };
 // Client i's links, in connect order, use the seeds seed x 1000 + 2i (up) and seed x 1000 + 2i + 1 (down): two links
 // with one seed lose the same packets (finding 24).
@@ -85,6 +101,14 @@ inline constexpr uint32_t kBotEnvDeathsGate = 1; // the bot seats' uncredited Vo
 // With combat: the bot seats' kills per minute of match, and the fewest pickups of any bot seat.
 inline constexpr double kBotKillsPerMinuteGate = 2.5;
 inline constexpr uint32_t kBotPickupsGate = 1;
+
+// M5's netem gate (D14, D17), the four checks netemBudgetsOk() adds to budgetsOk(): shown false wrecks (a KartWrecked
+// played, then cancelled) at most 1% of the shown wrecks, with at least 10 server wrecks; the show delay's p95 at most
+// 30 ticks; and the worst client's snapshot delivery at least 0.95, so an ENet throttle that drops snapshots fails.
+inline constexpr double kShownFalseWreckGate = 0.01;
+inline constexpr uint32_t kMinServerWrecksGate = 10;
+inline constexpr float kWreckShowDelayP95GateTicks = 30.0f;
+inline constexpr double kSnapshotDeliveryGate = 0.95;
 
 struct MatchRunReport {
     sim::Tick serverTicks = 0;
@@ -121,6 +145,17 @@ struct MatchRunReport {
     double botKillsPerMinute = 0, botMaxStuckSeconds = 0, botInputRepeat = 0;
     double botMaxLoiterSeconds = 0; // the longest loiter run of any bot seat, s (kBotLoiterRadiusM)
 
+    // M5 (D17), measured in every run, written by toJson only for an ENet one (after M4's keys, before budgets_ok), so
+    // a loopback run's JSON is unchanged. Shown wrecks: the clients' KartWrecked Plays, summed; cancelledWrecks are the
+    // shown ones taken back. Tentative wrecks dropped: never shown (D14), summed. The show delay of a Play is
+    // predictedTick() - the wreck's tick at the pump that played it; its p95 is over every Play of every client.
+    // Snapshot delivery: the worst client's snapshotsApplied over the snapshots the server sent it (deltas and full
+    // sets). Relay loss: what the relays lost over what they carried, both ways, every client; 0 on the loopback.
+    Network network = Network::Loopback;
+    uint32_t shownWrecks = 0, tentativeWrecksDropped = 0;
+    float wreckShowDelayP95Ticks = 0;
+    double snapshotDelivery = 0, relayLossRate = 0;
+
     // The run's own bookkeeping, beyond the JSON: the number of clients, so that "every client synced" has a count to
     // meet, and the client-direction pairs whose link carried no packet, which a mis-mapped peer id gives and which
     // would otherwise pass the bandwidth gate with a peak of zero. Both are 0 in a report built by hand, which passes.
@@ -137,6 +172,10 @@ struct MatchRunReport {
     // (Task 6) and the environment deaths within kBotEnvDeathsGate; with
     // combat, the kills per minute at least kBotKillsPerMinuteGate and every bot seat at least kBotPickupsGate pickups.
     [[nodiscard]] bool botBudgetsOk() const;
+    // M5's netem gate (D17): budgetsOk(); at most one visible correction per 10 s (gated from M5 on, spec 9.3); the
+    // four checks of kShownFalseWreckGate's comment; and a relay that lost some datagrams (it really impaired), as the
+    // gate's profile is a lossy one.
+    [[nodiscard]] bool netemBudgetsOk() const;
     // correctionP95Meters < 0.5 and visibleJumpsPer10s <= 1: reported, never gated (finding 23).
     [[nodiscard]] bool provisionalTargetsMet() const;
     // snake_case keys, in this order (m10): one object, one key per line.
@@ -149,7 +188,7 @@ struct MatchClientDetail {
     bool synced = false;
     uint64_t pumps = 0;
     LinkConditions up, down;                 // exactly as connected, seeds included
-    uint64_t upPackets = 0, downPackets = 0; // packets the links carried, lost ones included
+    uint64_t upPackets = 0, downPackets = 0; // packets the links carried, lost ones included (ENet: datagrams)
     double upKbpsPeak = 0, downKbpsPeak = 0;
     ClientStats stats;
     uint32_t visibleJumps = 0;  // the own kart's, after smoothing
@@ -163,14 +202,14 @@ struct MatchClientDetail {
 };
 
 struct MatchRunDetail {
-    uint64_t serverPumps = 0; // virtual mode only: the real-time server pumps itself, on its thread
+    uint64_t serverPumps = 0; // virtual and ENet modes: the real-time server pumps itself, on its thread
     int64_t elapsedUs = 0;    // the clock's reading at the end: serverPumps x kVirtualPumpStepUs in virtual mode
     size_t serverEvents = 0;
     std::vector<MatchClientDetail> clients; // in connect order
     AuditInput audit;                       // everything the audit saw
-    // In virtual mode only, as a real-time server is gone with its thread: the server's world when the run ended, and
-    // the farthest any kart was from the open site's centre, on any tick (the scripted drivers herd the karts to it:
-    // 36.4 m is the worst a 12-tick-late brain reaches, so a bound of 50 m is the check that the loop closes).
+    // In virtual and ENet modes, as a real-time server is gone with its thread: the server's world when the run ended,
+    // and the farthest any kart was from the open site's centre, on any tick (the scripted drivers herd the karts to
+    // it: 36.4 m is the worst a 12-tick-late brain reaches, so a bound of 50 m is the check that the loop closes).
     std::optional<sim::WorldState> serverFinal;
     float farthestFromCentreM = 0;
     // M4, per seat, every seat: the server's events tallied (tallySeats), and the longest stuck run in seconds (D15's
@@ -187,8 +226,9 @@ struct SeatTally {
 [[nodiscard]] SeatTally tallySeats(std::span<const sim::SimEvent> events);
 
 // Runs a match. MatchConfig::expectedSeats is clients + serverSeats, so the tick clock starts when everyone is seated.
-// Options that cannot run (no seat, more than eight, bots with no factory or in real time) log an error and return a
-// report that fails budgetsOk(). `detail`, if given, receives what the report was made from.
+// Options that cannot run (no seat, more than eight, bots or client bots with no factory, bots in real time, ENet in
+// real time) log an error and return a report that fails budgetsOk(); so does an ENet run whose sockets cannot be
+// opened. `detail`, if given, receives what the report was made from.
 [[nodiscard]] MatchRunReport runLoopbackMatch(const MatchRunOptions& o, MatchRunDetail* detail = nullptr);
 
 // The most a link carried in any 1 s window, from the cumulative wire-byte count sampled as time goes on (nowUs is the

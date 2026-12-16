@@ -8,6 +8,7 @@
 #include "core/Rng.hpp"
 #include "core/Vec3.hpp"
 #include "sim/match/MatchPhases.hpp"
+#include "sim/match/Weapons.hpp"
 #include "sim/world/EntityCollision.hpp"
 #include "sim/world/PhysicsWorld.hpp"
 
@@ -63,6 +64,7 @@ void wreckKart(const MatchRules& rules, WorldState& w, uint8_t victim, uint8_t c
     k.weapon = 0;
     k.ammo = 0;
     k.weaponCooldown = 0;
+    k.freezeTicks = 0; // shattered, or past freezing (M6 D13); the timers skip a wreck, so it would stay
     k.velocity = {};
     k.angularVelocity = {};
     k.respawnTicks = rules.respawnTicks;
@@ -116,14 +118,15 @@ void applyDamage(const MatchRules& rules, const StepContext& ctx, WorldState& w,
     }
     // Phase one: every entry of the tick, gathered by victim and attacker. Nothing is written yet.
     std::array<std::array<Hits, kMaxKarts>, kMaxKarts> hits{};
+    std::array<bool, kMaxKarts> frosted{}; // a Frost entry among the victim's (M6 D13)
     for (uint32_t i = 0; i < damage.count; ++i) {
         const DamageEntry& e = damage.items[i];
         if (e.victim >= kMaxKarts || e.attacker >= kMaxKarts || e.victim == e.attacker) {
             continue; // no seat out of range, and no self-damage (D7)
         }
         const KartState& victim = w.karts[e.victim];
-        if (!takesPartInEntityPhase(victim) || victim.invulnTicks > 0) {
-            continue; // a shield beats any damage, and gives no credit
+        if (!takesPartInEntityPhase(victim) || victim.invulnTicks > 0 || overdriveActive(victim)) {
+            continue; // a shield, or Overdrive (M6 D14), beats any damage, and gives no credit
         }
         Hits& h = hits[e.victim][e.attacker];
         if (!h.any || moreDamage(e.lethal, e.amount, h.best.lethal, h.best.amount)) {
@@ -132,6 +135,7 @@ void applyDamage(const MatchRules& rules, const StepContext& ctx, WorldState& w,
         h.any = true;
         h.lethal = h.lethal || e.lethal;
         h.amount += e.amount;
+        frosted[e.victim] = frosted[e.victim] || e.cause == DamageCause::Frost;
     }
     // Phase two: each victim's sum at once. The top attacker is named even for 0 HP (I4); a tie is drawn.
     uint32_t wrecked = 0;
@@ -162,11 +166,17 @@ void applyDamage(const MatchRules& rules, const StepContext& ctx, WorldState& w,
         KartState& k = w.karts[v];
         k.lastAttacker = static_cast<int8_t>(attacker);
         k.lastAttackTick = w.tick;
-        if (!lethal && total < k.health) {
+        // M6 D13: a kart frozen at the start of 5c shatters at any entry, a bump's 0 included. A surviving one that
+        // took a Frost entry freezes.
+        const bool shatters = frozen(k);
+        if (!shatters && !lethal && total < k.health) {
             k.health = static_cast<uint8_t>(k.health - total);
+            if (frosted[v]) {
+                k.freezeTicks = weaponDef(WeaponKind::FrostBlaster).freezeTicks;
+            }
             continue;
         }
-        wreckKart(rules, w, v, attacker, hits[v][attacker].best.cause, events);
+        wreckKart(rules, w, v, attacker, shatters ? DamageCause::Shatter : hits[v][attacker].best.cause, events);
         wrecked |= 1u << v;
     }
     chooseRespawnPoints(ctx, w, wrecked);

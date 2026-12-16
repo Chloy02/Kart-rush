@@ -5,29 +5,43 @@
 #include "core/Log.hpp"
 
 #include <algorithm>
-#include <array>
+#include <atomic>
 #include <chrono>
-#include <cmath>
+#include <cstddef>
 #include <raylib.h>
+#include <utility>
 #include <vector>
 
 namespace kr::game {
 
 namespace {
 
-constexpr int kVoices = 4;
 constexpr float kSilentBeyondM = 80.0f;
 constexpr auto kStingerVoiceGap = std::chrono::milliseconds(50); // 3 ticks at 60 Hz
+// raylib scales a centred stream by its pan law's 0.6875 per channel (raudio.c's MixAudioFrames); the stream's volume
+// undoes that, so the Mixer's output, levels and limiter included, reaches the device as it is.
+constexpr float kStreamVolume = 1.0f / 0.6875f;
+
+// raylib's AudioCallback has no user-data pointer (ADR-001), so this stands in for it: one SfxBank at a time. Set
+// before the stream plays, cleared after the stream is unloaded.
+std::atomic<Mixer*> gMixer{nullptr};
+
+// The device's thread (rule P3 as amended by D18): only Mixer::render, which neither allocates nor locks.
+void fillStream(void* buffer, unsigned int frames)
+{
+    auto* const out = static_cast<float*>(buffer);
+    if (Mixer* const mixer = gMixer.load(std::memory_order_acquire); mixer != nullptr) {
+        mixer->render(out, static_cast<int>(frames));
+    } else {
+        std::fill_n(out, 2 * static_cast<size_t>(frames), 0.0f);
+    }
+}
 
 } // namespace
 
 struct SfxBank::Impl {
-    struct Effect {
-        ::Sound sound{};                       // owns the samples; never played itself
-        std::array<::Sound, kVoices> voices{}; // aliases: each has its own pan, volume and play position
-        int next = 0;
-    };
-    std::array<Effect, kSfxCount> effects{};
+    Mixer mixer;
+    ::AudioStream stream{};
     std::chrono::steady_clock::time_point nextStinger{};
     bool ready = false;
 };
@@ -60,22 +74,32 @@ bool SfxBank::init()
         KR_LOG_WARN("no audio device: the game runs silent");
         return false;
     }
+    const auto start = std::chrono::steady_clock::now();
+    std::vector<std::vector<int16_t>> sfx;
     for (int i = 0; i < kSfxCount; ++i) {
-        std::vector<int16_t> pcm = synth(static_cast<SfxId>(i), kSfxSampleRate);
-        Wave wave{};
-        wave.frameCount = static_cast<unsigned>(pcm.size());
-        wave.sampleRate = kSfxSampleRate;
-        wave.sampleSize = 16;
-        wave.channels = 1;
-        wave.data = pcm.data();
-        Impl::Effect& effect = impl_->effects[static_cast<size_t>(i)];
-        effect.sound = LoadSoundFromWave(wave); // copies the samples, converted to the device's format
-        for (::Sound& voice : effect.voices) {
-            voice = LoadSoundAlias(effect.sound);
-        }
+        sfx.push_back(synth(static_cast<SfxId>(i), kMixRate));
     }
+    std::vector<MusicBuffer> music;
+    for (int t = 0; t < static_cast<int>(MusicTrack::Count); ++t) {
+        music.push_back(composeTrack(static_cast<MusicTrack>(t), kMixRate));
+    }
+    impl_->mixer.load(std::move(sfx), synthEngineLoop(kMixRate), std::move(music));
+    const auto synthMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+
+    impl_->stream = LoadAudioStream(kMixRate, 32, 2); // 32-bit float, stereo: Mixer::render's format
+    if (!IsAudioStreamValid(impl_->stream)) {
+        KR_LOG_WARN("no audio stream: the game runs silent");
+        CloseAudioDevice();
+        return false;
+    }
+    gMixer.store(&impl_->mixer, std::memory_order_release);
+    SetAudioStreamCallback(impl_->stream, fillStream);
+    SetAudioStreamVolume(impl_->stream, kStreamVolume);
+    PlayAudioStream(impl_->stream);
     impl_->ready = true;
-    KR_LOG_INFO("sound: %d effects, %d voices each", kSfxCount, kVoices);
+    KR_LOG_INFO("sound: %d effects, %d engine voices, %d tracks, synthesised in %lld ms", kSfxCount, kEngineVoices,
+                static_cast<int>(MusicTrack::Count), static_cast<long long>(synthMs));
     return true;
 }
 
@@ -84,20 +108,16 @@ void SfxBank::shutdown()
     if (!impl_->ready) {
         return;
     }
-    for (Impl::Effect& effect : impl_->effects) {
-        for (const ::Sound& voice : effect.voices) {
-            UnloadSoundAlias(voice);
-        }
-        UnloadSound(effect.sound);
-    }
+    StopAudioStream(impl_->stream);
+    UnloadAudioStream(impl_->stream); // under raylib's lock: the device's thread no longer calls fillStream after it
+    gMixer.store(nullptr, std::memory_order_release);
     CloseAudioDevice();
     impl_->ready = false;
 }
 
 void SfxBank::play(SfxId id, float pan, float volume)
 {
-    const auto index = static_cast<size_t>(id);
-    if (!impl_->ready || index >= kSfxCount || !(volume > 0.0f)) {
+    if (!impl_->ready || static_cast<size_t>(id) >= kSfxCount || !(volume > 0.0f)) {
         return;
     }
     if (id == SfxId::StingerRound) {
@@ -107,13 +127,28 @@ void SfxBank::play(SfxId id, float pan, float volume)
         }
         impl_->nextStinger = now + kStingerVoiceGap;
     }
-    Impl::Effect& effect = impl_->effects[index];
-    const ::Sound voice = effect.voices[static_cast<size_t>(effect.next)];
-    effect.next = (effect.next + 1) % kVoices;
-    SetSoundVolume(voice, std::min(volume, 1.0f));
-    // raylib's pan runs from -1 (left) to 1 (right). A NaN would reach the mix unclamped, so it is centred.
-    SetSoundPan(voice, std::isfinite(pan) ? std::clamp(pan, 0.0f, 1.0f) * 2.0f - 1.0f : 0.0f);
-    PlaySound(voice);
+    impl_->mixer.play(id, pan, std::min(volume, 1.0f)); // the Mixer centres a NaN pan
+}
+
+void SfxBank::setEngine(uint8_t seat, EngineVoice v)
+{
+    if (impl_->ready) {
+        impl_->mixer.setEngine(seat, v);
+    }
+}
+
+void SfxBank::setMusic(std::optional<MusicTrack> t)
+{
+    if (impl_->ready) {
+        impl_->mixer.setMusic(t);
+    }
+}
+
+void SfxBank::setBus(MixBus b)
+{
+    if (impl_->ready) {
+        impl_->mixer.setBus(b);
+    }
 }
 
 } // namespace kr::game

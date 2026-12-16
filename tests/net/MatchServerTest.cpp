@@ -637,4 +637,54 @@ TEST_CASE("a server thread on a ManualClock runs every tick once, and its figure
         CHECK(hashes[t] == rig.records[t].hashAtTick);
     }
 }
+
+// M5 D4 (Task 4). Without reservations, M1's lowest-free-seat rule is the first case of this file, unchanged.
+TEST_CASE("a reserved seat takes its peer's Hello, and a peer with no reservation gets Reject MatchFull")
+{
+    Rig rig(2);
+    FakeClient& a = rig.add();                  // peer 1
+    FakeClient& b = rig.add();                  // peer 2
+    FakeClient& c = rig.add();                  // peer 3
+    CHECK_FALSE(rig.server->reserveSeat(8, 1)); // out of range
+    REQUIRE(rig.server->reserveSeat(5, 2));
+    REQUIRE(rig.server->reserveSeat(3, 1));
+    CHECK_FALSE(rig.server->reserveSeat(5, 3)); // already held for peer 2
+    c.hello();
+    rig.pump();
+    CHECK_FALSE(c.welcome.has_value());
+    CHECK(c.reject == RejectReason::MatchFull); // seat 0 is free, but this match takes only its members
+    b.hello();
+    rig.pump();
+    REQUIRE(b.welcome.has_value());
+    CHECK(b.welcome->seat == 5);
+    CHECK_FALSE(rig.server->reserveSeat(5, 1)); // occupied
+    a.hello();
+    rig.pump();
+    REQUIRE(a.welcome.has_value());
+    CHECK(a.welcome->seat == 3);
+    CHECK(rig.server->started());
+    CHECK_FALSE(rig.server->reserveSeat(0, 3)); // after the start
+    CHECK(rig.records.front().occupiedSeats == ((1u << 3) | (1u << 5)));
+}
+
+TEST_CASE("setSeatBrain takes a reserved seat whose peer has not said Hello, and that peer's late Hello is refused")
+{
+    Rig rig(2);
+    FakeClient& a = rig.add(); // peer 1
+    FakeClient& b = rig.add(); // peer 2
+    REQUIRE(rig.server->reserveSeat(0, 1));
+    REQUIRE(rig.server->reserveSeat(1, 2));
+    a.hello();
+    rig.pump();
+    REQUIRE(a.welcome.has_value());
+    CHECK_FALSE(rig.server->started());
+    rig.server->setSeatBrain(1, [](const WorldState&, uint8_t, Tick t) mutable { return brainCmd(t); });
+    rig.pump();
+    CHECK(rig.server->started());
+    b.hello();
+    rig.pump();
+    CHECK_FALSE(b.welcome.has_value());
+    CHECK(b.reject == RejectReason::MatchFull);
+    CHECK(rig.server->linkStats().size() == 1);
+}
 } // TEST_SUITE("net/server")

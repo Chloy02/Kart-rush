@@ -7,13 +7,16 @@
 // touch. The audit's own rules, on synthetic logs, are MatchAuditTest.cpp.
 #include "net/tools/MatchHarness.hpp"
 
+#include "bots/BotFactory.hpp"
 #include "core/Vec3.hpp"
 #include "net/server/EventOutbox.hpp"
 #include "net/tools/MatchAudit.hpp"
 #include "net/transport/LoopbackTransport.hpp"
+#include "sim/Events.hpp"
 #include "sim/SimTypes.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/KartState.hpp"
+#include "sim/tools/BotHook.hpp"
 #include "sim/world/ProvingGrounds.hpp"
 
 #include <algorithm>
@@ -100,6 +103,17 @@ std::string jsonValue(const std::string& json, const std::string& key)
     return json.substr(start, end - start);
 }
 
+std::vector<std::string> splitKeys(std::string_view text)
+{
+    std::vector<std::string> keys;
+    for (size_t at = 0; at < text.size();) {
+        const size_t end = std::min(text.find(' ', at), text.size());
+        keys.emplace_back(text.substr(at, end - at));
+        at = end + 1;
+    }
+    return keys;
+}
+
 // toJson()'s keys in the order the plan lists them (m10), split on spaces.
 std::vector<std::string> expectedKeys()
 {
@@ -108,13 +122,7 @@ std::vector<std::string> expectedKeys()
         "correction_p95_m visible_jumps_per_10s replay_ticks_p95 down_kbps_peak up_kbps_peak events_agree "
         "event_overflow events_dropped oversize_packets oversize_fallbacks deferred_events skipped_snapshots "
         "pending_events_high_water owner_thread_violations budgets_ok provisional_targets_met";
-    std::vector<std::string> keys;
-    for (size_t at = 0; at < kKeys.size();) {
-        const size_t end = std::min(kKeys.find(' ', at), kKeys.size());
-        keys.emplace_back(kKeys.substr(at, end - at));
-        at = end + 1;
-    }
-    return keys;
+    return splitKeys(kKeys);
 }
 
 // A report that passes every gate, with a client count, for the gate table to break one field of.
@@ -129,6 +137,23 @@ MatchRunReport goodReport()
     r.upKbpsPeak = 30;
     r.replayTicksP95 = 13;
     r.pendingEventsHighWater = 60;
+    return r;
+}
+
+// M5 (D17): a combat report of an ENet run that passes netemBudgetsOk() with every new figure at its limit.
+MatchRunReport goodNetemReport()
+{
+    MatchRunReport r = goodReport();
+    r.network = Network::Enet;
+    r.combat = true;
+    r.standingsAgree = true;
+    r.combatTally = {10, kMinServerWrecksGate, 0, 5};
+    r.visibleJumpsPer10s = 1.0f;
+    r.shownWrecks = 100;
+    r.cancelledWrecks = 1; // 1%
+    r.wreckShowDelayP95Ticks = kWreckShowDelayP95GateTicks;
+    r.snapshotDelivery = kSnapshotDeliveryGate;
+    r.relayLossRate = 0.02;
     return r;
 }
 
@@ -448,6 +473,17 @@ TEST_CASE("a run that cannot be made, no seat or more than eight, fails the gate
         o.clients = -1;
         o.serverSeats = 2;
     }
+    SUBCASE("ENet in real time (M5 D17: the ENet mode pumps its server on this thread)")
+    {
+        o.clients = 1;
+        o.network = Network::Enet;
+        o.realtime = true;
+    }
+    SUBCASE("bot clients with no factory")
+    {
+        o.clients = 1;
+        o.clientBots = kr::sim::BotLevel::Normal;
+    }
     const MatchRunReport r = runLoopbackMatch(o);
     CHECK_FALSE(r.budgetsOk());
     CHECK(r.serverTicks == 0);
@@ -728,5 +764,156 @@ TEST_CASE("the report's figures: nearest-rank percentile, jumps per 10 s of matc
     CHECK(jumpsPer10s(3, 1800) == 1.0f); // three in 30 s
     CHECK(jumpsPer10s(1, 10800) == doctest::Approx(1.0 / 18.0));
     CHECK(jumpsPer10s(5, 0) == 0.0f); // no match, no rate
+}
+
+TEST_CASE("netemBudgetsOk (D17): budgetsOk and the gate's four more checks, each at its boundary, and a lossy relay")
+{
+    CHECK(goodNetemReport().budgetsOk());
+    CHECK(goodNetemReport().netemBudgetsOk());
+    CHECK(kShownFalseWreckGate == 0.01);
+    CHECK(kMinServerWrecksGate == 10);
+    CHECK(kWreckShowDelayP95GateTicks == 30.0f);
+    CHECK(kSnapshotDeliveryGate == 0.95);
+
+    struct Breach {
+        const char* what;
+        void (*apply)(MatchRunReport&);
+    };
+    const std::vector<Breach> breaches{
+        {"shown false wrecks at 2%", [](MatchRunReport& r) { r.cancelledWrecks = 2; }},
+        {"9 server wrecks", [](MatchRunReport& r) { r.combatTally.deaths = 9; }},
+        {"a show delay p95 of 31 ticks", [](MatchRunReport& r) { r.wreckShowDelayP95Ticks = 31.0f; }},
+        {"snapshot delivery 0.94", [](MatchRunReport& r) { r.snapshotDelivery = 0.94; }},
+        {"1.1 visible jumps per 10 s", [](MatchRunReport& r) { r.visibleJumpsPer10s = 1.1f; }},
+        {"a relay that lost nothing on a lossy profile", [](MatchRunReport& r) { r.relayLossRate = 0.0; }},
+        {"a budgetsOk() failure (a resync)", [](MatchRunReport& r) { r.resyncs = 1; }},
+        {"a NaN delay", [](MatchRunReport& r) { r.wreckShowDelayP95Ticks = std::nanf(""); }},
+        {"a NaN delivery", [](MatchRunReport& r) { r.snapshotDelivery = std::nan(""); }},
+    };
+    for (const Breach& breach : breaches) {
+        MatchRunReport r = goodNetemReport();
+        breach.apply(r);
+        INFO(breach.what);
+        CHECK_FALSE(r.netemBudgetsOk());
+    }
+}
+
+TEST_CASE("a loopback run's JSON keeps exactly its old keys, in order; an ENet run adds D17's six after M4's, before "
+          "budgets_ok")
+{
+    MatchRunReport r = goodNetemReport();
+    r.network = Network::Loopback;
+    r.botSeats = 2;
+    const std::vector<std::string> m1 = expectedKeys();
+    std::vector<std::string> loopback(m1.begin(), m1.end() - 2);
+    for (const std::string& key :
+         splitKeys("kills deaths void_deaths pickups weapons_used standings_agree predicted_wrecks false_wrecks "
+                   "false_wreck_rate bot_seats bot_level bot_kills bot_kills_per_min bot_env_deaths bot_max_stuck_s "
+                   "bot_max_loiter_s bot_min_pickups bot_input_repeat")) {
+        loopback.push_back(key);
+    }
+    std::vector<std::string> enet = loopback;
+    loopback.insert(loopback.end(), m1.end() - 2, m1.end());
+    CHECK(jsonKeys(r.toJson()) == loopback);
+
+    r.network = Network::Enet;
+    r.shownWrecks = 120;
+    r.tentativeWrecksDropped = 7;
+    r.wreckShowDelayP95Ticks = 14;
+    r.snapshotDelivery = 0.9812;
+    r.relayLossRate = 0.0199;
+    for (const std::string& key : splitKeys("network shown_wrecks tentative_wrecks_dropped wreck_show_delay_p95_ticks "
+                                            "snapshot_delivery relay_loss_rate")) {
+        enet.push_back(key);
+    }
+    enet.insert(enet.end(), m1.end() - 2, m1.end());
+    const std::string json = r.toJson();
+    CHECK(jsonKeys(json) == enet);
+    CHECK(jsonValue(json, "network") == "\"enet\"");
+    CHECK(jsonValue(json, "shown_wrecks") == "120");
+    CHECK(jsonValue(json, "tentative_wrecks_dropped") == "7");
+    CHECK(jsonValue(json, "wreck_show_delay_p95_ticks") == "14.0");
+    CHECK(jsonValue(json, "snapshot_delivery") == "0.9812");
+    CHECK(jsonValue(json, "relay_loss_rate") == "0.0199");
+}
+
+TEST_CASE("bot clients (D17): one warm-up request, then each client's bot is made at its first input, for its seat "
+          "with every seat in the mask; the shown wrecks, their delay and the snapshot delivery are measured")
+{
+    std::vector<kr::sim::BotRequest> requests;
+    const kr::sim::BotFactory real = kr::bots::botFactory();
+    MatchRunOptions o; // 150 +- 20 ms, 2% loss
+    o.clients = 2;
+    o.serverSeats = 6; // M1's scripted karts, firing at the gated cadence: wrecks to measure
+    o.seconds = 12;
+    o.firePressEveryTicks = kGatedFireCadenceTicks;
+    o.rules.combat = true;
+    o.rules.matchTicks = 9 * kr::sim::kTickHz;
+    o.clientBots = kr::sim::BotLevel::Normal;
+    o.bots = [&requests, &real](const kr::sim::BotRequest& request) {
+        REQUIRE(request.arena != nullptr); // read during the call only
+        requests.push_back(request);
+        return real(request);
+    };
+    MatchRunDetail detail;
+    const MatchRunReport r = runLoopbackMatch(o, &detail);
+    INFO(r.toJson());
+
+    REQUIRE(detail.clients.size() == 2);
+    REQUIRE(requests.size() == 3);
+    std::set<uint8_t> seats;
+    for (const kr::sim::BotRequest& request : requests) {
+        CHECK(request.botMask == 0xFF);
+        CHECK(request.level == kr::sim::BotLevel::Normal);
+        CHECK(request.matchSeed == o.seed);
+        CHECK(request.rules.combat);
+    }
+    seats.insert(requests[1].seat);
+    seats.insert(requests[2].seat);
+    CHECK(seats == std::set<uint8_t>{detail.clients[0].seat, detail.clients[1].seat});
+
+    // The bots drove: each client's kart left its spawn.
+    REQUIRE(detail.serverFinal.has_value());
+    const kr::sim::ArenaDef arena = kr::sim::provingGrounds();
+    for (const MatchClientDetail& c : detail.clients) {
+        REQUIRE(c.seat < kr::sim::kMaxKarts);
+        const kr::core::Vec3 at = detail.serverFinal->karts[c.seat].position;
+        const kr::core::Vec3 spawn = arena.spawns[c.seat].ground;
+        CHECK((at.x - spawn.x) * (at.x - spawn.x) + (at.z - spawn.z) * (at.z - spawn.z) > 1.0f);
+    }
+
+    // Every server wreck old enough to be judged was shown on both clients; each was shown with a measured delay.
+    std::vector<kr::sim::SimEvent> judged;
+    for (const kr::sim::SimEvent& e : detail.audit.serverEvents) {
+        if (int64_t{e.tick} <= int64_t{r.serverTicks} - int64_t{kEventAuditHorizonTicks}) {
+            judged.push_back(e);
+        }
+    }
+    const uint32_t serverWrecks = tallyCombat(judged).deaths;
+    MESSAGE(serverWrecks << " server wrecks judged; shown " << r.shownWrecks << ", show delay p95 "
+                         << r.wreckShowDelayP95Ticks << " ticks, delivery " << r.snapshotDelivery << ", "
+                         << r.tentativeWrecksDropped << " tentative dropped, " << r.cancelledWrecks << " false");
+    CHECK(r.eventsAgree);
+    REQUIRE(serverWrecks >= 1);
+    CHECK(r.shownWrecks >= 2 * serverWrecks);
+    CHECK(r.wreckShowDelayP95Ticks > 0.0f);
+    CHECK(r.wreckShowDelayP95Ticks <= kWreckShowDelayP95GateTicks);
+
+    // Delivery is the worst client's snapshots applied over those the server sent it; the drops are summed.
+    double worst = 1.0;
+    uint32_t dropped = 0;
+    for (const MatchClientDetail& c : detail.clients) {
+        const uint32_t sent = c.serverSide.deltaSnapshots + c.serverSide.fullSnapshots;
+        REQUIRE(sent > 0);
+        worst = std::min(worst, static_cast<double>(c.stats.snapshotsApplied) / sent);
+        dropped += c.stats.tentativeWrecksDropped;
+    }
+    CHECK(r.snapshotDelivery == worst);
+    CHECK(r.snapshotDelivery > 0.9);
+    CHECK(r.snapshotDelivery <= 1.0);
+    CHECK(r.tentativeWrecksDropped == dropped);
+    // No relay on the loopback, and none of D17's keys in its JSON.
+    CHECK(r.relayLossRate == 0.0);
+    CHECK(r.toJson().find("shown_wrecks") == std::string::npos);
 }
 } // TEST_SUITE("net/harness")

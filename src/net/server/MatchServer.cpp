@@ -139,14 +139,14 @@ void MatchServer::pump()
         receive(event, now);
     }
     startIfReady(now);
-    if (!started_) {
-        return;
+    if (started_) {
+        // Tick S is due at startUs_ + S / 60 s, exactly: the last due tick is floor(elapsed x 60 / 1 s).
+        const int64_t lastDue = (now - startUs_) * sim::kTickHz / kUsPerSecond;
+        for (int run = 0; run < kMaxCatchUpTicksPerPump && static_cast<int64_t>(tick()) <= lastDue; ++run) {
+            runTick(now);
+        }
     }
-    // Tick S is due at startUs_ + S / 60 s, exactly: the last due tick is floor(elapsed x 60 / 1 s).
-    const int64_t lastDue = (now - startUs_) * sim::kTickHz / kUsPerSecond;
-    for (int run = 0; run < kMaxCatchUpTicksPerPump && static_cast<int64_t>(tick()) <= lastDue; ++run) {
-        runTick(now);
-    }
+    transport_.flush(); // M5 D2: what this pump queued leaves now, not at the next poll
 }
 
 void MatchServer::receive(const TransportEvent& event, int64_t nowUs)
@@ -190,8 +190,10 @@ void MatchServer::onHello(PeerId peer, std::span<const uint8_t> bytes)
         return;
     }
     const auto offered = seats_.begin() + std::min<std::ptrdiff_t>(cfg_.maxSeats, sim::kMaxKarts);
-    const auto freeSeat =
-        std::find_if(seats_.begin(), offered, [](const Seat& s) { return s.kind == Seat::Kind::Empty; });
+    // M1: the lowest free seat. M5 D4: once seats are reserved, only the peer's own, so a non-member gets MatchFull.
+    const auto freeSeat = std::find_if(seats_.begin(), offered, [this, peer](const Seat& s) {
+        return s.kind == Seat::Kind::Empty && (!reserved_ || s.reservedFor == peer);
+    });
     if (freeSeat == offered) {
         sendReject(transport_, peer, RejectReason::MatchFull);
         return;
@@ -209,6 +211,9 @@ void MatchServer::onHello(PeerId peer, std::span<const uint8_t> bytes)
     welcome.serverTick = tick();
     welcome.matchSeed = cfg_.matchSeed;
     welcome.echoClientTimeUs = hello.clientTimeUs;
+    welcome.arenaId = cfg_.arenaId;
+    welcome.combat = cfg_.rules.combat;
+    welcome.matchTicks = cfg_.rules.matchTicks;
     std::array<uint8_t, kMaxPacketPayload> buffer{};
     const std::size_t size = encode(welcome, buffer);
     transport_.send(peer, Channel::Reliable, std::span<const uint8_t>(buffer).first(size));
@@ -268,6 +273,17 @@ void MatchServer::setSeatBrain(uint8_t seat, SeatBrain brain)
     seats_[seat].kind = Seat::Kind::Brain;
     seats_[seat].brain = std::move(brain);
     placeSeat(seat);
+}
+
+bool MatchServer::reserveSeat(uint8_t seat, PeerId peer)
+{
+    if (started_ || seat >= std::min<int>(cfg_.maxSeats, sim::kMaxKarts) || seats_[seat].kind != Seat::Kind::Empty ||
+        seats_[seat].reservedFor) {
+        return false;
+    }
+    seats_[seat].reservedFor = peer;
+    reserved_ = true;
+    return true;
 }
 
 void MatchServer::planBrain(uint8_t seat, sim::Tick planTick)

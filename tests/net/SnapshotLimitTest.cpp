@@ -164,11 +164,12 @@ TEST_CASE("the ruling's worst case fits one packet")
 
     const Delta d = encodeDelta(c, base);
     // The pinned parts of the estimate (B1, m4): 79 + 2,396 + 1,382 + 243 + 2,840 + 3,833 = 10,773 bits. Re-pin,
-    // protocol 2: the match section's 242 bits gain the match block's "unchanged" bit.
-    CHECK(deltaBits(c, base, 32) == 10773);
+    // protocol 2: the match section's 242 bits gain the match block's "unchanged" bit. Re-pin, protocol 4 (M6 D17):
+    // the 32 hits' u4 kinds make the events 1,414 and the 8 new rockets' make the entities 3,841: 10,813 bits.
+    CHECK(deltaBits(c, base, 32) == 10813);
     CHECK(d.result.fits);
     CHECK(d.result.eventsWritten == 32);
-    CHECK(d.result.size == 1347);
+    CHECK(d.result.size == 1352);
     CHECK(d.result.size <= kMaxPacketPayload);
 
     const size_t relaySize = worstRelaySize(s);
@@ -185,8 +186,8 @@ TEST_CASE("the ruling's worst case fits one packet")
 TEST_CASE("protocol 2: the worst case with a changed match block defers events, and holds 384 kbps")
 {
     // Review minor 2: every seat's score, deaths and spawn changed, and all 16 boxes waiting, the dearest block (1 +
-    // 8 x 19 + 16 x 17 = 425 bits). With all 32 hits that is 1,400 B, past the limit, so events are deferred: the
-    // designed mechanism (ADR-004, revised), never state.
+    // 8 x 19 + 16 x 17 = 425 bits). With all 32 hits that is 1,405 B (1,400 before protocol 4's u4 kinds), past the
+    // limit, so events are deferred: the designed mechanism (ADR-004, revised), never state.
     auto [base, c] = worstCase();
     const Tick s = c.header.tick;
     for (size_t i = 0; i < kMaxKarts; ++i) {
@@ -196,12 +197,12 @@ TEST_CASE("protocol 2: the worst case with a changed match block defers events, 
         c.state.match.lootReadyTick[box] = s + 360 - static_cast<Tick>(box);
     }
     const size_t allEvents = deltaBits(c, base, 32);
-    CHECK(allEvents == 10773 - 1 + 425);
-    CHECK((allEvents + 7) / 8 == 1400);
+    CHECK(allEvents == 10813 - 1 + 425); // re-pin, protocol 4: the worst case above
+    CHECK((allEvents + 7) / 8 == 1405);
     const Delta d = encodeDelta(c, base);
     REQUIRE(d.result.fits);
-    CHECK(d.result.eventsWritten == 24); // the 9,821 bits without events leave 1,059: 24 hits of 43
-    CHECK(d.result.size == 1357);
+    CHECK(d.result.eventsWritten == 23); // re-pin, protocol 4: the 9,829 bits without events leave 1,051: 23 hits of 44
+    CHECK(d.result.size == 1356);
     const size_t perSecond = (d.result.size + 40) * 30 + (worstRelaySize(s) + 40) * 30;
     CHECK(perSecond <= 48000); // 384 kbps
     MESSAGE("worst case with a changed match block: " << (allEvents + 7) / 8 << " B with all 32 events; sent "

@@ -121,6 +121,21 @@ TEST_CASE("BitWriter: bits above the width are ignored and the padding is zero")
     CHECK(buffer[1] == 0xFF);
 }
 
+TEST_CASE("protocol 4's u4 codes hold their new maxima, which a u3 loses (M6 D17, review B5)")
+{
+    // Event kind 15 (the field's top), entity kind 9 (the Sentry), cause 9 (Shatter), weapon 8 (the Sentry).
+    for (const uint32_t v : {15u, 9u, 9u, 8u}) {
+        std::array<uint8_t, 2> buffer{};
+        BitWriter w(buffer);
+        w.writeBits(v, 4);
+        w.writeBits(v, 3);
+        BitReader r(buffer);
+        CHECK(r.readBits(4) == v);
+        CHECK(r.readBits(3) == (v & 7u)); // protocol 3's width: the Sentry would arrive as 1, Shatter as Stinger
+        CHECK_FALSE(r.failed());
+    }
+}
+
 TEST_CASE("bit packing: 10,000 random values round-trip exactly, unsigned and signed")
 {
     Rng rng(0x7B17, 1);

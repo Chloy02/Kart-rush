@@ -1,0 +1,9 @@
+# The host smoke of scripts/test-offscreen.sh (--host --bind 127.0.0.1 --port 0 --autodrive --match-seconds 20
+# --seconds 45), in real time: the lobby, where --autodrive readies 2 s in (the only human, so the match starts at
+# once), the 20 s match against 7 bots, the winner and the results, then back in the lobby 13 s after the end, until
+# --seconds ends the run. The screenshots, the lobby's and a mid-match frame, are for the review.
+wait 60
+screenshot lobby
+wait-synced 1200
+wait 300
+screenshot match

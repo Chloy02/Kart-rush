@@ -2,14 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The arena's look (Task 5) against its collision shapes (ADR-001): the drawn surface is the surface that is driven on.
-// The cross-check casts the same rays at the meshes (brute force) and at the simulation's PhysicsWorld.
+// The cross-check casts the same rays at the meshes (brute force) and at the simulation's PhysicsWorld. M6 (Task 6)
+// adds the props' batches, the hazard visuals and the looks, and pins Proving Grounds' chunks as they were before (D7).
 #include "game/render/ArenaMesh.hpp"
 
 #include "core/FpEnv.hpp"
+#include "core/Hash.hpp"
 #include "core/Vec3.hpp"
 #include "game/render/MeshData.hpp"
+#include "game/render/PropMesh.hpp"
 #include "sim/kart/HandlingDef.hpp"
 #include "sim/world/ArenaDef.hpp"
+#include "sim/world/Arenas.hpp"
 #include "sim/world/PhysicsWorld.hpp"
 #include "sim/world/ProvingGrounds.hpp"
 
@@ -21,6 +25,7 @@
 #include <cstring>
 #include <doctest/doctest.h>
 #include <limits>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -32,6 +37,8 @@ using kr::game::ArenaVisual;
 using kr::game::buildArenaVisual;
 using kr::game::kMaxMeshVertices;
 using kr::game::MeshData;
+using kr::game::PropBatch;
+using kr::game::SceneLook;
 using namespace kr::sim;
 
 namespace {
@@ -134,6 +141,46 @@ Vec3 simHit(const PhysicsWorld& world, Vec3 from, Vec3 displacement)
     world.castSphere(0.01f, from, displacement, hits);
     REQUIRE(hits.count > 0);
     return hits.hits[0].point;
+}
+
+// Every chunk's flag, vertices and indices, in order. Vertex has no padding (MeshData.hpp's static_assert).
+uint64_t chunksDigest(const ArenaVisual& visual)
+{
+    uint64_t h = kr::core::kFnvOffset;
+    for (const ArenaChunk& chunk : visual.chunks) {
+        const auto flag = static_cast<uint8_t>(chunk.castsShadow ? 1 : 0);
+        h = kr::core::fnv1a64(std::as_bytes(std::span{&flag, 1}), h);
+        h = kr::core::fnv1a64(std::as_bytes(std::span{chunk.mesh.vertices}), h);
+        h = kr::core::fnv1a64(std::as_bytes(std::span{chunk.mesh.indices}), h);
+    }
+    return h;
+}
+
+void checkLook(const SceneLook& a, const SceneLook& b)
+{
+    CHECK(a.sunDir == b.sunDir);
+    CHECK(a.sunColor == b.sunColor);
+    CHECK(a.skyLight == b.skyLight);
+    const auto bytes = [](kr::game::Rgba8 c) { return std::array<uint8_t, 4>{c.r, c.g, c.b, c.a}; };
+    CHECK(bytes(a.fog) == bytes(b.fog));
+    CHECK(bytes(a.skyTop) == bytes(b.skyTop));
+    CHECK(a.fogNear == b.fogNear);
+    CHECK(a.fogFar == b.fogFar);
+}
+
+// How steeply the sun comes down: 1 straight down, 0 along the horizon.
+float sunHeight(const SceneLook& look)
+{
+    return -look.sunDir[1] / std::hypot(look.sunDir[0], look.sunDir[1], look.sunDir[2]);
+}
+
+std::vector<kr::game::Vertex> allVertices(const ArenaVisual& visual)
+{
+    std::vector<kr::game::Vertex> out;
+    for (const ArenaChunk& chunk : visual.chunks) {
+        out.insert(out.end(), chunk.mesh.vertices.begin(), chunk.mesh.vertices.end());
+    }
+    return out;
 }
 
 } // namespace
@@ -339,5 +386,189 @@ TEST_CASE("building twice gives identical meshes")
         CHECK(std::memcmp(a.chunks[c].mesh.vertices.data(), b.chunks[c].mesh.vertices.data(),
                           a.chunks[c].mesh.vertices.size() * sizeof(kr::game::Vertex)) == 0);
     }
+}
+TEST_CASE("Proving Grounds is drawn byte for byte as before M6, with no props, under today's light (D7)")
+{
+    const ArenaVisual visual = buildArenaVisual(provingGrounds());
+    // Pinned from the M5-era builder, before M6 touched it.
+    CHECK(chunksDigest(visual) == 0xf8f29983e55d4621ULL);
+    CHECK(visual.props.empty());
+    // The renderer's constants before M6.
+    SceneLook today;
+    today.sunDir = {0.55f, -1.0f, 0.35f};
+    today.sunColor = {0.80f, 0.76f, 0.68f};
+    today.skyLight = {0.56f, 0.62f, 0.76f};
+    today.fog = {178, 217, 250, 255};
+    today.skyTop = {98, 166, 246, 255};
+    today.fogNear = 55.0f;
+    today.fogFar = 210.0f;
+    checkLook(visual.look, today);
+    checkLook(kr::game::sceneLookFor("proving-grounds"), today);
+    checkLook(kr::game::sceneLookFor("no-such-arena"), today);
+}
+
+TEST_CASE("Lava Isle has a low warm sun and a short fog, Sky Docks a high white sun and a long haze (D10)")
+{
+    const SceneLook pg{}, lava = kr::game::sceneLookFor("lava-isle"), sky = kr::game::sceneLookFor("sky-docks");
+    CHECK(buildArenaVisual(lavaIsle()).look.fogFar == lava.fogFar);
+    CHECK(buildArenaVisual(skyDocks()).look.fogFar == sky.fogFar);
+
+    CHECK(sunHeight(lava) < sunHeight(pg) - 0.2f);
+    CHECK(lava.sunColor[0] > lava.sunColor[2] + 0.2f); // warm
+    CHECK(lava.fog.r > lava.fog.b);                    // a dusky orange sky
+    CHECK(lava.skyTop.r > lava.skyTop.g);
+    CHECK(lava.fogFar < pg.fogFar);
+
+    CHECK(sunHeight(sky) > sunHeight(pg) + 0.05f);
+    CHECK(std::fabs(sky.sunColor[0] - sky.sunColor[2]) < 0.05f); // white
+    CHECK(sky.fog.b >= sky.fog.r);                               // pale
+    CHECK(sky.fogFar > pg.fogFar);
+
+    for (const SceneLook* look : {&lava, &sky}) {
+        CHECK(look->fogNear > 0.0f);
+        CHECK(look->fogNear < look->fogFar);
+        CHECK(look->fogFar < 400.0f); // inside the far clip plane, so the fog hides it
+        CHECK(sunHeight(*look) > 0.3f);
+    }
+}
+
+TEST_CASE("props become one batch per kind present, in kind order, each instance as placed (D9)")
+{
+    ArenaDef arena;
+    arena.props.push_back({PropKind::Crate, {1.0f, 0.0f, 2.0f}, 0.0f, 1.0f});
+    arena.props.push_back({PropKind::Rock, {-4.0f, 0.5f, 3.0f}, 1.5707964f, 2.0f});
+    arena.props.push_back({PropKind::Crate, {5.0f, 0.0f, -2.0f}, 3.1415927f, 0.5f});
+    const ArenaVisual visual = buildArenaVisual(arena);
+    CHECK(visual.chunks.empty()); // props are not chunks
+    REQUIRE(visual.props.size() == 2);
+    const PropBatch& rocks = visual.props[0];
+    const PropBatch& crates = visual.props[1];
+    CHECK(rocks.mesh.indices == kr::game::buildPropMesh(PropKind::Rock).indices);
+    CHECK(crates.mesh.indices == kr::game::buildPropMesh(PropKind::Crate).indices);
+    REQUIRE(rocks.instances.size() == 1);
+    REQUIRE(crates.instances.size() == 2);
+    CHECK(rocks.instances[0].position == Vec3{-4.0f, 0.5f, 3.0f});
+    CHECK(rocks.instances[0].scale == 2.0f);
+    CHECK(rocks.instances[0].sinYaw == doctest::Approx(1.0f));
+    CHECK(rocks.instances[0].cosYaw == doctest::Approx(0.0f));
+    CHECK(crates.instances[0].position == Vec3{1.0f, 0.0f, 2.0f});
+    CHECK(crates.instances[0].sinYaw == 0.0f);
+    CHECK(crates.instances[0].cosYaw == 1.0f);
+    CHECK(crates.instances[1].position == Vec3{5.0f, 0.0f, -2.0f});
+    CHECK(crates.instances[1].scale == 0.5f);
+    CHECK(crates.instances[1].cosYaw == doctest::Approx(-1.0f));
+}
+
+TEST_CASE("Lava Isle and Sky Docks, as built, stay within D9's bounds: at most 6 batches and 400 props")
+{
+    for (const ArenaDef& arena : {lavaIsle(), skyDocks()}) {
+        CAPTURE(arena.name);
+        const ArenaVisual visual = buildArenaVisual(arena);
+        CHECK(visual.props.size() <= 6);
+        size_t instances = 0;
+        for (const PropBatch& batch : visual.props) {
+            CHECK(!batch.instances.empty());
+            CHECK(problem(batch.mesh) == "");
+            instances += batch.instances.size();
+        }
+        CHECK(instances <= 400);
+        CHECK(instances == arena.props.size());
+        for (const ArenaChunk& chunk : visual.chunks) {
+            CHECK(problem(chunk.mesh) == "");
+        }
+    }
+}
+
+TEST_CASE("a lava box adds one chunk that casts no shadow: its top face, in bright lava colours; a void box adds none")
+{
+    ArenaDef arena;
+    arena.parts.emplace_back(BoxPart{{0.0f, -0.5f, 0.0f}, {30.0f, 0.5f, 30.0f}});
+    const ArenaVisual plain = buildArenaVisual(arena);
+    arena.features.hazards.push_back({{-60.0f, -12.0f, -60.0f}, {60.0f, -10.0f, 60.0f}, HazardKind::Void});
+    CHECK(chunksDigest(buildArenaVisual(arena)) == chunksDigest(plain));
+
+    const Vec3 lo{40.0f, -4.0f, -9.0f}, hi{58.0f, -1.5f, 9.0f};
+    arena.features.hazards.push_back({lo, hi, HazardKind::Lava});
+    const ArenaVisual visual = buildArenaVisual(arena);
+    REQUIRE(visual.chunks.size() == plain.chunks.size() + 1);
+    const ArenaChunk& lava = visual.chunks.back();
+    CHECK(!lava.castsShadow);
+    CHECK(problem(lava.mesh) == "");
+    float area = 0.0f;
+    for (size_t t = 0; t + 2 < lava.mesh.indices.size(); t += 3) {
+        const Vec3 a = lava.mesh.vertices[lava.mesh.indices[t]].position;
+        const Vec3 b = lava.mesh.vertices[lava.mesh.indices[t + 1]].position;
+        const Vec3 c = lava.mesh.vertices[lava.mesh.indices[t + 2]].position;
+        area += 0.5f * kr::core::length(kr::core::cross(b - a, c - a));
+    }
+    CHECK(area == doctest::Approx(18.0f * 18.0f).epsilon(1.0e-4)); // the whole top, once
+    for (const auto& v : lava.mesh.vertices) {
+        CHECK(v.position.y == hi.y);
+        CHECK(v.position.x >= lo.x);
+        CHECK(v.position.x <= hi.x);
+        CHECK(v.position.z >= lo.z);
+        CHECK(v.position.z <= hi.z);
+        CHECK(v.normal == Vec3{0.0f, 1.0f, 0.0f});
+        CHECK(v.color.r >= 220); // bright, and red-orange
+        CHECK(v.color.r > v.color.g);
+        CHECK(v.color.g > v.color.b);
+    }
+    CHECK(visual.boundsMax.x == hi.x); // the bounds take it in
+    // Seen from above, the lava is where the box is.
+    CHECK(drawnPoint(visual, {50.0f, kStart, 0.0f}, {0, -1, 0}).y == doctest::Approx(hi.y));
+}
+
+TEST_CASE("a jump pad and a teleporter are drawn inside their boxes, standing on the box's floor")
+{
+    const auto only = [](const ArenaDef& arena) {
+        const ArenaVisual visual = buildArenaVisual(arena);
+        for (const ArenaChunk& chunk : visual.chunks) {
+            CHECK(problem(chunk.mesh) == "");
+        }
+        return allVertices(visual);
+    };
+    const auto inside = [](const std::vector<kr::game::Vertex>& vertices, Vec3 lo, Vec3 hi) {
+        for (const auto& v : vertices) {
+            CAPTURE(v.position.x);
+            CAPTURE(v.position.y);
+            CAPTURE(v.position.z);
+            CHECK(v.position.x >= lo.x);
+            CHECK(v.position.x <= hi.x);
+            CHECK(v.position.y >= lo.y);
+            CHECK(v.position.y <= hi.y);
+            CHECK(v.position.z >= lo.z);
+            CHECK(v.position.z <= hi.z);
+        }
+    };
+
+    ArenaDef pad;
+    const Vec3 padLo{10.0f, 0.0f, 10.0f}, padHi{14.0f, 2.0f, 14.0f};
+    pad.features.pads.push_back({padLo, padHi, {0.0f, 9.0f, 12.0f}});
+    const std::vector<kr::game::Vertex> plate = only(pad);
+    REQUIRE(!plate.empty());
+    inside(plate, padLo, padHi);
+    float top = 0.0f;
+    for (const auto& v : plate) {
+        top = std::max(top, v.position.y);
+    }
+    CHECK(top <= padLo.y + 0.1f); // a plate on the floor, not a block to drive into
+
+    // Narrow in x, so it is driven through along x: the frame faces that way (along x on a square box too).
+    ArenaDef tele;
+    const Vec3 teleLo{-50.0f, 0.0f, -50.0f}, teleHi{-48.0f, 3.0f, -44.0f};
+    tele.features.teleporters.push_back({teleLo, teleHi, {20.0f, 0.0f, -20.0f}, 0.0f});
+    const std::vector<kr::game::Vertex> frame = only(tele);
+    REQUIRE(!frame.empty());
+    inside(frame, teleLo, teleHi);
+    float high = 0.0f;
+    for (const auto& v : frame) {
+        high = std::max(high, v.position.y);
+    }
+    CHECK(high >= teleLo.y + 2.0f); // a frame to drive through
+    // An open ring: nothing drawn across its middle, where a kart's centre passes, from either way.
+    const ArenaVisual visual = buildArenaVisual(tele);
+    CHECK(std::isinf(drawnHit(visual, {-60.0f, 1.0f, -47.0f}, {1, 0, 0})));
+    CHECK(std::isinf(drawnHit(visual, {-40.0f, 1.0f, -47.0f}, {-1, 0, 0})));
+    CHECK(std::isfinite(drawnHit(visual, {-49.0f, kStart, -47.0f}, {0, -1, 0}))); // its top, seen from above
 }
 } // TEST_SUITE("game/arena-mesh")

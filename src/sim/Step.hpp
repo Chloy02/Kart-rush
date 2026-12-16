@@ -45,7 +45,8 @@ void placeAtSpawn(KartState& k, const HandlingDef& h, const SpawnPoint& s);
 //   5    fireTestLaunchers, then stepEntities, in the same tick, so a rocket fired at T despawns at T + 179;
 //   6    the timers: boost, landing, stun, freeze, invuln and weaponCooldown count down by 1 and stop at 0; airTicks
 //        counts the ticks with no wheel on the ground (the wheel bits of flags, not kGrounded) and stops at 65,535;
-//        every pair cooldown counts down. Then a kart below kEntityKillHeight (a strict <) is re-placed with
+//        every pair cooldown counts down. Then the arena's features act (stepArenaFeatures, M6 D5-D6). Then a kart that
+//        has fallen out (fellOut: below kEntityKillHeight, a strict <, or in a hazard, M6 D4) is re-placed with
 //        placeAtSpawn at its seat's spawn from PhysicsWorld::spawns(). That is a boundary rule that keeps every
 //        position inside the wire's range, not M3's respawn: no wreck, no delay and no event (Minor 10). Health,
 //        wrecks and respawns come in M3.
@@ -61,19 +62,20 @@ void placeAtSpawn(KartState& k, const HandlingDef& h, const SpawnPoint& s);
 //
 // That is the step with combat off, M1's byte for byte (D1). With ctx.rules->combat, it is M3's combat tick instead
 // (MatchPhases.hpp; the M3 plan's Architecture):
-//   1-2  driveKart, with spikedHandling for a kart whose Spike Ring is on;
+//   1-2  driveKart, on handlingFor's handling: spikedHandling for a kart whose Spike Ring is on, overdriveHandling for
+//        one in Overdrive (M6);
 //   3    applyArenaSweep;
 //   4    resolveKartContacts, which reports the pairs touching this tick; 4b collectRams;
 //   5    fireWeapons (no TestRocket: a press with no weapon is nothing), then stepEntities; every hit goes into one
 //        DamageList; 5c applyDamage applies them all at once (ADR-004's two phases);
-//   6    the timers as above; then stepMatchFlow (respawns, void deaths) and stepLoot. No re-placement at the kill
-//        height: a fallen kart is stepMatchFlow's (D12).
+//   6    the timers and the arena's features as above; then stepMatchFlow (respawns, and void deaths: fellOut, so a
+//        hazard too) and stepLoot. No re-placement at the kill height: a fallen kart is stepMatchFlow's (D12).
 // Phases 4 and 5 push into a tick-local buffer that collectRams reads; applyDamage, stepMatchFlow and stepLoot push
 // into `events` first, then the local buffer is appended, its dropped count included, so an overflow drops bumps and
 // entity events, never a wreck or a pickup (review minor 3). Once matchOver, every input is neutral, rams, fire and
 // damage are skipped and stepEntities gets no DamageList; stepMatchFlow and stepLoot still run every tick, for the
 // clean-up of review minor 1. A kart that falls below the kill height after matchOver goes back to its seat's spawn,
-// with no wreck, score or event (ruling R29), so that it never leaves the wire's range.
+// with no wreck, score or event (ruling R29), so that it never leaves the wire's range; so does one in a hazard (M6).
 void stepWorld(const StepContext& ctx, WorldState& w, std::span<const InputCmd, kMaxKarts> inputs, EventBuffer& events,
                StepDiagnostics* diag = nullptr);
 

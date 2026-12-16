@@ -47,6 +47,17 @@ SimEvent spawned(Tick tick, uint32_t entity)
     return e;
 }
 
+// M5 D14: seat `victim` wrecked by seat 0 on `tick`.
+SimEvent wreck(Tick tick, uint8_t victim = 1)
+{
+    SimEvent e;
+    e.tick = tick;
+    e.kind = EventKind::KartWrecked;
+    e.seatA = victim;
+    e.seatB = 0;
+    return e;
+}
+
 std::span<const SimEvent> view(const std::vector<SimEvent>& v)
 {
     return std::span<const SimEvent>{v};
@@ -607,5 +618,151 @@ TEST_CASE("ledger: the cancel horizon is 1.5 s and falls inside the forget margi
     CHECK(kr::net::kEventCancelHorizonTicks == 90);
     CHECK(kr::net::kEventCancelHorizonTicks < kr::net::kLedgerForgetMarginTicks);
     CHECK(kr::net::kLedgerForgetMarginTicks == 120);
+}
+
+// ---- M5 D14 (Task 6): the wreck hold ----
+
+TEST_CASE("ledger D14: an uncertain wreck is tentative: no action, and tentativeWreckTick names it")
+{
+    EventLedger ledger;
+    ledger.onPredicted(100, t::view({t::wreck(100, 1)}), false);
+    CHECK(ledger.actions().empty());
+    CHECK(ledger.tentativeWreckTick(1) == Tick{100});
+    CHECK_FALSE(ledger.tentativeWreckTick(0).has_value());
+    CHECK(ledger.tentativeDropped() == 0);
+    // Re-emitted, still uncertain: still nothing.
+    ledger.onPredicted(100, t::view({t::wreck(100, 1)}), false);
+    CHECK(ledger.actions().empty());
+}
+
+TEST_CASE("ledger D14: promoteThrough at or past the wreck's tick plays it, once; before it, nothing")
+{
+    EventLedger ledger;
+    ledger.onPredicted(100, t::view({t::wreck(100)}), false);
+    ledger.promoteThrough(99);
+    CHECK(ledger.actions().empty());
+    ledger.promoteThrough(100);
+    CHECK(t::kinds(ledger) == t::Kinds{t::Play});
+    CHECK_FALSE(ledger.tentativeWreckTick(1).has_value());
+    ledger.promoteThrough(110);
+    ledger.onPredicted(100, t::view({t::wreck(100)}), false);
+    CHECK(ledger.actions().size() == 1);
+    // Played, so the server's confirmation only confirms it.
+    ledger.clearActions();
+    ledger.onConfirmed(t::view({t::wreck(100)}));
+    CHECK(t::kinds(ledger) == t::Kinds{t::Confirm});
+}
+
+TEST_CASE("ledger D14: a tentative wreck re-emitted with certainty plays")
+{
+    EventLedger ledger;
+    ledger.onPredicted(100, t::view({t::wreck(100)}), false);
+    ledger.beginReplay(98);
+    ledger.onPredicted(100, t::view({t::wreck(100)}), true);
+    ledger.endReplay();
+    CHECK(t::kinds(ledger) == t::Kinds{t::Play});
+    CHECK_FALSE(ledger.tentativeWreckTick(1).has_value());
+}
+
+TEST_CASE("ledger D14: the server's confirmation of a tentative wreck gives Play, then Confirm")
+{
+    EventLedger ledger;
+    ledger.onPredicted(100, t::view({t::wreck(100)}), false);
+    ledger.onConfirmed(t::view({t::wreck(100)}));
+    CHECK(t::kinds(ledger) == t::Kinds{t::Play, t::Confirm});
+    CHECK_FALSE(ledger.tentativeWreckTick(1).has_value());
+    CHECK(ledger.tentativeDropped() == 0);
+}
+
+TEST_CASE("ledger D14: a replay that does not re-emit a tentative wreck drops it with no action, and counts it")
+{
+    EventLedger ledger;
+    ledger.onPredicted(100, t::view({t::wreck(100)}), false);
+    t::replay(ledger, 98, 105, {});
+    CHECK(ledger.actions().empty());
+    CHECK(ledger.tentativeDropped() == 1);
+    CHECK_FALSE(ledger.tentativeWreckTick(1).has_value());
+    CHECK(ledger.size() == 0);
+    // Gone, so a later certain emission plays it as a new key.
+    ledger.onPredicted(100, t::view({t::wreck(100)}), true);
+    CHECK(t::kinds(ledger) == t::Kinds{t::Play});
+}
+
+TEST_CASE("ledger D14: a replay that re-emits a tentative wreck uncertainly keeps it tentative")
+{
+    EventLedger ledger;
+    ledger.onPredicted(100, t::view({t::wreck(100)}), false);
+    ledger.beginReplay(98);
+    ledger.onPredicted(100, t::view({t::wreck(100)}), false);
+    ledger.endReplay();
+    CHECK(ledger.actions().empty());
+    CHECK(ledger.tentativeWreckTick(1) == Tick{100});
+}
+
+TEST_CASE("ledger D14: endReplay(b) drops a tentative wreck at b or later too, as it was never shown (N2 is about "
+          "shown keys)")
+{
+    EventLedger ledger;
+    ledger.onPredicted(104, t::view({t::wreck(104)}), false);
+    ledger.onPredicted(104, t::view({t::bump(104)}), false);
+    ledger.clearActions();
+    ledger.beginReplay(100);
+    ledger.endReplay(102);
+    CHECK(ledger.actions().empty()); // the bump at 104 is shown, so it is left for the clock's re-run
+    CHECK(ledger.tentativeDropped() == 1);
+    CHECK_FALSE(ledger.tentativeWreckTick(1).has_value());
+    CHECK(ledger.size() == 1);
+}
+
+TEST_CASE("ledger D14: the cancel horizon drops a tentative wreck silently, and counts it")
+{
+    EventLedger ledger;
+    ledger.onPredicted(100, t::view({t::wreck(100)}), false);
+    ledger.onPredicted(100, t::view({t::bump(100)}), false);
+    ledger.clearActions();
+    ledger.cancelUnconfirmedBefore(101);
+    CHECK(t::kinds(ledger) == t::Kinds{t::Cancel}); // the bump, which was shown
+    CHECK(t::eventsOf(ledger) == std::vector<SimEvent>{t::bump(100)});
+    CHECK(ledger.tentativeDropped() == 1);
+    CHECK(ledger.size() == 0);
+}
+
+TEST_CASE("ledger D14: dropTentativeBefore drops the tentative wrecks before a tick, silently, and nothing else")
+{
+    EventLedger ledger;
+    ledger.onPredicted(100, t::view({t::wreck(100, 1)}), false);
+    ledger.onPredicted(101, t::view({t::wreck(101, 2), t::bump(101)}), false);
+    ledger.onPredicted(102, t::view({t::wreck(102, 3)}), true);
+    ledger.clearActions();
+    ledger.dropTentativeBefore(102);
+    CHECK(ledger.actions().empty());
+    CHECK(ledger.tentativeDropped() == 2);
+    CHECK_FALSE(ledger.tentativeWreckTick(1).has_value());
+    CHECK_FALSE(ledger.tentativeWreckTick(2).has_value());
+    CHECK(ledger.size() == 2); // the bump and the certain wreck
+    // A confirmation of a dropped key still plays it.
+    ledger.onConfirmed(t::view({t::wreck(100, 1)}));
+    CHECK(t::kinds(ledger) == t::Kinds{t::Play, t::Confirm});
+}
+
+TEST_CASE("ledger D14: a certain wreck plays at once, and the other kinds ignore certainty")
+{
+    EventLedger ledger;
+    ledger.onPredicted(100, t::view({t::wreck(100)}), true);
+    ledger.onPredicted(100, t::view({t::bump(100), t::spawned(100, 7)}), false);
+    CHECK(t::kinds(ledger) == t::Kinds{t::Play, t::Play, t::Play});
+    CHECK_FALSE(ledger.tentativeWreckTick(1).has_value());
+}
+
+TEST_CASE("ledger D14: tentativeWreckTick gives a seat's newest tentative wreck")
+{
+    EventLedger ledger;
+    ledger.onPredicted(100, t::view({t::wreck(100, 4)}), false);
+    ledger.onPredicted(130, t::view({t::wreck(130, 4)}), false);
+    ledger.onPredicted(120, t::view({t::wreck(120, 5)}), false);
+    CHECK(ledger.tentativeWreckTick(4) == Tick{130});
+    CHECK(ledger.tentativeWreckTick(5) == Tick{120});
+    ledger.promoteThrough(130);
+    CHECK_FALSE(ledger.tentativeWreckTick(4).has_value());
 }
 } // TEST_SUITE("net/client-state")

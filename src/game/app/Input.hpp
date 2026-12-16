@@ -8,6 +8,7 @@
 #pragma once
 
 #include "game/app/InputMap.hpp"
+#include "game/save/Settings.hpp"
 #include "sim/SimTypes.hpp"
 
 #include <array>
@@ -23,6 +24,9 @@ class Input {
     [[nodiscard]] bool pressed(Action a) const; // held this frame and not in the previous one
     void setVirtualKey(Key k, bool down);       // automation: it goes through the same mapping as a real key
     void setExclusiveVirtual(bool on);          // automation: the real devices are ignored
+    // M6 D20: the key that went down this frame, as raylib's code (GetKeyPressed), 0 for none; rebinding captures
+    // through it. Task 18 defines it.
+    [[nodiscard]] KeyCode keyPressed() const;
 
   private:
     static constexpr size_t kActions = static_cast<size_t>(Action::Count);

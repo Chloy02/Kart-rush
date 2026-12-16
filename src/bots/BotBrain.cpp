@@ -5,7 +5,8 @@
 // node; the sight of the enemies; the goal and the target; the route's lookahead; drive; and fire. Every pose is
 // plannedPose's, 12 ticks on, because the input decided here runs at the plan tick. core::det and + - * / sqrt only
 // (the maths gate covers kr_bots). Detour queries per think, at most 12 of D17's 16: my node; the node and line of the
-// target, of one other kart in turn, and of a new target (6); the goal's line; 3 lookahead lines; the edge distance.
+// target, of one other kart in turn, and of a new target (6); the goal's line; 3 lookahead lines; the edge distance;
+// M6 Task 14's line to an enemy turret (13).
 #include "bots/BotBrain.hpp"
 
 #include "bots/BotRandom.hpp"
@@ -14,6 +15,7 @@
 #include "sim/match/MatchState.hpp"
 #include "sim/match/Weapons.hpp"
 #include "sim/world/ArenaDef.hpp"
+#include "sim/world/EntityState.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -29,11 +31,13 @@ namespace {
 using core::Vec3;
 
 // Task 6's levers, with D8's and D11's numbers.
-constexpr int kRouteSteps = 4;            // D8: the route's next points that the lookahead may take
-constexpr float kEdgeProbe = 3.0f;        // m: edgeDistance's reach, the drive's "near an edge"
-constexpr sim::Tick kMineDropTicks = 600; // D11: mines held this long go to any enemy within 15 m (5 s at first; D16)
-constexpr sim::Tick kWanderTicks = 600;   // with no box and no target, a loot point in turn, this long each
-constexpr uint32_t kAimSalt = 1;          // botHash's salt for the Tri-Rocket aim draw, plus the rockets in hand
+constexpr int kRouteSteps = 4;     // D8: the route's next points that the lookahead may take
+constexpr float kEdgeProbe = 3.0f; // m: edgeDistance's reach, the drive's "near an edge"
+// D11: mines held this long go to any enemy within 15 m (5 s at first; D16). M6 (Task 14): an M6 weapon held this long
+// is used as soon as it can be, so that no held weapon blocks the boxes for good.
+constexpr sim::Tick kMineDropTicks = 600;
+constexpr sim::Tick kWanderTicks = 600; // with no box and no target, a loot point in turn, this long each
+constexpr uint32_t kAimSalt = 1;        // botHash's salt for the Tri-Rocket aim draw, plus the rockets in hand
 // A target nearer than kStandoff and off the nose is passed: the bot drives to a point away from it until it is
 // kReengage away, or for kPassTicks, then turns on it from range. Circling it would never line up a shot, and a
 // circling pair never leaves D15's 5 m disc.
@@ -49,6 +53,13 @@ constexpr sim::Tick kProgressTicks = 120, kLeaveTicks = 240;
 // the gate's disc, which a kart sweeping a patch would otherwise cross without leaving the gate's.
 constexpr float kLoiterRadius = 14.0f; // m
 constexpr sim::Tick kLoiterTicks = 540;
+
+// M6 Task 14. A frozen target is rammed while this speed gets there before it thaws (any bump shatters it, D13). A bot
+// gets clear of an enemy in Overdrive within kOverdriveClear, and of an enemy turret within its range and the margin,
+// in a clear line.
+constexpr float kShatterSpeed = 15.0f;   // m/s
+constexpr float kOverdriveClear = 20.0f; // m
+constexpr float kTurretMargin = 3.0f;    // m
 
 constexpr float kInf = std::numeric_limits<float>::infinity();
 
@@ -70,6 +81,50 @@ constexpr float kInf = std::numeric_limits<float>::infinity();
 [[nodiscard]] Vec3 flat(Vec3 v)
 {
     return {v.x, 0.0f, v.z};
+}
+
+// Task 14: what to get clear of, from planned positions, into `at`. An enemy in Overdrive within kOverdriveClear (it is
+// immune, and its touch is lethal); else the nearest enemy turret within its 25 m and kTurretMargin, in a clear line
+// (one Detour query, D2's proxy for the turret's sight). Ties go to the lower seat or slot. None for a kart in
+// Overdrive itself, which neither can hurt.
+[[nodiscard]] bool threatened(const sim::WorldState& w, uint8_t seat, Vec3 me, NavQuery& nav, Vec3& at)
+{
+    if (sim::overdriveActive(w.karts[seat])) {
+        return false;
+    }
+    bool found = false;
+    float best = kOverdriveClear;
+    for (std::size_t e = 0; e < w.karts.size(); ++e) {
+        const sim::KartState& k = w.karts[e];
+        if (e == seat || !live(k) || !sim::overdriveActive(k)) {
+            continue;
+        }
+        const Vec3 them = plannedPose(k).position;
+        const float d = planarDistance(me, them);
+        if (d <= best) {
+            best = d;
+            at = them;
+            found = true;
+        }
+    }
+    if (found) {
+        return true;
+    }
+    const sim::EntityState* turret = nullptr;
+    best = sim::weaponDef(sim::WeaponKind::Sentry).range + kTurretMargin;
+    for (std::size_t i = 0; i < w.entityCount; ++i) {
+        const sim::EntityState& e = w.entities[i];
+        const float d = planarDistance(me, e.position);
+        if (e.kind == sim::EntityKind::Sentry && e.ownerSeat != seat && d <= best) {
+            best = d;
+            turret = &e;
+        }
+    }
+    if (turret != nullptr && nav.clearLine(me, turret->position)) {
+        at = turret->position;
+        return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -99,7 +154,7 @@ sim::InputCmd BotBrain::idle()
     sim::InputCmd out{};
     if (fire_.pressed) {
         out.buttons = sim::kFireReleased;
-        out.charge = 1;
+        out.charge = fire_.charge;
     }
     fire_ = {};
     return out;
@@ -219,9 +274,15 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
     const bool targetClear = hasTarget && (clear_ & bit(target_)) != 0;
     const Vec3 targetAt = hasTarget ? plannedPose(w.karts[target_]).position : pm.position;
     const auto kind = static_cast<sim::WeaponKind>(me.weapon);
+    // The draw is keyed on the weapon and the shot in hand, so the aim holds still while it is lined up.
+    const float draw = botUnit(botHash(matchSeed_, seat, weaponTick_, kAimSalt + me.ammo));
+    // Task 14: a frozen target is rammed, armed or not, while the freeze outlasts the drive there (D13).
+    const bool shatter = hasTarget && w.karts[target_].freezeTicks > kPlanAheadTicks &&
+                         sight.distance[target_] <= static_cast<float>(w.karts[target_].freezeTicks - kPlanAheadTicks) *
+                                                        sim::kDt * kShatterSpeed;
 
     box_ = -1;
-    if (unarmed(me)) {
+    if (unarmed(me) && !shatter) {
         std::array<float, sim::kMaxLootBoxes> boxDistance{};
         boxDistance.fill(kInf);
         const std::size_t boxes = std::min(loot_.size(), boxDistance.size());
@@ -241,12 +302,10 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
         goalNode = lootNodes_[static_cast<std::size_t>(box_)];
         goalClear = nav_.clearLine(pm.position, goal);
     } else if (hasTarget) {
-        goal_ = sim::spikeActive(me) ? Goal::Ram : Goal::Target;
-        if (kind == sim::WeaponKind::TriRockets && me.ammo > 0) {
-            // The draw is keyed on the weapon and the rocket in hand, so the aim holds still while it is lined up.
-            const float draw = botUnit(botHash(matchSeed_, seat, weaponTick_, kAimSalt + me.ammo));
+        goal_ = sim::spikeActive(me) || sim::overdriveActive(me) || shatter ? Goal::Ram : Goal::Target;
+        if ((kind == sim::WeaponKind::TriRockets || kind == sim::WeaponKind::FrostBlaster) && me.ammo > 0) {
             firePoint = rocketAim(me, w.karts[target_], *skill_, draw);
-            if (targetClear && planarDistance(pm.position, targetAt) <= kRocketRange) {
+            if (goal_ == Goal::Target && targetClear && planarDistance(pm.position, targetAt) <= kRocketRange) {
                 goal = firePoint;
             }
         }
@@ -294,11 +353,14 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
     if (leaving_ && (w.tick - leaveTick_ >= kLeaveTicks || planarDistance(me.position, leaveFrom_) > kLeaveRadius)) {
         leaving_ = false;
     }
-    if (!leaving_ && (w.tick - progressTick_ >= kProgressTicks || w.tick - loiterTick_ >= kLoiterTicks)) {
+    // Task 14: and get clear of an enemy in Overdrive or an enemy turret the same way, away from it.
+    Vec3 threatAt{};
+    const bool threat = threatened(w, seat, pm.position, nav_, threatAt);
+    if (!leaving_ && (threat || w.tick - progressTick_ >= kProgressTicks || w.tick - loiterTick_ >= kLoiterTicks)) {
         leaving_ = true;
         leaveTick_ = progressTick_ = loiterTick_ = w.tick;
         leaveFrom_ = me.position;
-        leavePoint_ = awayPoint(pm.position, goal);
+        leavePoint_ = awayPoint(pm.position, threat ? threatAt : goal);
     }
     if (leaving_) {
         goal_ = Goal::Recover;
@@ -321,9 +383,11 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
         goal_ = Goal::Recover;
     }
 
-    // 8. Fire (D11). The mine-drop lever: mines held this long go to any enemy near, pursuer or not.
+    // 8. Fire (D11). The mine-drop lever: mines held this long go to any enemy near, pursuer or not; and an M6 weapon
+    // held this long is used as soon as it can be (Task 14).
+    const bool heldLong = w.tick - weaponTick_ >= kMineDropTicks;
     BotSkillDef rule = *skill_;
-    if (kind == sim::WeaponKind::PocketMines && w.tick - weaponTick_ >= kMineDropTicks) {
+    if (kind == sim::WeaponKind::PocketMines && heldLong) {
         rule.minesNeedPursuer = false;
     }
     // Easy spares the players with its mines too, the lever's included, while a bot enemy is live (D10; M4 FX1).
@@ -332,9 +396,18 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
         botEnemyLive = botEnemyLive || (e != seat && (botMask_ & bit(e)) != 0 && live(w.karts[e]));
     }
     const auto spared = static_cast<uint8_t>(skill_->sparesHumans && botEnemyLive ? ~botMask_ : 0);
-    const bool want = wantsFire(w, seat, target_, sight, rule, firePoint, spared);
+    const bool lever = heldLong && me.weapon >= static_cast<uint8_t>(sim::WeaponKind::Boomer);
+    bool want = lever ? canFire(me) : wantsFire(w, seat, target_, sight, rule, firePoint, spared);
+    // The Boomer: pressed only with the target in reach, and held until its shell would reach it, asked afresh each
+    // plan tick (Task 14). Out of reach mid-hold, it lets go: the shell flies with the charge held so far.
+    uint8_t hold = 0;
+    if (kind == sim::WeaponKind::Boomer) {
+        const uint8_t reach = boomerCharge(me, firePoint, *skill_, handling_, draw);
+        want = want && (lever || reach > 0);
+        hold = std::max(reach, uint8_t{1});
+    }
     uint8_t charge = 0;
-    out.buttons = fireButtons(want, *skill_, fire_, charge);
+    out.buttons = fireButtons(want, *skill_, fire_, charge, hold);
     out.charge = charge;
     return out;
 }

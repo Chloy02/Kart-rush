@@ -186,7 +186,8 @@ TEST_CASE("the new entity kinds: Rocket 5 and Mine 6, as the Contracts table def
     CHECK(mine.lifetimeTicks == 1800);
     CHECK_FALSE(mine.bouncesOffArena);
     CHECK(mine.harmlessToOwner);
-    CHECK(kindDef(static_cast<EntityKind>(7)).lifetimeTicks == 0); // past the table: all-zero
+    // past the table (M6: 7-9 are Shell, FrostShot, Sentry): all-zero
+    CHECK(kindDef(static_cast<EntityKind>(10)).lifetimeTicks == 0);
     CHECK(kEntityArming == 1);
     CHECK(kEntityResting == 2);
     CHECK(static_cast<int>(EventKind::KartWrecked) == 6);
@@ -238,7 +239,7 @@ TEST_CASE("weaponDef gives each row of the Contracts table; None and an unknown 
     CHECK(spike.steerScale == 1.3f);
     CHECK(spike.damage == 0);
 
-    for (const WeaponKind none : {WeaponKind::None, static_cast<WeaponKind>(5), static_cast<WeaponKind>(255)}) {
+    for (const WeaponKind none : {WeaponKind::None, static_cast<WeaponKind>(9), static_cast<WeaponKind>(255)}) {
         const WeaponDef& d = weaponDef(none);
         CHECK(d.ammo == 0);
         CHECK(d.cooldownTicks == 0);

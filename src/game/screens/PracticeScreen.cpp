@@ -18,6 +18,7 @@
 #include "game/ui/Hud.hpp"
 #include "game/ui/HudLayout.hpp"
 #include "net/client/PredictedClient.hpp"
+#include "net/model/ArenaIds.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
 #include "sim/kart/KartState.hpp"
@@ -37,9 +38,6 @@
 namespace kr::game {
 
 namespace {
-
-// The player's seat: the client takes the lowest free one, and the bots (or scripted karts) hold the rest (LocalMatch).
-constexpr uint8_t kOwnSeat = 0;
 
 // A number for the telemetry, in fixed notation through to_chars, never printf's %f (the same digits on Linux and
 // MinGW); null if it is not finite, so that the line stays JSON.
@@ -199,9 +197,14 @@ struct PracticeScreen::Round {
     }
 };
 
-PracticeScreen::PracticeScreen(App& app) : app_(app), round_(std::make_unique<Round>(matchConfigFrom(app.options())))
+// The player's seat in practice is 0: the client takes the lowest free one, and the bots (or scripted karts) hold the
+// rest (LocalMatch).
+PracticeScreen::PracticeScreen(App& app, LocalMatchConfig first)
+    : app_(app), online_(first.online != nullptr), ownSeat_(online_ ? first.start.seat : 0),
+      round_(std::make_unique<Round>(first))
 {
-    const sim::ArenaDef arena = sim::provingGrounds();
+    // Online, StartMatch's arena: its decoder takes only ids in ArenaIds.
+    const sim::ArenaDef arena = online_ ? net::arenaForId(first.start.arenaId).value() : sim::provingGrounds();
     spawns_ = arena.spawns;
     lootPoints_ = arena.lootPoints;
     const sim::HandlingDef handling{}; // the match's: ClientConfig's and MatchConfig's default
@@ -229,7 +232,7 @@ void PracticeScreen::update(float dtSeconds)
     }
     const auto down = [&input](Key k) { return input.state().keys[static_cast<size_t>(k)]; };
     const bool enter = down(Key::Enter);
-    if (playAgainPressed(results, enter, enterHeld_, down(Key::LeftAlt) || down(Key::RightAlt))) {
+    if (!online_ && playAgainPressed(results, enter, enterHeld_, down(Key::LeftAlt) || down(Key::RightAlt))) {
         round_.reset(); // the old match's server thread is joined before the new one starts
         round_ = std::make_unique<Round>(matchConfigFrom(app_.options(), ++matchNumber_));
         paused_ = false;
@@ -247,27 +250,27 @@ void PracticeScreen::present(float dtSeconds)
     // Between pumps (rule P5): each seat one tick behind the newest prediction, blended by how far the tick clock has
     // got through the current tick (D10).
     const net::PredictedClient& client = r.match.client();
-    const sim::WorldState& world = client.predicted();
+    const sim::WorldState& world = client.presented(); // M5 D14: a kart with a tentative wreck held as it was
     const sim::MatchRules& rules = client.rules();
     const float alpha = client.renderAlpha(r.match.nowUs());
     std::array<SeatPose, sim::kMaxKarts> seats{};
     for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
         seats[seat] = {world.karts[seat].active != 0, client.renderPose(seat, alpha)};
     }
-    own_ = seats[kOwnSeat];
+    own_ = seats[ownSeat_];
 
     const std::span<const net::LedgerAction> actions = client.ledger().actions();
     for (const net::LedgerAction& a : actions) {
         r.count(a);
     }
-    r.feed.update(client.predictedTick(), actions, world, kOwnSeat, dtSeconds);
+    r.feed.update(client.predictedTick(), actions, world, ownSeat_, dtSeconds);
 
     // The camera follows your kart (your spawn point until it is in the match), your killer while you are wrecked, and
     // the winner once the match is over (D13).
     const MatchPhase phase = matchPhase(world, rules);
     const std::vector<sim::StandingRow> standings = sim::standings(client.confirmedMatch(), world.karts);
-    const SeatPose& followed = seats[cameraSeat(phase, kOwnSeat, r.feed.deathCameraSeat(), standings)];
-    const sim::SpawnPoint& spawn = spawns_[kOwnSeat];
+    const SeatPose& followed = seats[cameraSeat(phase, ownSeat_, r.feed.deathCameraSeat(), standings)];
+    const sim::SpawnPoint& spawn = spawns_[ownSeat_];
     view_ = camera_.update(followed.active ? followed.pose : core::Pose{spawn.ground, sim::yawRotation(spawn.yawRad)},
                            dtSeconds);
 
@@ -324,7 +327,7 @@ void PracticeScreen::present(float dtSeconds)
     }
     list_.particles = r.particles.particles();
 
-    hud_ = matchHud(world, client.confirmedMatch(), rules, kOwnSeat, r.feed, seats);
+    hud_ = matchHud(world, client.confirmedMatch(), rules, ownSeat_, r.feed, seats);
     hud_.fps = app_.fps();
     hud_.pingMs = client.stats().srttUs > 0 ? static_cast<int>(client.stats().srttUs / 1000) : -1;
     hud_.synced = client.synced();
@@ -350,7 +353,7 @@ std::string PracticeScreen::telemetry() const
     for (const sim::KartState& kart : world.karts) {
         active += kart.active != 0 ? 1 : 0;
     }
-    const sim::KartState& own = world.karts[kOwnSeat];
+    const sim::KartState& own = world.karts[ownSeat_];
     const net::ClientStats& stats = client.stats();
     const auto field = [](const char* name, int value) {
         return std::string(",\"") + name + "\":" + std::to_string(value);
@@ -364,19 +367,20 @@ std::string PracticeScreen::telemetry() const
            ",\"resyncs\":" + std::to_string(stats.resyncs) + ",\"stalls\":" + std::to_string(stats.stalls) +
            field("health", own.health) + field("weapon", own.weapon) + field("ammo", own.ammo) +
            ",\"life\":" + (own.life == sim::LifeState::Wrecked ? "\"wrecked\"" : "\"driving\"") +
-           field("score", client.confirmedMatch().seats[kOwnSeat].score) + field("entities", r.entities) +
+           field("score", client.confirmedMatch().seats[ownSeat_].score) + field("entities", r.entities) +
            field("pickups", r.pickups) + field("wrecks", r.wrecks) + field("respawns", r.respawns) +
            field("plays", r.plays) + field("confirms", r.confirms) + field("cancels", r.cancels) +
            field("cancel_then_play", r.cancelThenPlay) +
            ",\"match_over\":" + boolean(sim::matchOver(world, client.rules())) +
-           ",\"results\":" + boolean(hud_.results) + ",\"match\":" + std::to_string(matchNumber_) + "}";
+           ",\"results\":" + boolean(hud_.results) + ",\"match\":" + std::to_string(matchNumber_) +
+           ",\"presented_differs\":" + boolean(&client.presented() != &client.predicted()) + "}";
 }
 
 std::string PracticeScreen::finish()
 {
     LocalMatch& match = round_->match;
     match.stop();
-    const sim::SpawnPoint& spawn = spawns_[kOwnSeat];
+    const sim::SpawnPoint& spawn = spawns_[ownSeat_];
     // The Status panel at the final size, the one drawHud uses (on X11 the framebuffer's), rounded inwards and inset by
     // 1 px: its pixels are the HUD's alone, so test-offscreen.sh compares them exactly across render scales.
     const UiRect panel = hudPanel(HudPanel::Status, GetScreenWidth(), GetScreenHeight());
@@ -396,9 +400,20 @@ bool PracticeScreen::ready() const
     return round_->match.client().synced();
 }
 
+const LocalMatch& PracticeScreen::match() const
+{
+    return round_->match;
+}
+
 std::unique_ptr<Screen> makePracticeScreen(App& app)
 {
-    return std::make_unique<PracticeScreen>(app);
+    return std::make_unique<PracticeScreen>(app, matchConfigFrom(app.options()));
+}
+
+// Task 17's stub, so that Task 18's title links: Task 19 builds the match from the setup.
+std::unique_ptr<Screen> makePracticeScreen(App& app, const PracticeSetup& /*setup*/)
+{
+    return makePracticeScreen(app);
 }
 
 } // namespace kr::game

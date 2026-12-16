@@ -8,20 +8,26 @@
 //                 the client;
 //   virtual time  --fixed-step: a ManualClock moved on one frame per pump, and the server pumped inline before the
 //                 client, so that every frame is one tick and a run is reproducible.
+//   online        M5: the room's server is elsewhere (a HostedRoom's thread, or another machine), and pump() pumps
+//                 the client only, on the lobby's match transport and clock (LocalMatchConfig::online).
 // The members follow M1's teardown rules (contract notes): the clocks before the hub and the endpoints, and the client
 // last, so that it goes first; the destructor joins the server thread before any member goes.
 #pragma once
 
 #include "game/app/FireEdges.hpp"
 #include "game/app/LaunchOptions.hpp"
+#include "game/save/Cosmetics.hpp"
 #include "net/Clock.hpp"
 #include "net/client/PredictedClient.hpp"
+#include "net/model/Wire.hpp"
 #include "net/transport/LoopbackTransport.hpp"
 #include "net/transport/Transport.hpp"
 #include "sim/SimTypes.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/tools/BotHook.hpp"
+#include "sim/world/Arenas.hpp"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 
@@ -46,6 +52,20 @@ struct LocalMatchConfig {
     bool scriptedKarts = false;
     sim::BotLevel botLevel = sim::BotLevel::Normal;
     sim::BotFactory botFactory; // empty: bots::botFactory(); a test may wrap it to see the requests (M4 FX1)
+
+    // M5 D21, online: no server here. The client is built on *online (the LobbyClient's matchTransport()) and
+    // *onlineClock, with StartMatch's arena, its id (the Welcome check, D5) and onlineRules(start) (review I1); the
+    // fields above but autodrive are unused. Practice leaves the arena id at 0 on both ends: Welcome never refuses it.
+    net::Transport* online = nullptr;
+    const net::Clock* onlineClock = nullptr;
+    net::StartMatch start{};
+
+    // M6 (Task 19 fills them; unused until then). Practice's arena: it goes on both MatchConfig and ClientConfig, or on
+    // neither, or the Welcome check refuses practice; and the rules come from net::onlineRules (D16, review I6). Online
+    // the arena is StartMatch's instead. Each seat's look, by seat: seat 0's the profile's, the bots' the default; a
+    // look from the network goes through clampLook before it indexes the catalogue.
+    sim::ArenaId arena = sim::ArenaId::ProvingGrounds;
+    std::array<KartLook, sim::kMaxKarts> looks{};
 };
 
 // matchNumber: 1 for the game's first match, then 2, 3, ... for each play again (D13). It is the match's seed, so each
@@ -67,10 +87,10 @@ class LocalMatch {
     void stop(); // joins the server thread (real time); idempotent
     [[nodiscard]] const net::PredictedClient& client() const;
     [[nodiscard]] int64_t nowUs() const;                        // the clock the client runs on
-    [[nodiscard]] uint64_t serverOwnerThreadViolations() const; // valid after stop()
+    [[nodiscard]] uint64_t serverOwnerThreadViolations() const; // valid after stop(); 0 online (no server here)
     [[nodiscard]] uint64_t clientOwnerThreadViolations() const; // the client's PhysicsWorld's (review I2a)
     // Virtual time: the server's state, for tests to hold the client against; nullptr in real time, where the server
-    // thread owns it. Presentation never reads it (rule P1).
+    // thread owns it, and online, where there is no server here. Presentation never reads it (rule P1).
     [[nodiscard]] const sim::WorldState* serverState() const;
 
   private:

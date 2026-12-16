@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The bots' test rig (M4 Task 1; every later task reads it and none edits it): Proving Grounds' shared graph, bots
-// made directly on it, and a Simulation whose seats are driven the way MatchServer drives its brains, 12 ticks ahead,
-// without a server, a transport or a clock. A test includes it as "bots/BotRig.hpp".
+// The bots' test rig (M4 Task 1; M6 Task 9 adds the arena argument, Proving Grounds by default): Proving Grounds'
+// shared graph, bots made directly on an arena's shared graph, and a Simulation whose seats are driven the way
+// MatchServer drives its brains, 12 ticks ahead, without a server, a transport or a clock. A test includes it as
+// "bots/BotRig.hpp".
 //
 // No TEST_CASE lives here (see MathTestSupport.hpp: each ctest test runs one file's cases).
 #pragma once
@@ -52,12 +53,12 @@ namespace kr::test {
     return bots::sharedNavGraph(sim::provingGrounds(), sim::HandlingDef{});
 }
 
-// A bot made directly on provingGroundsNav(), with the default handling: the driver botFactory() would make for the
-// same request.
+// A bot made directly on the arena's shared graph (provingGroundsNav() by default), with the default handling: the
+// driver botFactory() would make for the same request.
 [[nodiscard]] inline sim::SeatDriver makeBot(uint8_t seat, sim::BotLevel level, uint8_t botMask,
-                                             const sim::MatchRules& rules, uint64_t matchSeed = 1)
+                                             const sim::MatchRules& rules, uint64_t matchSeed = 1,
+                                             const sim::ArenaDef& arena = sim::provingGrounds())
 {
-    const sim::ArenaDef arena = sim::provingGrounds();
     sim::BotRequest request;
     request.arena = &arena;
     request.rules = rules;
@@ -65,17 +66,23 @@ namespace kr::test {
     request.seat = seat;
     request.botMask = botMask;
     request.level = level;
-    return bots::BotDriver{std::make_shared<bots::BotBrain>(provingGroundsNav(), request)};
+    return bots::BotDriver{std::make_shared<bots::BotBrain>(bots::sharedNavGraph(arena, sim::HandlingDef{}), request)};
 }
 
-// A Simulation on provingGroundsWorld() (tests/sim/SimHarness.hpp), stepped with Simulation::advance, with each seat's
-// driver called in MatchServer's order: when the run starts, ticks 0-11 from the start state; then, before tick S,
-// S + 12 from the state at S. A seat without a driver gets neutral input. The drivers' inputs run as given: the server
-// would canonicalise them (net::canonicalInput), which leaves a legal bot's inputs unchanged. Not copyable; one thread.
+// A Simulation on provingGroundsWorld() (tests/sim/SimHarness.hpp), or on its own PhysicsWorld of another arena,
+// stepped with Simulation::advance, with each seat's driver called in MatchServer's order: when the run starts, ticks
+// 0-11 from the start state; then, before tick S, S + 12 from the state at S. A seat without a driver gets neutral
+// input. The drivers' inputs run as given: the server would canonicalise them (net::canonicalInput), which leaves a
+// legal bot's inputs unchanged. Not copyable; one thread.
 class BotRig {
   public:
     explicit BotRig(sim::MatchRules rules = botCombatRules(), uint64_t matchSeed = 1)
         : sim_(provingGroundsWorld(), sim::HandlingDef{}, matchSeed, rules)
+    {
+    }
+    // On another arena: the Simulation builds that arena's PhysicsWorld on this thread.
+    explicit BotRig(const sim::ArenaDef& arena, sim::MatchRules rules = botCombatRules(), uint64_t matchSeed = 1)
+        : sim_(arena, sim::HandlingDef{}, matchSeed, rules)
     {
     }
 

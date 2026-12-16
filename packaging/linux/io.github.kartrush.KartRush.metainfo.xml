@@ -40,6 +40,11 @@ SPDX-License-Identifier: CC0-1.0
     <binary>kartrush-server</binary>
   </provides>
   <releases>
+    <release version="0.6.0" date="2026-12-16">
+      <description>
+        <p>Online play: host a match, join one by address or from the LAN, or run the dedicated server.</p>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-14">
       <description>
         <p>Bots: the 7 other karts drive, fetch weapons and fight back, at three difficulty levels.</p>

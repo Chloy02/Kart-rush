@@ -4,6 +4,8 @@
 
 #include "bots/BotFactory.hpp"
 #include "core/FpEnv.hpp"
+#include "net/model/ArenaIds.hpp"
+#include "net/model/OnlineRules.hpp"
 #include "net/server/MatchServer.hpp"
 #include "net/server/MatchServerThread.hpp"
 #include "sim/match/MatchRules.hpp"
@@ -105,13 +107,21 @@ LocalMatchConfig matchConfigFrom(const LaunchOptions& o, uint64_t matchNumber)
 }
 
 LocalMatch::LocalMatch(LocalMatchConfig cfg)
-    : cfg_(cfg), clock_(cfg.virtualTime ? static_cast<const net::Clock&>(manualClock_) : steadyClock_), hub_(clock_),
-      serverEnd_(hub_.listen()), clientEnd_(hub_.connect())
+    : cfg_(cfg), clock_(cfg.online != nullptr ? *cfg.onlineClock
+                        : cfg.virtualTime     ? static_cast<const net::Clock&>(manualClock_)
+                                              : steadyClock_),
+      hub_(clock_), serverEnd_(cfg.online != nullptr ? nullptr : hub_.listen()),
+      clientEnd_(cfg.online != nullptr ? nullptr : hub_.connect())
 {
     cfg_.karts = std::clamp(cfg_.karts, 1, sim::kMaxKarts);
     // This thread runs netcode: the client always, and the server too in virtual time (ADR-002 rule 4).
     const core::ScopedSimFpState fpState;
-    if (cfg_.virtualTime) {
+    net::ClientConfig clientConfig;
+    if (cfg_.online != nullptr) { // the room's server is elsewhere (M5 D21)
+        // StartMatch's decoder takes only ids in ArenaIds, so the arena is there.
+        clientConfig.arena = net::arenaForId(cfg_.start.arenaId).value();
+        clientConfig.arenaId = cfg_.start.arenaId;
+    } else if (cfg_.virtualTime) {
         server_ = std::make_unique<net::MatchServer>(serverConfig(cfg_), *serverEnd_, clock_);
         addOpponents(*server_, cfg_);
     } else {
@@ -119,13 +129,13 @@ LocalMatch::LocalMatch(LocalMatchConfig cfg)
         addOpponents(*serverThread_, cfg_); // the thread moves the bots' brains onto itself at start()
         serverThread_->start();
     }
-    // Built here, on the thread that pumps it (M1's contract notes). It takes seat 0, the lowest free one. With
-    // autodrive its driver is made on the first call, as MatchHarness's scriptedLocalInput does: empty here, so that a
-    // copy of the std::function never copies one that has run (a copy forks the LCG).
-    net::ClientConfig clientConfig;
-    clientConfig.rules = rulesFor(cfg_);
+    clientConfig.rules = cfg_.online != nullptr ? net::onlineRules(cfg_.start) : rulesFor(cfg_); // review I1
+    // Built here, on the thread that pumps it (M1's contract notes). In practice it takes seat 0, the lowest free one;
+    // online the seat the room reserved. With autodrive its driver is made on the first call, as MatchHarness's
+    // scriptedLocalInput does: empty here, so that a copy of the std::function never copies one that has run (a copy
+    // forks the LCG).
     client_ = std::make_unique<net::PredictedClient>(
-        std::move(clientConfig), *clientEnd_, clock_,
+        std::move(clientConfig), cfg_.online != nullptr ? *cfg_.online : *clientEnd_, clock_,
         [this, driver = std::optional<sim::ScriptedDriver>{}](const sim::WorldState& w, uint8_t seat,
                                                               sim::Tick tick) mutable {
             assert(core::simFpStateActive()); // pump() holds the simulation's floating-point state
@@ -155,7 +165,7 @@ void LocalMatch::pump()
 {
     // The netcode's arithmetic in the simulation's state, and the caller's (raylib's, the driver's) back after it.
     const core::ScopedSimFpState fpState;
-    if (cfg_.virtualTime) {
+    if (server_ != nullptr) { // virtual time
         ++frames_;
         // Frame k is at k x 1,000,000 / 60 us, computed whole each time, so the steps of 16,666 and 16,667 never drift.
         manualClock_.advanceUs(frames_ * kUsPerSecond / sim::kTickHz - manualClock_.nowUs());
@@ -183,7 +193,10 @@ int64_t LocalMatch::nowUs() const
 
 uint64_t LocalMatch::serverOwnerThreadViolations() const
 {
-    return serverThread_ != nullptr ? serverThread_->ownerThreadViolations() : server_->ownerThreadViolations();
+    if (serverThread_ != nullptr) {
+        return serverThread_->ownerThreadViolations();
+    }
+    return server_ != nullptr ? server_->ownerThreadViolations() : 0;
 }
 
 uint64_t LocalMatch::clientOwnerThreadViolations() const

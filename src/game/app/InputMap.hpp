@@ -16,6 +16,8 @@
 
 namespace kr::game {
 
+struct Bindings; // game/save/Settings.hpp
+
 enum class Key : uint8_t {
     W,
     A,
@@ -57,6 +59,10 @@ enum class Action : uint8_t { Pause, Quit, Fullscreen, Screenshot, Count };
 // pad's left stick x. Each sum is clamped to [-1, 1], then round(127 x). Fire: Space, or the pad's A or RB. The pad's
 // fields count only while padConnected.
 [[nodiscard]] sim::InputCmd mapDrive(const DeviceState& d);
+// M6 D20: the same, with the keyboard's throttle, brake, steering and fire on `bindings`' keys; the pad as above.
+// mapDrive(d) is this with defaultBindings(), unchanged. Task 18 defines it, and has DeviceState carry the bound keys'
+// states.
+[[nodiscard]] sim::InputCmd mapDrive(const DeviceState& d, const Bindings& bindings);
 // Pause: Esc, P, or the pad's Start. Quit: Q. Fullscreen: F11, or either Alt with Enter. Screenshot: F12.
 [[nodiscard]] bool actionHeld(const DeviceState& d, Action a);
 

@@ -154,7 +154,7 @@ Deferred to v1.1: a multi-level fort with a moat.
 | **M2 First playable** (done 2026-11-26) | Window, arena and kart rendering, camera, input, minimal HUD; practice through the local server thread + loopback | **You drive around Proving Grounds;** R1's frame budget holds on your laptop (R1 passed on 2026-12-14: median p95 4.39 ms per frame and 3.75 ms on the GPU under XWayland; the exit check measured ⟨M2 exit⟩) |
 | **M3 Combat** (built 2026-12-08) | `sim-match`: HP, loot boxes, Stinger, Tri-Rockets, Pocket Mines, Spike Ring; respawn, scoring, 3-min FFA; event ledger; full HUD; particles; first sound effects | A full match against idle karts; event and confirmation tests (the exit check: ⟨M3 exit⟩) |
 | **M4 Bots** (built 2026-12-14) | Navmesh, driving, combat, difficulty levels | **A full 3-minute FFA against 7 bots;** soak metrics within budget (the exit check: ⟨M4 exit⟩) |
-| **M5 Online** | ENet transport, lobby, LAN discovery, `kartrush-server`, netem gate | Linux host + Wine client + dedicated server play together; netem budgets pass |
+| **M5 Online** (built 2026-12-15) | ENet transport, lobby, LAN discovery, `kartrush-server`, netem gate | **Linux host + Wine client + dedicated server play together** (`test-online.sh`, and the owner's exit check: replaced by one combined hands-on check after M6, by the owner's decision (2026-12-16)); netem budgets pass (`net/NetemGateRealtimeTest`: on 2026-12-16 at load 1.7–3.2: case 150 down 119.8 / up 34.1 kbps, 0 visible jumps, 16 server wrecks shown 128 times on 8 clients with 0 false, show delay p95 13 ticks, delivery 0.970, replay p95 14; case 250 down 123.5 / up 35.2 kbps, 0 false wrecks, 0 resyncs, replay p95 19 (reported); test-online.sh: Linux, Wine and host digests all equal, 0 resyncs, room owner-thread violations 0) |
 | **M6 Content and polish** | Boomer, Frost Blaster, Overdrive, Sentry; Lava Isle, Sky Docks; full audio and music; menus, garage, progression and save; settings | All v1 content playable; save tests |
 | **M7 Release** | Packages, licence manifest, every gate, real-GPU render benchmark, manual real-Windows check, release notes | §9 passes, giving **v1.0** |
 
@@ -172,21 +172,25 @@ From ADR-001 to ADR-006:
 
 Every dependency is vendored in `third_party/`, listed in its manifest, and built offline.
 
-## 6. Commands (they exist from M0, and M2 added the game's options)
+## 6. Commands (they exist from M0; M2 added the game's options, and M5 online play)
 
 ```sh
 ./run.sh                                   # build (RelWithDebInfo) and play; bootstraps pinned cmake/ninja
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
-./scripts/check-all.sh                     # pre-merge gate: tests, maths/include checks, shaders,
-                                           # Linux + MinGW container builds, Wine tests, server and netem tests
+./scripts/check-all.sh                     # pre-merge gate: tests (the netem gate among them), maths/include checks, shaders,
+                                           # Linux + MinGW container builds, Wine tests, online play (test-online.sh)
 ./scripts/build-all.sh                     # AppImage, .deb, tarball, Windows zip, SHA256SUMS
 ./build/dev/bin/kartrush --handling-test   # handling numbers as JSON
 ./build/dev/bin/kartrush --sim-match --combat --bots 8 --bot-skill normal --seconds 180   # headless bot soak (easy, normal or hard), JSON stats
 ./build/dev/bin/kartrush --script FILE --telemetry FILE       # automated play-tests (HillRush style)
 ./scripts/test-offscreen.sh                # the game under a private Xvfb: smoke runs and goldens (never on your display)
 ./build/dev/bin/kartrush --fullscreen --no-vsync --autodrive --seconds 25 --render-scale S --frame-report FILE   # the frame budget
-./build/dev/bin/kartrush-server --port 47831 --arenas lava-isle,sky-docks --bots fill
+./build/dev/bin/kartrush-server --port 47831 --arenas lava-isle,sky-docks --bots fill   # the dedicated server; --lan for discovery
+./run.sh --host                            # host a match from the game (UDP 47831; LAN discovery on UDP 47830)
+./run.sh --join [ADDRESS[:PORT]]           # join by address, or with none pick a match on the LAN
+./build/dev/bin/kartrush --net-client ADDRESS[:PORT]   # headless bot client: one match, JSON report (--host: host in-process)
+./scripts/test-online.sh                   # Linux server + Linux and Wine clients, then Linux host + Wine client, no network
 ```
 
 **The game's options** (M2 to M4; `--help` has the exact text):
@@ -196,6 +200,10 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 - `--gl-debug`: log the OpenGL driver's debug messages;
 - `--seconds N`, `--autodrive` and `--frame-report FILE`: the frame-budget run;
 - `--frames N`, `--fixed-step`, `--script FILE`, `--telemetry FILE` and `--screenshot-dir DIR`: play-tests.
+
+**Online** (M5; `--help` has the exact text):
+- the game: `--host`, `--join [ADDRESS[:PORT]]`, `--name NAME` (at most 16), `--port N` (default 47831; 0 hosts on any free port), `--password P` (at most 32) and `--bind ADDR` (default 0.0.0.0). In the lobby R readies, and the host's 1 to 5 change the arena, the length, bots on or off, their level and the most players;
+- the server: `kartrush-server [--port N] [--bind ADDR] [--arenas a,b] [--max-players N] [--bots fill|N|off] [--bot-skill L] [--password P] [--match-seconds N] [--countdown N] [--name NAME] [--lan] [--discovery-port N] [--seed N] [--once] [--report FILE]`. It exits 0 after a clean stop, 2 for a usage error, 3 when it cannot bind, and 1 when the report cannot be written. LAN discovery is off unless `--lan`.
 
 ## 7. Project structure
 
@@ -267,7 +275,7 @@ void stepKarts(World& world, std::span<KartState> karts, std::span<const InputCm
 | Rollback | Save → N ticks → restore → N ticks, with quantisation, equals continuing on | `ctest` |
 | Net integration | Server + predicted clients over loopback with injected latency and loss (M1); real ENet sessions (M5) | `ctest` |
 | Soak | Headless bot matches on every arena: stuck time, deaths by environment, kills per minute | `check-all.sh` |
-| Network-condition | netem in Docker, 150 ± 20 ms with 2% loss, and 250 ms | `test-netem.sh` |
+| Network-condition | Real ENet sessions through a user-space impairment relay on 127.0.0.1 (M5, D16: it replaced netem in Docker, which needs root): 8 bot clients at 150 ± 20 ms with 2% loss, and at 250 ms | `ctest` (`net/NetemGateRealtimeTest`, real time) |
 | Visual / play-test | Scripted sessions under Xvfb, with goldens (M2) and screenshots reviewed | `test-offscreen.sh` (a `check-all.sh` step), `test-online.sh`, automation |
 | Performance | Sim benchmark (quiet machine) and render benchmark (real Iris Xe, run with you) | Dev laptop |
 | Packages | 7-distro install/run; Wine; dedicated server in a minimal container | Containers |

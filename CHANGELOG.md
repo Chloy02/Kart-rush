@@ -10,8 +10,48 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-16
+
+Milestone M5, online play.
+
 ### Added
 
+- **Online play over ENet,** on a LAN, friend-hosted or on a dedicated server. The server is authoritative and every client predicts the whole match and rolls back, as practice already did, so a hit or a wreck agrees for everyone.
+  - **`kartrush --host`:** host a match from the game, on UDP 47831. You play on the host's own server with no lag, and the others join over the network.
+  - **`kartrush --join ADDRESS[:PORT]`:** join a match by address. `--join` with no address lists the matches on the LAN.
+  - `--name NAME` (at most 16 characters), `--password P` (at most 32), `--port N` (default 47831; 0 hosts on any free port) and `--bind ADDR` (the address to host on, default 0.0.0.0).
+  - A player who leaves mid-match leaves an idle kart. A player who arrives during a match waits in the lobby for the next one.
+- **The lobby:** the 8 seats, with each player's name (sanitised by the server) and ready flag, and the bots.
+  - **R** readies you. The host changes the settings with **1** (the arena), **2** (the length: 120, 180 or 300 s), **3** (bots on or off), **4** (the bots' level) and **5** (the most players).
+  - The countdown starts when the first player readies: 3 s for a game host, 10 s on the dedicated server. It ends at once when every player present is ready, and stops when nobody is.
+  - Bots fill the empty seats. A joiner who has not reached the match 5 s after the start is replaced by a bot, so a match always starts.
+  - 13 s after the match's end (the winner, then the results) everyone is back in the lobby.
+- **LAN discovery** on UDP 47830: a game host answers it, and `--join` with no address asks every second and lists each match with its name, players, arena and whether it needs a password. A reply (41 B) is never larger than the probe it answers (64 B), and a server sends at most 32 replies a second, so it can't be used to amplify an attack.
+- **`kartrush-server`, the dedicated server:** a room with no host, which runs until Ctrl+C or SIGTERM.
+  - `kartrush-server [--port N] [--bind ADDR] [--arenas a,b] [--max-players N] [--bots fill|N|off] [--bot-skill L] [--password P] [--match-seconds N] [--countdown N] [--name NAME] [--lan] [--discovery-port N] [--seed N] [--once] [--report FILE]`.
+  - It answers LAN discovery only with `--lan`. It rotates its `--arenas`, one per match.
+  - It logs to standard error, from `kartrush-server: listening on ADDRESS:PORT` on. It never logs a password.
+  - Exit status: 0 after a clean stop, 2 for a usage error, 3 when the port cannot be bound, and 1 when the `--report` file cannot be written.
+- **`kartrush --net-client ADDRESS[:PORT]`** (or `--net-client --host`): a headless bot client that joins a room, plays one match with a bot driving, and prints a JSON report, with digests of its confirmed events and standings. It opens no window.
+- **Protocol 3:**
+  - six lobby messages (`Join`, `LobbyState`, `Ready`, `Settings`, `StartMatch` and `ReturnToLobby`), and three new reasons to refuse a player (a bad password, a full lobby, and a kick);
+  - Welcome carries the match's arena, combat switch and length, and the client refuses a server whose match differs from the one the lobby announced;
+  - `Join`'s first 11 bytes and `Reject` never change again, so a client of another version is always told why it was refused.
+- **Safety at the network boundary:**
+  - decoders accept no value out of range;
+  - only the host changes the settings, and only in the lobby;
+  - a server compares passwords in constant time;
+  - each player's packets are limited to 120 a second (bursts of 60); a packet over 1,360 B or on an unknown channel is dropped;
+  - a connection that has not joined within 5 s, or that sends 100 malformed packets, is dropped;
+  - a fuzz test feeds 20,000 mutated packets to every receive path.
+- **The wreck hold:** a predicted wreck is shown once it is certain (every kart's input up to it is known) or the server confirms it. Until then the kart is held where it was when the wreck happened, and a wreck that does not hold is dropped unseen. In M3's combat gate (150 ± 20 ms with 2% loss) 11 of 75 shown wrecks were undone (14.7%); with the hold, none is.
+- **Orientation smoothing:** a correction to a kart's rotation now blends away at the rate a position correction does (a tenth of what is left each tick). One over 60° snaps, and one under 1° is ignored.
+- **The netem gate** (`net/NetemGateRealtimeTest`): 8 bot clients play over real ENet, each through a relay on 127.0.0.1 that delays, jitters and drops their datagrams. It needs no root and no container.
+  - At 150 ± 20 ms with 2% loss (a 45 s match), it gates the bandwidth budgets, at most 1 visible correction per 10 s, at most 1% shown false wrecks with at least 10 wrecks, a wreck shown within 30 ticks (p95), and at least 95% of snapshots delivered.
+  - At 250 ms (a 20 s match), every client stays synced and the match completes, with the confirmed events and standings agreeing and the bandwidth within budget.
+- **The online gate, `scripts/test-online.sh`:** inside the Wine container, with no network, a Linux `kartrush-server` plays a match with a Linux and a Windows client, then a Linux game host with a Windows client. Every client must finish synced, with no resync, and with the same events and standings digests as its server. `check-all.sh`'s `windows` step runs it after `test-windows.sh`; `--linux-only` and `--linux-bin DIR` run the Linux half alone.
+- **The host smoke** in `scripts/test-offscreen.sh` (not with `--quick`): the game hosts on 127.0.0.1, readies, plays a 20 s match and comes back to the lobby.
+- **Rule P11:** tests talk to localhost only. The test binary refuses to bind, connect or send outside 127.0.0.0/8, or to broadcast; every test port is an ephemeral one; and cross-process runs happen in a container with no network.
 - **Release packages:** besides the portable tarball and the Windows zip, every release now has an AppImage, a `.deb` (Debian 10+, Ubuntu 20.04+), an `.rpm` (Fedora, RHEL/AlmaLinux/Rocky 8+) and a Flatpak bundle (runtime `org.freedesktop.Platform` 25.08 from Flathub). `scripts/build-release.sh` makes them all, and `SHA256SUMS`, from the binaries it has built and tested.
 - **The tarball installs:** `install.sh` puts the game in `~/.local/bin` with a menu entry and icons, for one user and without root, and `uninstall.sh` removes it.
 - **Desktop integration:** the app id `io.github.kartrush.KartRush`, a menu entry, AppStream metainfo with an OARS content rating, and an original app icon (an SVG with its PNG sizes, made by `scripts/make-icons.sh`).
@@ -21,6 +61,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Protocol 3:** 0.6 and 0.5 don't play together. A 0.5 client is refused with a version mismatch.
+- **`kartrush-server` is the dedicated server,** no longer a stub.
+- **A false wreck now means a wreck you saw undone.** The budget is unchanged (at most 1% of shown wrecks); the wrecks the hold dropped unseen are reported as `tentative_wrecks_dropped`.
+- **At most 1 visible correction per 10 s is gated** from now on, in the netem gate; earlier gates reported it.
+- **`check-all.sh`'s `windows` step** also runs `test-online.sh`, so it needs the `linux` step's binaries.
+- **ENet's link proof is gone:** `net/EnetTransportTest` exercises the real transport instead.
 - **CI uses the current GitHub Actions** (`actions/checkout@v7`, `upload-artifact@v7`, `download-artifact@v8`, `cache@v6`), which run on Node 24.
 
 ## [0.5.0] - 2026-12-14

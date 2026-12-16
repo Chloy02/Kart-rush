@@ -260,6 +260,22 @@ TEST_CASE("userDataDir without an argument uses the environment")
     CHECK(userDataDir() == fs::path("/x/data/kartrush"));
 }
 
+// No real directory is touched (rule P12): the variables name places that need not exist, and nothing is written.
+TEST_CASE("userConfigDir without an argument uses the environment")
+{
+    SUBCASE("XDG_CONFIG_HOME when it is usable")
+    {
+        const ScopedEnv config("XDG_CONFIG_HOME", "/x/config");
+        CHECK(userConfigDir() == fs::path("/x/config/kartrush"));
+    }
+    SUBCASE("else HOME/.config")
+    {
+        const ScopedEnv config("XDG_CONFIG_HOME", nullptr);
+        const ScopedEnv home("HOME", "/home/u");
+        CHECK(userConfigDir() == fs::path("/home/u/.config/kartrush"));
+    }
+}
+
 #endif // !_WIN32
 
 #ifdef _WIN32
@@ -280,6 +296,11 @@ TEST_CASE("userDataDir is the KartRush folder in the roaming application data")
     } else {
         MESSAGE("APPDATA is not set in this session, so the known folder was not compared with it");
     }
+}
+
+TEST_CASE("userConfigDir is the data folder: Windows keeps settings beside the saves")
+{
+    CHECK(kr::core::userConfigDir() == kr::core::userDataDir());
 }
 
 #endif // _WIN32
@@ -410,6 +431,28 @@ TEST_CASE("writeFileAtomically returns false, and throws nothing, when it cannot
         CHECK_FALSE(writeFileAtomically(fs::path(), "x"));
         CHECK_FALSE(writeFileAtomically(dir.root() / "folder" / "", "x"));
         CHECK(entryCount(dir.root()) == 0);
+    }
+}
+TEST_CASE("writeFileAtomically gives the reason for a failure when asked")
+{
+    const TempDir dir;
+    std::string why;
+
+    SUBCASE("the directory does not exist")
+    {
+        CHECK_FALSE(writeFileAtomically(dir.root() / "missing" / "save.dat", "x", &why));
+        CHECK_FALSE(why.empty());
+        CHECK(entryCount(dir.root()) == 0);
+    }
+    SUBCASE("there is no file name")
+    {
+        CHECK_FALSE(writeFileAtomically(fs::path(), "x", &why));
+        CHECK_FALSE(why.empty());
+    }
+    SUBCASE("a success writes the file, and a null reason is allowed")
+    {
+        REQUIRE(writeFileAtomically(dir.root() / "save.dat", "ok", nullptr));
+        CHECK(readAll(dir.root() / "save.dat") == "ok");
     }
 }
 } // TEST_SUITE("core/paths")

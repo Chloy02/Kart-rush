@@ -67,6 +67,20 @@ void destroyStreamBuffer(StreamBuffer& buffer); // idempotent
 // cull and blend state. It leaves no program, VAO or buffer bound.
 void drawStream(const StreamBuffer& buffer, const void* vertices, int count, unsigned program);
 
+// The instanced path (ADR-001 component 4, M6 D9): per-instance data in a static buffer, uploaded once and kept, its
+// attributes added with divisor 1 to an existing vertex array (a raylib mesh's, whose locations 0 to 5 it leaves
+// alone).
+struct InstanceBuffer {
+    unsigned vbo = 0;
+    int count = 0;
+};
+void createInstanceBuffer(InstanceBuffer& out, unsigned vao, const void* instances, int stride, int count,
+                          std::span<const VertexAttrib> attribs);
+void destroyInstanceBuffer(InstanceBuffer& buffer); // idempotent; the vertex array is its mesh's to delete
+// One draw of `indexCount` 16-bit indices from the vertex array's own index buffer, once per instance, with `program`,
+// under the current depth, cull and blend state. It leaves no program or vertex array bound.
+void drawInstanced(unsigned vao, int indexCount, const InstanceBuffer& instances, unsigned program);
+
 // GPU timestamps (ARB_timer_query, core in 3.3): `marks` per frame, in a ring of kRing frames. A frame is read back
 // kRing frames later, and only if the GPU has finished it by then, so the CPU never waits for the GPU.
 class GpuTimer {

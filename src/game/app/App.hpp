@@ -10,6 +10,8 @@
 #include "game/app/LaunchOptions.hpp"
 #include "game/app/SystemInfo.hpp"
 #include "game/render/Renderer.hpp"
+#include "game/save/Profile.hpp"
+#include "game/save/Settings.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -61,6 +63,18 @@ class App {
     // by rule P9 (platform::audioRefusal), or no audio device.
     [[nodiscard]] SfxBank* sfx() { return sfx_.get(); }
 
+    // M6 D24: `next` replaces the current screen once this frame is over; the current one goes without its finish().
+    void setScreen(std::unique_ptr<Screen> next);
+    // M6 D20 and D21: the player's settings and profile. Task 18 loads both at start-up; until then the defaults.
+    [[nodiscard]] Settings& settings() { return settings_; }
+    [[nodiscard]] Profile& profile() { return profile_; }
+    // profile() into profile.sav, unless the file loaded was from a newer version (LoadResult::writable). Inside App,
+    // the free function of that name is game::saveProfile. Task 18 writes it; until then it writes nothing.
+    void saveProfile();
+    // settings() to the window, the renderer, the mixer's buses and the key bindings. Task 18 writes it; until then a
+    // no-op.
+    void applySettings();
+
   private:
     bool openWindow(); // false: no OpenGL 3.3 window
     void frameStep();
@@ -75,7 +89,7 @@ class App {
     Input input_;
     Renderer renderer_;
     std::unique_ptr<Automation> automation_;
-    std::unique_ptr<Screen> screen_;
+    std::unique_ptr<Screen> screen_, nextScreen_;
     std::unique_ptr<SfxBank> sfx_;
     std::string pendingScreenshot_;
     std::string failure_;
@@ -83,6 +97,8 @@ class App {
     int64_t glErrors_ = 0;
     float frameSeconds_ = 1.0f / 60.0f;
     bool quit_ = false;
+    Settings settings_;
+    Profile profile_;
 
     // The windowed geometry to go back to, and the settling that GNOME needs (syncWindowSize).
     bool fullscreen_ = false, fullscreenFailed_ = false; // --fullscreen that found no video mode

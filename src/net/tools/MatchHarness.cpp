@@ -10,6 +10,10 @@
 #include "net/server/EventOutbox.hpp"
 #include "net/server/MatchServer.hpp"
 #include "net/server/MatchServerThread.hpp"
+#include "net/tools/NetemRelay.hpp"
+#include "net/transport/EnetTransport.hpp"
+#include "net/transport/UdpSocket.hpp"
+#include "sim/Events.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/KartState.hpp"
 #include "sim/tools/ScriptedDriver.hpp"
@@ -56,6 +60,20 @@ constexpr int kMaxSeats = sim::kMaxKarts;
     };
 }
 
+// D17: a bot client's input source. The bot is made at the first call, as only then is the seat known, from `request`
+// with that seat; copies of the std::function share it (BotDriver holds its brain by shared_ptr).
+[[nodiscard]] LocalInputSource botLocalInput(sim::BotFactory bots, sim::BotRequest request)
+{
+    return [bots = std::move(bots), request, driver = sim::SeatDriver{}](const sim::WorldState& predicted, uint8_t seat,
+                                                                         sim::Tick tick) mutable {
+        if (!driver) {
+            request.seat = seat;
+            driver = bots(request);
+        }
+        return driver(predicted, seat, tick);
+    };
+}
+
 // A server-side seat: a fresh driver of its own, per seat and per run. The match is on the open-site grid, which the
 // driver's site has to agree with.
 [[nodiscard]] SeatBrain scriptedBrain(uint8_t seat, uint16_t firePressEveryTicks)
@@ -67,6 +85,7 @@ constexpr int kMaxSeats = sim::kMaxKarts;
 
 // What one client of the run collects. Held by pointer: the logs' callbacks keep its address.
 struct ClientRun {
+    std::unique_ptr<NetemRelay> relay; // ENet runs only: the client's way to the server (D16)
     std::unique_ptr<Transport> end;
     std::unique_ptr<PredictedClient> client;
     LinkConditions up, down;
@@ -106,6 +125,7 @@ struct ClientRun {
         replayCount = 0;
     }
     WreckTally wrecks;
+    std::vector<float> showDelays; // D17: per KartWrecked Play, predictedTick() - its tick at that pump
 
     // The next pump clears the previous one's ledger actions, so they are read after every pump.
     void harvestConfirmed()
@@ -115,7 +135,30 @@ struct ClientRun {
             if (action.kind == LedgerActionKind::Confirm) {
                 audit.confirmed.push_back(action.event);
             }
+            if (action.kind == LedgerActionKind::Play && action.event.kind == sim::EventKind::KartWrecked) {
+                showDelays.push_back(static_cast<float>(int64_t{client->predictedTick()} - int64_t{action.event.tick}));
+            }
         }
+    }
+
+    // What the link carried so far: the relay's datagrams in an ENet run, the hub link's packets otherwise.
+    struct Carried {
+        uint64_t upWire = 0, downWire = 0, upPackets = 0, downPackets = 0, lost = 0, oversize = 0;
+    };
+    [[nodiscard]] Carried carried(const LoopbackHub& hub) const
+    {
+        if (relay) {
+            const NetemRelay::DirectionStats u = relay->up();
+            const NetemRelay::DirectionStats d = relay->down();
+            return {u.wireBytes(), d.wireBytes(), u.datagrams, d.datagrams, u.lost + d.lost, 0};
+        }
+        const LinkPairStats s = hub.stats(serverPeer);
+        return {s.up.wireBytes(),
+                s.down.wireBytes(),
+                s.up.packetsSent,
+                s.down.packetsSent,
+                0,
+                s.up.oversizeRejected + s.down.oversizeRejected};
     }
 };
 
@@ -135,9 +178,10 @@ struct ServerFigures {
     const bool fireOk = o.firePressEveryTicks != 1;
     const bool secondsOk = o.seconds > 0 && o.seconds <= 86'400;
     // A combat run reads the server's world for its standings, which a real-time server keeps on its own thread, and
-    // a bot run its stuck runs; bots need their factory.
-    const bool modeOk = !(o.rules.combat && o.realtime) && !(o.botLevel && o.realtime);
-    const bool botsOk = !o.botLevel || static_cast<bool>(o.bots);
+    // a bot run its stuck runs; an ENet run pumps its server on this thread; bots need their factory.
+    const bool modeOk =
+        !(o.rules.combat && o.realtime) && !(o.botLevel && o.realtime) && !(o.network == Network::Enet && o.realtime);
+    const bool botsOk = !(o.botLevel || o.clientBots) || static_cast<bool>(o.bots);
     return seatsOk && fireOk && secondsOk && modeOk && botsOk;
 }
 
@@ -172,7 +216,26 @@ class MatchRig {
   public:
     MatchRig(const MatchRunOptions& o, const Clock& clock) : o_(o), clock_(clock), hub_(clock)
     {
-        serverEnd_ = hub_.listen();
+        NetAddress server;
+        if (o.network == Network::Enet) {
+            std::unique_ptr<EnetTransport> enet = EnetTransport::listen(loopbackAddress(0));
+            if (!enet) {
+                KR_LOG_ERROR("match harness: no ENet server on 127.0.0.1");
+                return;
+            }
+            server = loopbackAddress(enet->localPort());
+            serverEnd_ = std::move(enet);
+        } else {
+            serverEnd_ = hub_.listen();
+        }
+        const sim::BotRequest botRequest{.arena = &arena_,
+                                         .rules = o.rules,
+                                         .matchSeed = o.seed,
+                                         .botMask = 0xFF,
+                                         .level = o.clientBots.value_or(sim::BotLevel::Normal)};
+        if (o.clientBots) {
+            static_cast<void>(o.bots(botRequest)); // D17: the arena's graph is built here, before the clock runs
+        }
         for (int i = 0; i < o.clients; ++i) {
             auto c = std::make_unique<ClientRun>();
             // Every link has its own random stream: one seed for two links loses the same packets on both (finding 24).
@@ -180,21 +243,36 @@ class MatchRig {
             c->up.seed = o.seed * 1000 + 2 * static_cast<uint64_t>(i);
             c->down = o.down;
             c->down.seed = o.seed * 1000 + 2 * static_cast<uint64_t>(i) + 1;
-            c->end = hub_.connect(c->up, c->down);
-            c->serverPeer = static_cast<PeerId>(i + 1);
+            if (o.network == Network::Enet) {
+                c->relay = NetemRelay::open(server, c->up, c->down);
+                c->end = c->relay ? EnetTransport::connect(c->relay->front()) : nullptr;
+                if (!c->end) {
+                    KR_LOG_ERROR("match harness: no relay or ENet client for client %d", i);
+                    clients_.clear();
+                    return;
+                }
+            } else {
+                c->end = hub_.connect(c->up, c->down);
+                c->serverPeer = static_cast<PeerId>(i + 1);
+            }
             ClientConfig clientConfig;
             clientConfig.rules = o.rules;
             c->client = std::make_unique<PredictedClient>(clientConfig, *c->end, clock,
-                                                          scriptedLocalInput(o.firePressEveryTicks));
+                                                          o.clientBots ? botLocalInput(o.bots, botRequest)
+                                                                       : scriptedLocalInput(o.firePressEveryTicks));
             ClientRun* run = c.get();
             run->client->setTickLog([run](const TickLogEntry& entry) { run->noteTick(entry); });
             run->client->setReconcileLog([run](const ReconcileRecord& r) { run->audit.reconciles.push_back(r); });
             clients_.push_back(std::move(c));
         }
+        ready_ = true;
     }
 
     MatchRig(const MatchRig&) = delete;
     MatchRig& operator=(const MatchRig&) = delete;
+
+    // Every endpoint was made: false only when an ENet run's sockets could not be opened.
+    [[nodiscard]] bool ready() const { return ready_; }
 
     [[nodiscard]] Transport& serverEnd() { return *serverEnd_; }
 
@@ -250,19 +328,37 @@ class MatchRig {
         }
     }
 
-    // Each client once, then every link's counters at the same reading.
+    // ENet runs: every relay, so that what fell due goes out, and what the server just sent is stamped with its time
+    // of sending rather than its client's turn in the loop.
+    void pumpRelays()
+    {
+        for (auto& c : clients_) {
+            if (c->relay) {
+                c->relay->pump(clock_.nowUs());
+            }
+        }
+    }
+
+    // Each client once, then every link's counters at the same reading. A relay is pumped either side of its client, so
+    // that what the server and the client sent goes on its way now.
     void pumpClients()
     {
         for (auto& c : clients_) {
             ++c->pumps;
+            if (c->relay) {
+                c->relay->pump(clock_.nowUs());
+            }
             c->client->pump();
+            if (c->relay) {
+                c->relay->pump(clock_.nowUs());
+            }
             c->harvestConfirmed();
         }
         const int64_t now = clock_.nowUs();
         for (auto& c : clients_) {
-            const LinkPairStats s = hub_.stats(c->serverPeer);
-            c->upMeter.sample(now, s.up.wireBytes());
-            c->downMeter.sample(now, s.down.wireBytes());
+            const ClientRun::Carried link = c->carried(hub_);
+            c->upMeter.sample(now, link.upWire);
+            c->downMeter.sample(now, link.downWire);
         }
     }
 
@@ -301,8 +397,12 @@ class MatchRig {
 
         std::vector<float> correctionMeters;
         std::vector<float> replayLengths;
+        std::vector<float> showDelays;
         std::vector<MatchClientDetail> details;
         uint32_t mostJumps = 0;
+        r.network = o_.network;
+        r.snapshotDelivery = clients_.empty() ? 0.0 : 1.0; // the worst client's, below
+        uint64_t relayLost = 0, relayDatagrams = 0;
         for (auto& c : clients_) {
             c->flushReplay();
             const PredictedClient& client = *c->client;
@@ -324,9 +424,11 @@ class MatchRig {
 
             // The link's own count: a client whose peer id was read wrong sees stats(0) or another's, so a direction
             // that carried nothing is a failure of the measurement, not a quiet client.
-            const LinkPairStats link = hub_.stats(c->serverPeer);
-            r.oversizePackets += static_cast<uint32_t>(link.up.oversizeRejected + link.down.oversizeRejected);
-            r.silentLinkDirections += (link.up.packetsSent == 0 ? 1u : 0u) + (link.down.packetsSent == 0 ? 1u : 0u);
+            const ClientRun::Carried link = c->carried(hub_);
+            r.oversizePackets += static_cast<uint32_t>(link.oversize);
+            r.silentLinkDirections += (link.upPackets == 0 ? 1u : 0u) + (link.downPackets == 0 ? 1u : 0u);
+            relayLost += link.lost;
+            relayDatagrams += c->relay ? link.upPackets + link.downPackets : 0;
             r.upKbpsPeak = std::max(r.upKbpsPeak, c->upMeter.peakKbps());
             r.downKbpsPeak = std::max(r.downKbpsPeak, c->downMeter.peakKbps());
 
@@ -336,8 +438,8 @@ class MatchRig {
             d.pumps = c->pumps;
             d.up = c->up;
             d.down = c->down;
-            d.upPackets = link.up.packetsSent;
-            d.downPackets = link.down.packetsSent;
+            d.upPackets = link.upPackets;
+            d.downPackets = link.downPackets;
             d.upKbpsPeak = c->upMeter.peakKbps();
             d.downKbpsPeak = c->downMeter.peakKbps();
             d.stats = stats;
@@ -351,6 +453,9 @@ class MatchRig {
             d.wrecks = c->wrecks;
             r.predictedWrecks += c->wrecks.predicted;
             r.cancelledWrecks += c->wrecks.cancelled;
+            r.shownWrecks += static_cast<uint32_t>(c->showDelays.size());
+            showDelays.insert(showDelays.end(), c->showDelays.begin(), c->showDelays.end());
+            r.tentativeWrecksDropped += stats.tentativeWrecksDropped;
             if (r.standingsAgree) {
                 // A tick at or after both states of each comparison: the server's last, or the client's prediction.
                 const sim::Tick at = std::max(serverTick, client.predicted().tick);
@@ -363,6 +468,11 @@ class MatchRig {
             if (serverSide != server.links.end()) {
                 d.serverSide = *serverSide;
             }
+            const uint32_t snapshotsSent = d.serverSide.deltaSnapshots + d.serverSide.fullSnapshots;
+            r.snapshotDelivery =
+                std::min(r.snapshotDelivery, snapshotsSent == 0 || serverSide == server.links.end()
+                                                 ? 0.0
+                                                 : static_cast<double>(stats.snapshotsApplied) / snapshotsSent);
             details.push_back(std::move(d));
 
             c->audit.seat = seat;
@@ -377,6 +487,9 @@ class MatchRig {
         r.correctionP95Meters = percentile95(correctionMeters);
         r.replayTicksP95 = percentile95(replayLengths);
         r.visibleJumpsPer10s = jumpsPer10s(mostJumps, server.ticks);
+        r.wreckShowDelayP95Ticks = percentile95(showDelays);
+        r.relayLossRate =
+            relayDatagrams == 0 ? 0.0 : static_cast<double>(relayLost) / static_cast<double>(relayDatagrams);
         if (r.combat) {
             r.combatTally = tallyCombat(audit.serverEvents);
             r.weaponsUsed = static_cast<uint32_t>(std::popcount(weaponsUsed_));
@@ -481,6 +594,9 @@ class MatchRig {
 
     const MatchRunOptions& o_;
     const Clock& clock_;
+    // MatchConfig's and ClientConfig's arena, for the bot clients' requests.
+    const sim::ArenaDef arena_ = sim::provingGrounds();
+    bool ready_ = false;
     LoopbackHub hub_;
     std::unique_ptr<Transport> serverEnd_;
     std::vector<std::unique_ptr<ClientRun>> clients_;
@@ -491,6 +607,44 @@ class MatchRig {
     std::array<StuckRun, kMaxSeats> stuckRuns_{}, loiterRuns_{};
     std::array<sim::Tick, kMaxSeats> longestStuck_{}, longestLoiter_{}; // in ticks, per seat
 };
+
+// The figures of a server this thread owns (virtual and ENet modes), its world included.
+[[nodiscard]] ServerFigures figuresOf(const MatchServer& server)
+{
+    ServerFigures figures;
+    figures.ticks = server.tick();
+    figures.links = server.linkStats();
+    figures.eventsDropped = server.eventsDroppedInStep();
+    figures.ownerThreadViolations = server.ownerThreadViolations();
+    figures.finalState = server.state();
+    return figures;
+}
+
+// On the wall clock: `pump`, then a millisecond's sleep, until the match has run `seconds` from the server's first tick
+// (`serverTick` reads it), as the server's own real-time test measures it. The world is built and the clients are
+// seated before that; a server that has not started within kRealtimeStartTimeoutUs ends the run.
+template <typename Pump, typename ServerTick>
+void pumpForMatch(const Clock& clock, double seconds, const Pump& pump, const ServerTick& serverTick)
+{
+    const int64_t waitStartUs = clock.nowUs();
+    const auto matchUs = static_cast<int64_t>(seconds * static_cast<double>(kUsPerSecond));
+    int64_t firstTickUs = -1;
+    for (;;) {
+        pump();
+        const int64_t now = clock.nowUs();
+        if (firstTickUs < 0 && serverTick() >= 1) {
+            firstTickUs = now;
+        }
+        if (firstTickUs >= 0 && now - firstTickUs >= matchUs) {
+            break;
+        }
+        if (firstTickUs < 0 && now - waitStartUs > kRealtimeStartTimeoutUs) {
+            KR_LOG_ERROR("match harness: the server did not start its clock within 60 s");
+            break;
+        }
+        std::this_thread::sleep_for(kRealtimePumpInterval);
+    }
+}
 
 // Virtual time: this thread advances the clock and pumps the server and every client every kVirtualPumpStepUs.
 MatchRunReport runVirtual(const MatchRunOptions& o, MatchRunDetail* detail)
@@ -514,14 +668,7 @@ MatchRunReport runVirtual(const MatchRunOptions& o, MatchRunDetail* detail)
         pumpServer();
         rig.pumpClients();
     }
-
-    ServerFigures figures;
-    figures.ticks = server->tick();
-    figures.links = server->linkStats();
-    figures.eventsDropped = server->eventsDroppedInStep();
-    figures.ownerThreadViolations = server->ownerThreadViolations();
-    figures.finalState = server->state();
-    return rig.finish(std::move(figures), serverPumps, detail);
+    return rig.finish(figuresOf(*server), serverPumps, detail);
 }
 
 // Real time: the server on its own thread and the wall clock, and this thread pumping the clients every millisecond.
@@ -533,27 +680,7 @@ MatchRunReport runRealtime(const MatchRunOptions& o, MatchRunDetail* detail)
     rig.arm(thread);
     rig.startMeters();
     thread.start();
-
-    // The match lasts o.seconds from its first tick, as the server's own real-time test measures it: the world is built
-    // on the new thread, and the clients are seated, before that.
-    const int64_t waitStartUs = clock.nowUs();
-    const auto matchUs = static_cast<int64_t>(o.seconds * static_cast<double>(kUsPerSecond));
-    int64_t firstTickUs = -1;
-    for (;;) {
-        rig.pumpClients();
-        const int64_t now = clock.nowUs();
-        if (firstTickUs < 0 && thread.tick() >= 1) {
-            firstTickUs = now;
-        }
-        if (firstTickUs >= 0 && now - firstTickUs >= matchUs) {
-            break;
-        }
-        if (firstTickUs < 0 && now - waitStartUs > kRealtimeStartTimeoutUs) {
-            KR_LOG_ERROR("match harness: the server did not start its clock within 60 s");
-            break;
-        }
-        std::this_thread::sleep_for(kRealtimePumpInterval);
-    }
+    pumpForMatch(clock, o.seconds, [&rig] { rig.pumpClients(); }, [&thread] { return thread.tick(); });
     // The server's figures are valid only once its thread is joined; the links are read before any endpoint goes.
     thread.stop();
 
@@ -563,6 +690,32 @@ MatchRunReport runRealtime(const MatchRunOptions& o, MatchRunDetail* detail)
     figures.eventsDropped = thread.eventsDroppedInStep();
     figures.ownerThreadViolations = thread.ownerThreadViolations();
     return rig.finish(std::move(figures), 0, detail);
+}
+
+// ENet (D17): the wall clock, and this thread pumping the relays, the server, the relays again, then every client,
+// every millisecond.
+MatchRunReport runEnet(const MatchRunOptions& o, MatchRunDetail* detail)
+{
+    SteadyClock clock;
+    MatchRig rig(o, clock);
+    if (!rig.ready()) {
+        return {};
+    }
+    auto server = std::make_unique<MatchServer>(rig.serverConfig(), rig.serverEnd(), clock);
+    rig.arm(*server);
+    rig.startMeters();
+    uint64_t serverPumps = 0;
+    pumpForMatch(
+        clock, o.seconds,
+        [&] {
+            rig.pumpRelays();
+            server->pump();
+            ++serverPumps;
+            rig.pumpRelays();
+            rig.pumpClients();
+        },
+        [&server] { return server->tick(); });
+    return rig.finish(figuresOf(*server), serverPumps, detail);
 }
 
 // ---- JSON ----
@@ -674,6 +827,15 @@ bool MatchRunReport::budgetsOk() const
            (botSeats == 0 || botBudgetsOk());
 }
 
+bool MatchRunReport::netemBudgetsOk() const
+{
+    // The comparisons are written so that a NaN fails them.
+    return budgetsOk() && visibleJumpsPer10s <= 1.0f &&
+           static_cast<double>(cancelledWrecks) <= kShownFalseWreckGate * static_cast<double>(shownWrecks) &&
+           combatTally.deaths >= kMinServerWrecksGate && wreckShowDelayP95Ticks <= kWreckShowDelayP95GateTicks &&
+           snapshotDelivery >= kSnapshotDeliveryGate && relayLossRate > 0.0;
+}
+
 bool MatchRunReport::botBudgetsOk() const
 {
     // The comparisons are written so that a NaN fails them.
@@ -758,6 +920,14 @@ std::string MatchRunReport::toJson() const
         j.integer("bot_min_pickups", botMinPickups);
         j.fixed("bot_input_repeat", botInputRepeat, 4);
     }
+    if (network == Network::Enet) {
+        j.text("network", "enet");
+        j.integer("shown_wrecks", shownWrecks);
+        j.integer("tentative_wrecks_dropped", tentativeWrecksDropped);
+        j.fixed("wreck_show_delay_p95_ticks", wreckShowDelayP95Ticks, 1);
+        j.fixed("snapshot_delivery", snapshotDelivery, 4);
+        j.fixed("relay_loss_rate", relayLossRate, 4);
+    }
     j.boolean("budgets_ok", budgetsOk());
     j.boolean("provisional_targets_met", provisionalTargetsMet());
     return j.finish();
@@ -766,16 +936,21 @@ std::string MatchRunReport::toJson() const
 MatchRunReport runLoopbackMatch(const MatchRunOptions& o, MatchRunDetail* detail)
 {
     if (!runnable(o)) {
-        const char* const why = o.rules.combat && o.realtime ? ", combat in real time"
-                                : o.botLevel && o.realtime   ? ", bots in real time"
-                                : o.botLevel && !o.bots      ? ", bots with no factory"
-                                                             : "";
+        const char* const why = o.rules.combat && o.realtime               ? ", combat in real time"
+                                : o.botLevel && o.realtime                 ? ", bots in real time"
+                                : o.network == Network::Enet && o.realtime ? ", ENet in real time"
+                                : (o.botLevel || o.clientBots) && !o.bots  ? ", bots with no factory"
+                                                                           : "";
         KR_LOG_ERROR("match harness: cannot run %d clients and %d server seats for %g s with a fire cadence of %u%s",
                      o.clients, o.serverSeats, o.seconds, static_cast<unsigned>(o.firePressEveryTicks), why);
         return {};
     }
-    // This thread runs simulation code (the clients in both modes, the server in virtual mode): its own sim state.
+    // This thread runs simulation code (the clients in every mode, the server in virtual and ENet modes): its own sim
+    // state.
     const core::ScopedSimFpState fpState;
+    if (o.network == Network::Enet) {
+        return runEnet(o, detail);
+    }
     return o.realtime ? runRealtime(o, detail) : runVirtual(o, detail);
 }
 

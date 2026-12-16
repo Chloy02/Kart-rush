@@ -114,7 +114,7 @@ struct RawEntity {
 
 inline Bits& rawEntity(Bits& b, const RawEntity& e)
 {
-    b.u(e.owner, 3).u(e.slot, 8).u(e.age, 16).u(e.kind, 3);
+    b.u(e.owner, 3).u(e.slot, 8).u(e.age, 16).u(e.kind, 4); // protocol 4: the kind is a u4
     for (const int32_t c : e.pos) {
         b.s(c, 21);
     }
@@ -239,13 +239,14 @@ inline auto heldRun(uint32_t n)
     };
 }
 
-// `n` KartBump events, each 19 bits, written under a count of `count` (which a test may set above what it writes).
+// `n` KartBump events, each 20 bits (protocol 4's u4 kind), written under a count of `count` (which a test may set
+// above what it writes).
 inline auto bumps(uint32_t n, uint32_t count)
 {
     return [n, count](Bits& b) {
         b.u(count, 6);
         for (uint32_t i = 0; i < n; ++i) {
-            b.u(1, 3).u(0, 10).u(1, 3).u(2, 3);
+            b.u(1, 4).u(0, 10).u(1, 3).u(2, 3);
         }
     };
 }
@@ -340,11 +341,11 @@ inline FireSpam fireSpam(const std::array<int, kMaxKarts>& held, int events)
     return f;
 }
 
-// At most `limit` events that take exactly `bits` bits between them (19, 40 or 43 each: a bump, an entity event, a
-// hit), found by dynamic programming; none when there is no such list, and when bits is 0.
+// At most `limit` events that take exactly `bits` bits between them (20, 41 or 44 each since protocol 4: a bump, an
+// entity event, a hit), found by dynamic programming; none when there is no such list, and when bits is 0.
 inline std::vector<SimEvent> eventsOfBits(size_t bits, Tick now, uint32_t entity, size_t limit)
 {
-    constexpr std::array<size_t, 3> cost{19, 40, 43};
+    constexpr std::array<size_t, 3> cost{20, 41, 44};
     std::vector<int> fewest(bits + 1, 1000), last(bits + 1, -1);
     fewest[0] = 0;
     for (size_t b = 1; b <= bits; ++b) {
