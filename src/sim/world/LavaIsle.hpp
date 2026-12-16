@@ -21,7 +21,7 @@ inline constexpr float kLavaTop = -1.5f; // the pit's lava and the sea's
 // climbed by two ramps that meet at its inner corner: one on its west face, rising east, and one on its south face,
 // rising north. Each rises kPlateauTop over kRampRun (14.9 degrees) and is kRampWidth wide.
 inline constexpr float kPlateauNear = 25.0f, kPlateauFar = 39.0f, kPlateauTop = 3.0f;
-inline constexpr float kRampRun = 11.25f, kRampWidth = 6.0f;
+inline constexpr float kRampRun = 11.25f, kRampWidth = 9.0f; // FX4: 9 m wide (was 6)
 inline constexpr float kParapetTop = 4.2f; // a 1 m parapet along each plateau's two outer edges, 1.2 m high
 
 inline constexpr float kSeaHalf = 120.0f, kSeaBottom = -40.0f; // the lava sea's safety boxes, outside the island

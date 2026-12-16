@@ -29,7 +29,8 @@ using kr::game::StartPractice;
 namespace {
 
 // raylib's key codes, written out because tests may not include raylib (rule P6).
-constexpr KeyCode kKeyW = 87, kKeyS = 83, kKeyI = 73, kKeyP = 80, kKeyEscape = 256, kKeyF11 = 300, kKeyBackspace = 259;
+constexpr KeyCode kKeyW = 87, kKeyS = 83, kKeyI = 73, kKeyP = 80, kKeyQ = 81, kKeyEscape = 256, kKeyEnter = 257,
+                  kKeyF11 = 300, kKeyBackspace = 259;
 
 // The title's items, in order (D24).
 enum TitleItem : int { kPractice, kHost, kJoin, kGarage, kSettings, kCredits, kQuit };
@@ -184,16 +185,18 @@ TEST_CASE("rebinding swaps a key that another action holds")
     CHECK(key(f, Bindable::Brake, 0) == kKeyW);
 }
 
-TEST_CASE("rebinding refuses F11, and Back cancels")
+TEST_CASE("rebinding refuses F11, Q and Enter, and Back cancels")
 {
     MenuFlow f = at(MenuPage::Controls);
     const Settings before = f.settings();
     f.update(MenuNav::Select);
-    const MenuStep refused = f.update(MenuNav::None, kKeyF11);
-    CHECK(std::holds_alternative<std::monostate>(refused.intent));
-    CHECK(refused.sound == SfxId::UiBack);
-    CHECK(f.capturing()); // still waiting for a key
-    // Select's own Enter arrives with no key code here; a press of Enter as a key would bind it.
+    for (const KeyCode k : {kKeyF11, kKeyQ, kKeyEnter}) {
+        CAPTURE(k);
+        const MenuStep refused = f.update(MenuNav::None, k);
+        CHECK(std::holds_alternative<std::monostate>(refused.intent));
+        CHECK(refused.sound == SfxId::UiBack);
+        CHECK(f.capturing()); // still waiting for a key
+    }
     f.update(MenuNav::Back);
     CHECK_FALSE(f.capturing());
     CHECK(f.page() == MenuPage::Controls);

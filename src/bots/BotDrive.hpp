@@ -21,10 +21,11 @@
 namespace kr::bots {
 
 struct DriveTarget {
-    core::Vec3 aim;           // the lookahead point, reachable in a straight line
-    core::Vec3 then;          // the route's next point after aim (aim itself at the goal): the turn ahead
-    EdgeReading edgeDistance; // NavQuery::edgeDistance at the kart, with the graph's ground map if it has one
-    bool ram = false;         // Spike Ring charge: full throttle, no braking for the turn (the edge cap holds)
+    core::Vec3 aim;                   // the lookahead point, reachable in a straight line
+    core::Vec3 then;                  // the route's next point after aim (aim itself at the goal): the turn ahead
+    float edgeDistance = 1e9f;        // NavQuery::edgeDistance at the kart
+    const NavGraph* ground = nullptr; // M6 FX1: the graph, when it has a ground map (NavGraph::hasGround)
+    bool ram = false;                 // Spike Ring charge: full throttle, no braking for the turn (the edge cap holds)
 };
 
 // Pursue: pure pursuit forward. Reverse: back to an aim close behind. UTurn: full lock forward round to an aim far
@@ -61,12 +62,19 @@ struct DriveMemory {
 
 // Steer and throttle for the plan tick from `me` at state tick `tick` (12 ticks earlier); the buttons are 0. Call it
 // once per plan tick, in order; a stuck recovery under way overrides the target. Start a respawned kart on a fresh m.
-// With a ground map on t.edgeDistance (M6 FX1: an arena with hazard boxes), the drive keeps off lethal ground: it
+// With a ground map on t.ground (M6 FX1: an arena with hazard boxes), the drive keeps off lethal ground: it
 // slows near it, steers the pursuit off it, checks a U-turn's circle, a recovery's way and Back's before taking them,
-// and turns to an aim behind with Turn instead of reversing to it. Without one it drives exactly as M4's.
+// and turns to an aim behind with Turn instead of reversing to it (FX3: but for a box or a kart close by, which Back
+// and Reverse reach where their way is clear; and a pursuit with no clear arc turns too). A wall that stops the kart
+// before lethal ground leaves a way clear (FX3). Without one it drives exactly as M4's.
 [[nodiscard]] sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::HandlingDef& h,
                                   const BotSkillDef& skill, const DriveTarget& t, DriveMemory& m);
 [[nodiscard]] int8_t coarseSteer(float wanted, int8_t last); // D9; wanted in [-1, 1]
+// M6 FX3, with a ground map: a kart that has made no progress drives straight out, as a recovery on m, the longer of
+// its ways on and back that keep off lethal ground and walls, when that is long enough. Returns the way: 1 on, -1 back,
+// 0 none. FX6: given `from`, the clear way whose end lies farthest from it instead.
+[[nodiscard]] float escape(const sim::KartState& me, const NavGraph& g, const sim::HandlingDef& h, DriveMemory& m,
+                           const core::Vec3* from = nullptr);
 
 // D8's lookahead distance, for the brain's choice of DriveTarget::aim: clamp(0.6 x speed, 5, 16) m, and at most 6 m
 // within 3 m of an edge. speed is |PlannedPose::speed|.

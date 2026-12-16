@@ -114,14 +114,15 @@ std::vector<std::string> splitKeys(std::string_view text)
     return keys;
 }
 
-// toJson()'s keys in the order the plan lists them (m10), split on spaces.
+// toJson()'s keys in the order the plan lists them (m10), split on spaces. Re-pinned by M6 Task 16: "arena" leads,
+// so that a soak on another arena cannot pass on Proving Grounds (review I4).
 std::vector<std::string> expectedKeys()
 {
     constexpr std::string_view kKeys =
-        "server_ticks clients_synced resyncs stalls corrections spurious_corrections excluded_windows bot_guesses "
-        "correction_p95_m visible_jumps_per_10s replay_ticks_p95 down_kbps_peak up_kbps_peak events_agree "
-        "event_overflow events_dropped oversize_packets oversize_fallbacks deferred_events skipped_snapshots "
-        "pending_events_high_water owner_thread_violations budgets_ok provisional_targets_met";
+        "arena server_ticks clients_synced resyncs stalls corrections spurious_corrections excluded_windows "
+        "bot_guesses correction_p95_m visible_jumps_per_10s replay_ticks_p95 down_kbps_peak up_kbps_peak "
+        "events_agree event_overflow events_dropped oversize_packets oversize_fallbacks deferred_events "
+        "skipped_snapshots pending_events_high_water owner_thread_violations budgets_ok provisional_targets_met";
     return splitKeys(kKeys);
 }
 
@@ -531,6 +532,23 @@ TEST_CASE("budgetsOk is every hard gate, at its boundary")
     CHECK(edge.budgetsOk());
 }
 
+TEST_CASE("weaponsOk (M6 Task 16, review B4): all 8 kinds used; 7 fail it, and budgetsOk() never looks at it")
+{
+    MatchRunReport r = goodNetemReport(); // a combat report that passes budgetsOk()
+    REQUIRE(r.budgetsOk());
+    r.weaponsUsed = 7;
+    CHECK_FALSE(r.weaponsOk());
+    CHECK(r.budgetsOk()); // M3's rules can never use 8: the old combat gates stand as they were
+    CHECK(jsonValue(r.toJson(), "weapons_used") == "7");
+    CHECK(jsonValue(r.toJson(), "weapons_ok") == "false");
+    r.weaponsUsed = 8;
+    CHECK(r.weaponsOk());
+    CHECK(r.budgetsOk());
+    CHECK(jsonValue(r.toJson(), "weapons_ok") == "true");
+    r.weaponsUsed = 0;
+    CHECK(r.budgetsOk());
+}
+
 TEST_CASE("the provisional targets are reported, never gated: P95 under 0.5 m and at most one visible jump per 10 s")
 {
     MatchRunReport r = goodReport();
@@ -566,6 +584,16 @@ TEST_CASE("--sim-match: the flags set the run, and the profile's numbers are eac
         CHECK(o->down.latencyUs == 75'000);
         CHECK(o->down.jitterUs == 10'000);
         CHECK(o->down.lossPerMille == 20);
+        CHECK(o->arenaId == 0); // Proving Grounds
+    }
+    SUBCASE("--arena names the arena by ArenaIds' names (M6 Task 16)")
+    {
+        const std::vector<std::string_view> lava{"--arena", "lava-isle"};
+        CHECK(parseSimMatchArgs(lava, error)->arenaId == 1);
+        const std::vector<std::string_view> sky{"--arena=sky-docks"};
+        CHECK(parseSimMatchArgs(sky, error)->arenaId == 2);
+        const std::vector<std::string_view> proving{"--arena", "proving-grounds"};
+        CHECK(parseSimMatchArgs(proving, error)->arenaId == 0);
     }
     SUBCASE("--bots leaves the rest of the eight to clients")
     {
@@ -631,6 +659,9 @@ TEST_CASE("--sim-match: a bad flag or value is a usage error with a message")
         {"--fire-every", "70000"},         // one that does not fit
         {"--seconds", "0"},                // a run of no seconds
         {"--realtime=1"},                  // a switch with a value
+        {"--arena", "moon"},               // an arena that does not exist (M6 Task 16)
+        {"--arena", "lava_isle"},          // ArenaIds' names only
+        {"--arena"},                       //
     };
     for (const std::vector<std::string_view>& args : bad) {
         std::string error;
@@ -656,6 +687,7 @@ TEST_CASE("kartrush --sim-match --seconds 5 prints the JSON and exits 0")
     CHECK(jsonKeys(text) == expectedKeys());
     CHECK(jsonValue(text, "budgets_ok") == "true");
     CHECK(jsonValue(text, "clients_synced") == synced);
+    CHECK(jsonValue(text, "arena") == "\"proving-grounds\"");
     CHECK(text.back() == '\n');
 }
 
@@ -789,6 +821,8 @@ TEST_CASE("netemBudgetsOk (D17): budgetsOk and the gate's four more checks, each
         {"a budgetsOk() failure (a resync)", [](MatchRunReport& r) { r.resyncs = 1; }},
         {"a NaN delay", [](MatchRunReport& r) { r.wreckShowDelayP95Ticks = std::nanf(""); }},
         {"a NaN delivery", [](MatchRunReport& r) { r.snapshotDelivery = std::nan(""); }},
+        {"one judged server wreck one client never showed (review M11)",
+         [](MatchRunReport& r) { r.unshownWrecks = 1; }},
     };
     for (const Breach& breach : breaches) {
         MatchRunReport r = goodNetemReport();
@@ -798,23 +832,45 @@ TEST_CASE("netemBudgetsOk (D17): budgetsOk and the gate's four more checks, each
     }
 }
 
+TEST_CASE("review M11: a client's unshown wrecks are the judged server wrecks it never played, whole event by whole "
+          "event")
+{
+    using kr::sim::EventKind;
+    using kr::sim::SimEvent;
+    const SimEvent a{10, EventKind::KartWrecked, 1, 2, 0, 0};
+    const SimEvent b{20, EventKind::KartWrecked, 3, kr::sim::kNoSeat, 0, 0};
+    const SimEvent late{150, EventKind::KartWrecked, 4, 1, 0, 0}; // after the horizon: not judged
+    const SimEvent loot{15, EventKind::LootPicked, 2, kr::sim::kNoSeat, 0, 7};
+    const std::vector<SimEvent> server{b, a, loot, late, a}; // the server's log, a duplicate included
+    CHECK(countUnshownWrecks(server, 100, {a, b}) == 0);
+    CHECK(countUnshownWrecks(server, 100, {b, a, a}) == 0);
+    CHECK(countUnshownWrecks(server, 100, {a}) == 1);                                           // this client missed b
+    CHECK(countUnshownWrecks(server, 100, {a, {20, EventKind::KartWrecked, 3, 1, 0, 0}}) == 1); // b, credited
+    CHECK(countUnshownWrecks(server, 100, {}) == 2);
+    CHECK(countUnshownWrecks(server, 150, {a, b}) == 1); // the horizon is inclusive
+}
+
 TEST_CASE("a loopback run's JSON keeps exactly its old keys, in order; an ENet run adds D17's six after M4's, before "
           "budgets_ok")
 {
     MatchRunReport r = goodNetemReport();
     r.network = Network::Loopback;
     r.botSeats = 2;
+    // Re-pinned by M6 Task 16: "arena" leads (expectedKeys, review I4) and "weapons_ok" follows "weapons_used" (B4).
     const std::vector<std::string> m1 = expectedKeys();
     std::vector<std::string> loopback(m1.begin(), m1.end() - 2);
-    for (const std::string& key :
-         splitKeys("kills deaths void_deaths pickups weapons_used standings_agree predicted_wrecks false_wrecks "
-                   "false_wreck_rate bot_seats bot_level bot_kills bot_kills_per_min bot_env_deaths bot_max_stuck_s "
-                   "bot_max_loiter_s bot_min_pickups bot_input_repeat")) {
+    for (const std::string& key : splitKeys(
+             "kills deaths void_deaths pickups weapons_used weapons_ok standings_agree predicted_wrecks false_wrecks "
+             "false_wreck_rate bot_seats bot_level bot_kills bot_kills_per_min bot_env_deaths bot_max_stuck_s "
+             "bot_max_loiter_s bot_min_pickups bot_input_repeat")) {
         loopback.push_back(key);
     }
     std::vector<std::string> enet = loopback;
     loopback.insert(loopback.end(), m1.end() - 2, m1.end());
     CHECK(jsonKeys(r.toJson()) == loopback);
+    CHECK(jsonValue(r.toJson(), "arena") == "\"proving-grounds\"");
+    r.arenaId = 2;
+    CHECK(jsonValue(r.toJson(), "arena") == "\"sky-docks\"");
 
     r.network = Network::Enet;
     r.shownWrecks = 120;
@@ -896,6 +952,7 @@ TEST_CASE("bot clients (D17): one warm-up request, then each client's bot is mad
     CHECK(r.eventsAgree);
     REQUIRE(serverWrecks >= 1);
     CHECK(r.shownWrecks >= 2 * serverWrecks);
+    CHECK(r.unshownWrecks == 0); // review M11: the same, judged directly, wreck by wreck
     CHECK(r.wreckShowDelayP95Ticks > 0.0f);
     CHECK(r.wreckShowDelayP95Ticks <= kWreckShowDelayP95GateTicks);
 

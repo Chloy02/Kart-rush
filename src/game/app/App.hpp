@@ -9,6 +9,7 @@
 #include "game/app/Input.hpp"
 #include "game/app/LaunchOptions.hpp"
 #include "game/app/SystemInfo.hpp"
+#include "game/audio/Mixer.hpp"
 #include "game/render/Renderer.hpp"
 #include "game/save/Profile.hpp"
 #include "game/save/Settings.hpp"
@@ -24,6 +25,14 @@ namespace kr::game {
 class Automation;
 class Screen;
 class SfxBank;
+
+// M6 D20: the options a run uses: the command line's, with the settings in what it left at its default. Fullscreen if
+// either asks; vsync only if neither turns it off; the settings' render scale unless --render-scale gave one other than
+// 1; the settings' name unless --name gave one other than PLAYER. shortcut: "given" is "not the default", so
+// --render-scale 1 or --name PLAYER cannot override the file; LaunchOptions would need "given" flags to tell.
+[[nodiscard]] LaunchOptions withSettings(LaunchOptions commandLine, const Settings& s);
+// M6 D18: the audio page's volumes, 0 to 100, as the mixer's buses, 0 to 1.
+[[nodiscard]] MixBus mixBusFrom(const Settings& s);
 
 class App {
   public:
@@ -65,18 +74,23 @@ class App {
 
     // M6 D24: `next` replaces the current screen once this frame is over; the current one goes without its finish().
     void setScreen(std::unique_ptr<Screen> next);
-    // M6 D20 and D21: the player's settings and profile. Task 18 loads both at start-up; until then the defaults.
+    // M6 D20 and D21: the player's settings and profile, loaded at start-up from settings.cfg in core::userConfigDir()
+    // and profile.sav in core::userDataDir() (rule P12); the defaults where there is no such directory or file.
     [[nodiscard]] Settings& settings() { return settings_; }
     [[nodiscard]] Profile& profile() { return profile_; }
-    // profile() into profile.sav, unless the file loaded was from a newer version (LoadResult::writable). Inside App,
-    // the free function of that name is game::saveProfile. Task 18 writes it; until then it writes nothing.
+    // profile() into profile.sav, unless the file loaded was from a newer version (LoadResult::writable) or there is no
+    // data directory. Inside App, the free function of that name is game::saveProfile.
     void saveProfile();
-    // settings() to the window, the renderer, the mixer's buses and the key bindings. Task 18 writes it; until then a
-    // no-op.
+    // settings() into settings.cfg, unless there is no config directory.
+    void saveSettings();
+    // settings() to the options (withSettings: the next renderer's scale, and the name), the window (fullscreen and
+    // vsync, each only when its setting changed), the mixer's buses and the key bindings.
     void applySettings();
 
   private:
-    bool openWindow(); // false: no OpenGL 3.3 window
+    bool openWindow();      // false: no OpenGL 3.3 window
+    void loadPlayerFiles(); // settings_ and profile_, at start-up
+    void setVsync(bool on); // the swap interval and the frame-rate target
     void frameStep();
     void captureScreenshot();
     void syncWindowSize();
@@ -85,7 +99,7 @@ class App {
     [[nodiscard]] std::string frameReportJson() const; // from the window, the GL context and the renderer
     [[nodiscard]] bool vsyncOn() const { return options_.vsync && !options_.fixedStep; }
 
-    LaunchOptions options_;
+    LaunchOptions commandLine_, options_; // as given; and as used, withSettings
     Input input_;
     Renderer renderer_;
     std::unique_ptr<Automation> automation_;
@@ -99,6 +113,9 @@ class App {
     bool quit_ = false;
     Settings settings_;
     Profile profile_;
+    LoadStatus profileStatus_ = LoadStatus::Fresh; // reported in the summary, with the xp loaded (the save pair)
+    bool profileWritable_ = true;
+    uint32_t startXp_ = 0;
 
     // The windowed geometry to go back to, and the settling that GNOME needs (syncWindowSize).
     bool fullscreen_ = false, fullscreenFailed_ = false; // --fullscreen that found no video mode

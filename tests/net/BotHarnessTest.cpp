@@ -16,6 +16,8 @@
 #include "sim/kart/KartState.hpp"
 #include "sim/tools/BotHook.hpp"
 #include "sim/tools/ScriptedDriver.hpp"
+#include "sim/world/ArenaDef.hpp"
+#include "sim/world/Arenas.hpp"
 
 #include <algorithm>
 #include <array>
@@ -466,7 +468,7 @@ TEST_CASE("server seats without a level are M1's scripted brains: no bot seat, a
     for (const char* key : kBotKeys) {
         CHECK_MESSAGE(json.find(std::string("\"") + key + "\"") == std::string::npos, key);
     }
-    CHECK(jsonKeys(json).size() == 24); // M1's keys, as before
+    CHECK(jsonKeys(json).size() == 25); // M1's keys, as before, and M6 Task 16's "arena" (review I4)
 }
 
 TEST_CASE("a bot run with no factory, or in real time, cannot be made: it fails the gates and makes no bot")
@@ -550,5 +552,37 @@ TEST_CASE("kartrush --sim-match --bot-skill needs a factory: without one it is a
     const std::vector<std::string_view> helpArgs{"--help"};
     CHECK(runSimMatchTo(helpArgs, [&help](std::string_view piece) { help += piece; }) == 0);
     CHECK(help.find("--bot-skill") != std::string::npos);
+}
+TEST_CASE("--arena (M6 Task 16, review I4): the arena reaches the server, the client and the bots; the report names "
+          "it")
+{
+    std::vector<std::string> arenas; // each bot request's arena, by name
+    MatchRunOptions o;
+    o.clients = 1;
+    o.serverSeats = 7;
+    o.seconds = 2;
+    o.arenaId = 1; // ArenaIds' lava-isle
+    o.botLevel = BotLevel::Normal;
+    o.bots = [&arenas](const BotRequest& request) {
+        arenas.push_back(request.arena != nullptr ? request.arena->name : "");
+        return SeatDriver([](const WorldState&, uint8_t, Tick) { return InputCmd{}; }); // parked
+    };
+    MatchRunDetail detail;
+    const MatchRunReport r = runLoopbackMatch(o, &detail);
+    INFO(r.toJson());
+
+    CHECK(arenas == std::vector<std::string>(7, "lava-isle"));
+    CHECK(r.clientsSynced == 1); // Welcome's arena id is the client's own
+    CHECK(r.spuriousCorrections == 0);
+    // The server's world is Lava Isle: each parked bot is still on its Lava Isle spawn.
+    REQUIRE(detail.serverFinal.has_value());
+    const kr::sim::ArenaDef lava = kr::sim::lavaIsle();
+    for (uint8_t seat = 0; seat < 7; ++seat) {
+        INFO("seat " << int{seat});
+        const kr::core::Vec3 at = detail.serverFinal->karts[seat].position;
+        const kr::core::Vec3 spawn = lava.spawns[seat].ground;
+        CHECK((at.x - spawn.x) * (at.x - spawn.x) + (at.z - spawn.z) * (at.z - spawn.z) < 0.25f);
+    }
+    CHECK(r.toJson().find("\n  \"arena\": \"lava-isle\",\n") != std::string::npos);
 }
 } // TEST_SUITE("net/bot-harness")

@@ -16,6 +16,7 @@
 
 #include "game/app/FireEdges.hpp"
 #include "game/app/LaunchOptions.hpp"
+#include "game/app/PracticeSetup.hpp"
 #include "game/save/Cosmetics.hpp"
 #include "net/Clock.hpp"
 #include "net/client/PredictedClient.hpp"
@@ -25,6 +26,7 @@
 #include "sim/SimTypes.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/tools/BotHook.hpp"
+#include "sim/world/ArenaDef.hpp"
 #include "sim/world/Arenas.hpp"
 
 #include <array>
@@ -55,22 +57,28 @@ struct LocalMatchConfig {
 
     // M5 D21, online: no server here. The client is built on *online (the LobbyClient's matchTransport()) and
     // *onlineClock, with StartMatch's arena, its id (the Welcome check, D5) and onlineRules(start) (review I1); the
-    // fields above but autodrive are unused. Practice leaves the arena id at 0 on both ends: Welcome never refuses it.
+    // fields above but autodrive are unused.
     net::Transport* online = nullptr;
     const net::Clock* onlineClock = nullptr;
     net::StartMatch start{};
 
-    // M6 (Task 19 fills them; unused until then). Practice's arena: it goes on both MatchConfig and ClientConfig, or on
-    // neither, or the Welcome check refuses practice; and the rules come from net::onlineRules (D16, review I6). Online
-    // the arena is StartMatch's instead. Each seat's look, by seat: seat 0's the profile's, the bots' the default; a
-    // look from the network goes through clampLook before it indexes the catalogue.
+    // M6. Practice's arena: it goes on both MatchConfig and ClientConfig, with its id, so the Welcome check takes it;
+    // and practice's rules are net::onlineRules' too (v1's: D16, review I6). Online the arena is StartMatch's instead.
+    // Each seat's look, by seat: seat 0's the profile's, the bots' the default; a look from the network goes through
+    // clampLook before it indexes the catalogue.
     sim::ArenaId arena = sim::ArenaId::ProvingGrounds;
     std::array<KartLook, sim::kMaxKarts> looks{};
 };
 
 // matchNumber: 1 for the game's first match, then 2, 3, ... for each play again (D13). It is the match's seed, so each
 // new match draws its loot rolls and ties afresh while the first keeps seed 1, which the goldens and smokes record.
+// M6: --arena sets the arena (Proving Grounds without it).
 [[nodiscard]] LocalMatchConfig matchConfigFrom(const LaunchOptions& o, uint64_t matchNumber = 1);
+// M6: the title's practice: the setup's arena, kart count, bot level and length over the launch options, and ownLook
+// (the profile's, clamped by the caller) in seat 0; the bots keep the default look (D23).
+[[nodiscard]] LocalMatchConfig matchConfigFrom(const LaunchOptions& o, const PracticeSetup& setup, KartLook ownLook);
+// The match's arena: StartMatch's online, else cfg.arena's.
+[[nodiscard]] sim::ArenaDef arenaOf(const LocalMatchConfig& cfg);
 
 class LocalMatch {
   public:

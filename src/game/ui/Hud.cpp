@@ -163,6 +163,11 @@ void drawMatch(const HudModel& m, int w, int h, float s)
         const UiRect panel = hudPanel(HudPanel::Weapon, w, h);
         fill(panel);
         label(weapon, panel, 26, s);
+        if (m.charge) {
+            const UiRect bar = chargeBar(w, h);
+            fill(bar, kBarBack);
+            fill({bar.x, bar.y, bar.w * std::clamp(*m.charge, 0.0f, 1.0f), bar.h}, kGold);
+        }
     }
     if (m.wrecked) {
         fill(hudPanel(HudPanel::Wrecked, w, h));
@@ -217,7 +222,7 @@ void drawHud(const HudModel& m, int screenWidth, int screenHeight)
         const UiRect title = hudPanel(HudPanel::Title, screenWidth, screenHeight);
         const UiRect status = hudPanel(HudPanel::Status, screenWidth, screenHeight);
         fill(title);
-        centred(kHudTitle, title, kHudTextSize, s);
+        centred(hudTitle(m.arena).c_str(), title, kHudTextSize, s);
         fill(status);
         centred(statusText(m.fps, m.pingMs).c_str(), status, kHudTextSize, s);
     }

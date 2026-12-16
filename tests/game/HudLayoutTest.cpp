@@ -6,6 +6,7 @@
 
 #include "game/app/SeatName.hpp"
 #include "game/ui/Hud.hpp"
+#include "sim/world/Arenas.hpp"
 
 #include <array>
 #include <cmath>
@@ -16,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace kr::game;
@@ -73,8 +75,11 @@ std::vector<uint32_t> codepoints(std::string_view s)
 
 std::vector<std::string> everyHudString()
 {
-    std::vector<std::string> all{kHudTitle,       kHudJoining,          formatFps(144),   formatPing(-1),
+    std::vector<std::string> all{kHudJoining,     formatFps(144),       formatPing(-1),
                                  formatPing(120), statusText(144, 120), statusText(0, -1)};
+    for (int id = 0; id < kr::sim::kArenaCount; ++id) {
+        all.push_back(hudTitle(static_cast<kr::sim::ArenaId>(id)));
+    }
     for (const PauseLine& line : kPauseLines) {
         all.emplace_back(line.text);
     }
@@ -209,6 +214,15 @@ TEST_CASE("the pause overlay lists the controls, fire included (M3)")
     CHECK(std::string_view(kPauseLines[3].text).find("F12 screenshot") != std::string_view::npos);
     CHECK(std::string_view(kPauseLines[4].text).find("Gamepad: left stick steer") != std::string_view::npos);
     CHECK(std::string_view(kPauseLines.back().text) == "Space / pad A, RB fire");
+}
+
+TEST_CASE("M6: with combat off the title panel names the match's arena; Proving Grounds' text is M2's, as the goldens "
+          "need")
+{
+    CHECK(hudTitle(kr::sim::ArenaId::ProvingGrounds) == "PRACTICE · PROVING GROUNDS");
+    CHECK(hudTitle(kr::sim::ArenaId::LavaIsle) == "PRACTICE · LAVA ISLE");
+    CHECK(hudTitle(kr::sim::ArenaId::SkyDocks) == "PRACTICE · SKY DOCKS");
+    CHECK(HudModel{}.arena == kr::sim::ArenaId::ProvingGrounds); // a model that names none keeps M2's text
 }
 
 TEST_CASE("the readouts: -- ms until the first RTT sample")
@@ -385,6 +399,37 @@ TEST_CASE("the weapon panel's text for each kind: ammo left, and the Spike Ring'
     CHECK(weaponText(static_cast<WeaponKind>(9), 3, 0).empty()); // a value no weapon has
 }
 
+TEST_CASE("M6: the new weapons' panels: ammo left, and Overdrive's seconds while it runs, as the Spike Ring's")
+{
+    using kr::sim::WeaponKind;
+    CHECK(weaponText(WeaponKind::Boomer, 4, 0) == "BOOMER · 4");
+    CHECK(weaponText(WeaponKind::Boomer, 3, 30) == "BOOMER · 3");
+    CHECK(weaponText(WeaponKind::FrostBlaster, 2, 15) == "FROST BLASTER · 2");
+    CHECK(weaponText(WeaponKind::Overdrive, 1, 0) == "OVERDRIVE");        // not pressed yet
+    CHECK(weaponText(WeaponKind::Overdrive, 0, 299) == "OVERDRIVE · 5s"); // on: seconds left, rounded up
+    CHECK(weaponText(WeaponKind::Overdrive, 0, 1) == "OVERDRIVE · 1s");
+    CHECK(weaponText(WeaponKind::Sentry, 1, 0) == "SENTRY");
+}
+
+TEST_CASE("M6: the Boomer's charge bar lies inside the weapon panel, under its text, at every size")
+{
+    for (const auto& [w, h] : {std::pair{1280, 720}, std::pair{640, 360}, std::pair{2560, 1080}}) {
+        CAPTURE(w);
+        const UiRect panel = hudPanel(HudPanel::Weapon, w, h);
+        const UiRect bar = chargeBar(w, h);
+        CHECK(bar.w > 0.5f * panel.w);
+        CHECK(bar.h > 0.0f);
+        CHECK(bar.x >= panel.x);
+        CHECK(bar.x + bar.w <= panel.x + panel.w + 1e-3f);
+        CHECK(bar.y >= panel.y + 0.5f * panel.h); // the lower half: the text keeps the middle
+        CHECK(bar.y + bar.h <= panel.y + panel.h + 1e-3f);
+    }
+    CHECK(chargeFraction(0) == 0.0f);
+    CHECK(chargeFraction(30) == doctest::Approx(0.5f));
+    CHECK(chargeFraction(60) == 1.0f); // full charge (fullChargeTicks), and no further
+    CHECK(chargeFraction(200) == 1.0f);
+}
+
 TEST_CASE("while wrecked: who wrecked you, and the seconds to the respawn")
 {
     CHECK(wreckedText(uint8_t{2}, 0) == "WRECKED BY KART 3");
@@ -466,7 +511,7 @@ TEST_CASE("every match HUD string is in the HUD font")
         all.push_back(seatName(seat, 0));
         all.push_back(wreckedText(seat, 0));
     }
-    for (int k = 0; k < 5; ++k) {
+    for (int k = 0; k < kr::sim::kWeaponKinds; ++k) {
         all.push_back(weaponText(static_cast<WeaponKind>(k), 3, 200));
         all.push_back(weaponText(static_cast<WeaponKind>(k), 0, 200));
     }

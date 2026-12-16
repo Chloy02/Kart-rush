@@ -177,6 +177,14 @@ TEST_CASE("a reserved key in a binding gives that action its default keys")
     CHECK(problems.size() == 2);
 }
 
+TEST_CASE("Q and Enter, hard-wired in a match (quit, play again), are reserved: such a binding gives the defaults")
+{
+    std::vector<std::string> problems;
+    const Settings s = parseSettings("bind_pause = 81 80\nbind_fire = 257 0\n", &problems); // Q, Enter
+    CHECK(s.bindings.keys == defaultBindings().keys);
+    CHECK(problems.size() == 2);
+}
+
 TEST_CASE("Escape stays bindable where the defaults have it: Pause")
 {
     std::vector<std::string> problems;

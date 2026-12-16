@@ -10,7 +10,7 @@
 // timings are valid only on a quiet machine, pinned to one core.
 //
 // Usage: --bench-sim [--site open|deck] [--entities 20|64] [--stress] [--combat] [--bots] [--ticks N] [--replays N]
-//        [--smoke] [--phases]
+//        [--smoke] [--phases] [--arena NAME]
 // With no selection it runs all six rows: open/20, deck/20, open/64, deck/64, deck/64-stress (S1's 64 bouncers past the
 // caps, reported only), and open/combat (M3, reported only: the eight karts in a combat match that never ends, taking
 // boxes and tapping fire every 15 ticks, with the Stinger's line-of-sight casts); and, when the caller gives a
@@ -20,7 +20,10 @@
 // cannot pass it, bots_active, the share of the bots' timed inputs that are not neutral, at 0.5). --site and --entities
 // select among the first four, --stress selects the stress row alone, --combat the combat row alone and --bots the bots
 // row alone (a usage error with no factory). --smoke runs 30 ticks and 3 replays with the timings suppressed; --phases
-// adds each phase's share, which needs a build with the CMake option KR_SIM_PHASE_TIMERS.
+// adds each phase's share, which needs a build with the CMake option KR_SIM_PHASE_TIMERS. --arena NAME (M6 Task 16:
+// proving-grounds, lava-isle or sky-docks) runs the bots row on that arena, its karts starting at the arena's spawns
+// (on Proving Grounds, as before, on the open site), and the row's JSON names it in "arena"; reported, never gated.
+// Every other row is a scene of Proving Grounds', so another arena needs --bots.
 //
 // Exit status: 0 when every row ran and every row but the stress, combat and bots ones ended with all its entities
 // live, 1 when one did not, 2 for a usage error (nothing runs).
@@ -30,6 +33,7 @@
 #include "sim/Quantization.hpp"
 #include "sim/SimTypes.hpp"
 #include "sim/Simulation.hpp"
+#include "sim/Step.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
 #include "sim/match/MatchRules.hpp"
@@ -37,10 +41,10 @@
 #include "sim/tools/MixedScenario.hpp"
 #include "sim/tools/ScriptedDriver.hpp"
 #include "sim/world/ArenaDef.hpp"
+#include "sim/world/Arenas.hpp"
 #include "sim/world/EntityState.hpp"
 #include "sim/world/EntityStore.hpp"
 #include "sim/world/PhysicsWorld.hpp"
-#include "sim/world/ProvingGrounds.hpp"
 
 #include <algorithm>
 #include <array>
@@ -122,12 +126,13 @@ struct Options {
     std::optional<int> ticks, replays;
     bool smoke = false;
     bool phases = false;
+    ArenaId arena = ArenaId::ProvingGrounds; // M6 Task 16: the bots row's
 };
 
 [[nodiscard]] bool usageError(const char* what, std::string_view arg)
 {
     KR_LOG_ERROR("--bench-sim: %s '%.*s' (usage: --bench-sim [--site open|deck] [--entities 20|64] [--stress] "
-                 "[--combat] [--bots] [--ticks N] [--replays N] [--smoke] [--phases])",
+                 "[--combat] [--bots] [--ticks N] [--replays N] [--smoke] [--phases] [--arena NAME])",
                  what, static_cast<int>(arg.size()), arg.data());
     return false;
 }
@@ -147,7 +152,8 @@ struct Options {
 {
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view arg = args[i];
-        const bool takesValue = arg == "--site" || arg == "--entities" || arg == "--ticks" || arg == "--replays";
+        const bool takesValue =
+            arg == "--site" || arg == "--entities" || arg == "--ticks" || arg == "--replays" || arg == "--arena";
         if (takesValue && i + 1 == args.size()) {
             return usageError("a value is missing after", arg);
         }
@@ -173,6 +179,12 @@ struct Options {
                 return usageError("--entities is 20 or 64, not", value);
             }
             o.entities = value == "20" ? 20 : 64;
+        } else if (arg == "--arena") {
+            const std::optional<ArenaId> id = parseArenaName(args[++i]);
+            if (!id) {
+                return usageError("--arena is proving-grounds, lava-isle or sky-docks, not", args[i]);
+            }
+            o.arena = *id;
         } else if (arg == "--ticks" || arg == "--replays") {
             const std::optional<int> count = parseCount(args[++i]);
             if (!count) {
@@ -182,6 +194,9 @@ struct Options {
         } else {
             return usageError("unknown argument", arg);
         }
+    }
+    if (o.arena != ArenaId::ProvingGrounds && !o.bots) {
+        return usageError("only the bots row runs on another arena than Proving Grounds: add --bots to", "--arena");
     }
 #ifndef KR_SIM_PHASE_TIMERS
     if (o.phases) {
@@ -316,6 +331,12 @@ using SeatInputs = std::array<InputCmd, kMaxKarts>;
     scenario.entities = row.entities;
     scenario.bypassCaps = row.stress;
     setupMixedScenario(simulation.state(), handling, scenario);
+    // M6 Task 16: on another arena (the bots row only) the open site is not there, so the karts start at its spawns.
+    if (arena.name != arenaName(ArenaId::ProvingGrounds)) {
+        for (uint8_t seat = 0; seat < kMaxKarts; ++seat) {
+            placeAtSpawn(simulation.state().karts[seat], handling, arena.spawns[seat]);
+        }
+    }
     BouncerRefill refill(simulation.state());
 
     // Fire stays off but in the combat and bots rows: a rocket would evict the scenario's bouncers from their owners'
@@ -498,7 +519,7 @@ void appendPhases(std::string& out, const std::vector<Stats>& phases, bool timed
 }
 #endif
 
-[[nodiscard]] std::string toJson(const std::vector<RowResult>& results, bool smoke)
+[[nodiscard]] std::string toJson(const std::vector<RowResult>& results, bool smoke, std::string_view arena)
 {
     const bool timed = !smoke;
     std::string out = "{\n  \"note\": \"single thread; valid only on a quiet machine, pinned to one core; times in "
@@ -520,7 +541,7 @@ void appendPhases(std::string& out, const std::vector<Stats>& phases, bool timed
                ", \"entities\": " + std::to_string(result.row.entities) +
                ", \"stress\": " + (result.row.stress ? "true" : "false") +
                ", \"combat\": " + (result.row.combat || result.row.bots ? "true" : "false") +
-               (result.row.bots ? ", \"bots\": 7" : "") +
+               (result.row.bots ? ", \"bots\": 7, \"arena\": \"" + std::string(arena) + "\"" : std::string()) +
                ",\n     \"live_entities_end\": " + std::to_string(result.liveEntitiesEnd) +
                ", \"refills\": " + std::to_string(result.refills) + ", \"ticks\": " + std::to_string(result.ticks) +
                ", \"replays\": " + std::to_string(result.replays) + ",\n     ";
@@ -584,7 +605,7 @@ int runSimBenchTo(std::span<const std::string_view> args, const std::function<vo
     }
 
     // One world for every row, built here on the calling thread, which runs them all (ADR-002 rule 6).
-    const ArenaDef arena = provingGrounds();
+    const ArenaDef arena = arenaDef(options.arena);
     const auto world = std::make_shared<const PhysicsWorld>(arena, HandlingDef{});
     std::vector<RowResult> results;
     bool allLive = true;
@@ -598,7 +619,7 @@ int runSimBenchTo(std::span<const std::string_view> args, const std::function<vo
             allLive = false;
         }
     }
-    out(toJson(results, options.smoke));
+    out(toJson(results, options.smoke, arena.name));
     return allLive ? 0 : 1;
 }
 

@@ -9,7 +9,8 @@
 //     one update, your own death is applied after the kills of its tick, so a trade's kill counts whatever the seats.
 //   - Cancel: a Fade cue for the event, so the caller fades the effect it made for it.
 // Stinger rounds, respawns and the Spike Ring's activation emit no event (D10): they, and the hit sparks, are read
-// from the change in the predicted state between two updates.
+// from the change in the predicted state between two updates. So are M6's freezes, Overdrive, Sentry rounds, jump-pad
+// launches and teleports (M6 D5, D6, D13-D15), the last two against the arena's features.
 #pragma once
 
 #include "core/Vec3.hpp"
@@ -18,6 +19,7 @@
 #include "sim/SimTypes.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/KartState.hpp"
+#include "sim/world/ArenaDef.hpp"
 #include "sim/world/EntityState.hpp"
 
 #include <array>
@@ -42,7 +44,20 @@ enum class CueKind : uint8_t {
     SpikeOn,
     Fade,
     Launch,
-    Drop
+    Drop,
+    // M6 (Task 19)
+    ShellLob,     // a Shell's EntitySpawned (the Boomer's release), where the shell is
+    ShellBlast,   // a Shell's EntityDespawned, not a fizzle, where it was last seen
+    FrostShot,    // a FrostShot's EntitySpawned
+    FrostHit,     // a FrostShot's EntityDespawned, not a fizzle
+    Freeze,       // a kart's freezeTicks rising from 0, at the kart
+    Shatter,      // the Play of a KartWrecked with cause Shatter, instead of its Wreck
+    OverdriveOn,  // a kart's Overdrive starting, at the kart
+    SentryDeploy, // a Sentry's EntitySpawned
+    SentryTracer, // a resting turret's round: from 0.6 m above it to `to`, as a Tracer is drawn
+    PadLaunch,    // a kart thrown up by a jump pad (its vertical speed past half the pad's launch, in its box)
+    Teleport,     // a kart that jumped more than 4 m to within 2 m of a teleporter's exit, at the exit
+    LavaSink      // the Play of a KartWrecked with cause Void whose victim is in a Lava hazard, instead of its Wreck
 };
 
 // One thing to show or play. seat: the kart it happens to, or the entity's owner for Explosion, MineBlast, Launch and
@@ -55,7 +70,9 @@ enum class CueKind : uint8_t {
 // The Tracer's target (review I4): it goes from muzzle(shooter) to the kart whose lastAttacker == shooter and whose
 // lastAttackTick is a tick this update covers (present − 1 when it covers one), which every locked round sets, even
 // at 0 damage. With no such kart (a shielded target, a lost tie, no lock), it goes to the point 30 m along the
-// shooter's forward from the muzzle.
+// shooter's forward from the muzzle. A SentryTracer (M6 D15) comes from a resting turret whose aux is roundTicks (it
+// fired on the update's last tick), at most once per tick; its target is found by the same rule with the turret's
+// owner as the shooter, else the nearest other live kart.
 struct FeedCue {
     CueKind kind;
     core::Vec3 position;
@@ -65,7 +82,8 @@ struct FeedCue {
 };
 
 // A kill-feed line, "KART 3 · ROCKETS · YOU" (killer · cause · victim), or "VOID · KART 4" with no credited seat.
-// Names come from seatName (SeatName.hpp).
+// Names come from seatName (SeatName.hpp). M6: a Void wreck whose victim is in a Lava hazard says "LAVA" (D4), and a
+// Ram by a killer in Overdrive says "OVERDRIVE" rather than "SPIKES" (D14).
 struct FeedLine {
     std::string text;
     float ageSeconds;
@@ -75,6 +93,9 @@ struct FeedLine {
 // are that match's.
 class MatchFeed {
   public:
+    MatchFeed() = default;
+    explicit MatchFeed(sim::ArenaFeatures features); // the match's arena's: lava, pads and teleporters (M6)
+
     // present: the predicted tick (PredictedClient::predictedTick(), predicted.tick). actions: the ledger's actions
     // since the last pump, each consumed once. dtSeconds: the frame's time, which ages the lines and the banner.
     void update(sim::Tick present, std::span<const net::LedgerAction> actions, const sim::WorldState& predicted,
@@ -96,11 +117,15 @@ class MatchFeed {
     };
 
     void play(const sim::SimEvent& e, const sim::WorldState& predicted);
-    void confirm(const sim::SimEvent& e, uint8_t ownSeat);
+    void confirm(const sim::SimEvent& e, uint8_t ownSeat, const sim::WorldState& predicted);
+    [[nodiscard]] bool inLava(core::Vec3 p) const;
+    void arenaCues(const sim::KartState& was, const sim::KartState& k, uint8_t seat);
+    void sentryCues(sim::Tick present, const sim::WorldState& predicted);
     void countKill(sim::Tick tick);
     void setBanner(std::string_view text);
     void stateCues(sim::Tick present, const sim::WorldState& predicted);
 
+    sim::ArenaFeatures features_;
     std::vector<FeedCue> cues_;
     std::vector<FeedLine> lines_;
     std::string banner_;

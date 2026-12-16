@@ -10,6 +10,7 @@
   - every snapshot is a complete world state;
   - the packet limit is enforced by mechanism;
   - the gate assumes one projectile per 15 ticks per seat.
+- **M6 content (2026-12-16):** protocol 4 widens four snapshot codes from 3 to 4 bits for v1's 8 weapons and carries each player's kart look; the four new weapons resolve as the mechanisms below say. The v1 gate holds the budgets with all 8 weapons: down peak 123.2 kbps. See "M6 content values".
 - **M5 online (2026-12-15):** ENet behind the transport interface, protocol 3 with the lobby, and the netem gate on real ENet sessions. **Amended:** a predicted wreck is no longer shown immediately, but once it is certain or the server confirms it, and a false wreck is now a shown wreck that is undone (D14). Rotation corrections are smoothed (D15). See "M5 online values".
 - **M4 bots (2026-12-14):** bot inputs travel as relayed inputs, like any remote kart's, within the budgets. The bot net gate measured a down peak of 126.3 kbps. See "M4 bot values".
 - **M3 combat (2026-12-08):** protocol 2, two-phase damage, ties by PCG draw, and the spawn carried in state, not in the kill event (D9). The combat gate holds the budgets: down peak 120.6 kbps. See "M3 combat values".
@@ -371,6 +372,32 @@ D-numbers are the [M5 plan](../superpowers/plans/2026-12-15-m5-online.md)'s, app
 - **The final gate, on a quiet machine:** on 2026-12-16 at load 1.7–3.2: case 150 down 119.8 / up 34.1 kbps, 0 visible jumps, 16 server wrecks shown 128 times on 8 clients with 0 false, show delay p95 13 ticks, delivery 0.970, replay p95 14; case 250 down 123.5 / up 35.2 kbps, 0 false wrecks, 0 resyncs, replay p95 19 (reported); test-online.sh: Linux, Wine and host digests all equal, 0 resyncs, room owner-thread violations 0.
 
 **Unchanged:** the snapshot decoder's per-owner entity caps (M2's "revisit in M5"). The entity store's guard keeps the client memory-safe, and the `PredictedClient` fuzz case (20,000 mutated and truncated packets) proves it on internet-shaped input, so nothing more is added. No shared number changes.
+
+### M6 content values (2026-12-16)
+
+D-numbers are the [M6 plan](../superpowers/plans/2026-12-15-m6-content.md)'s, approved by its coordinator under the owner's delegation; the owner can overrule any of them, D17 (the protocol) first. Changing one is a protocol or rules change, so the owner is asked first.
+
+**Protocol 4** (`kProtocolVersion` = 4, D17; one bump, after M5's protocol 3)
+- **Four codes grow from u3 to u4:** the event kind, the entity kind, `KartWrecked`'s cause and `LootPicked`'s weapon. The causes are 1–9 (Stinger, Rocket, Mine, Ram, Void, and M6's Shell, Frost, Sentry and Shatter), the weapons 1–8, and the entity kinds gain Shell (7), FrostShot (8) and Sentry (9). There is no new event kind: the u3 kind was full at M3, and v1.0 freezes the wire for public servers, so this was the last cheap chance, at 1 bit per event.
+- **The kart look** (`KartLookBytes`: paint, topper, wheels and a reserved byte) goes at the end of `Join` (63 B; its frozen 11-byte prefix is unchanged) and in every `LobbyState` slot (23 B, so `LobbyState` is 221 B). A bot's and an empty slot's look are 0, the default. Looks are bytes on the wire, as names are: a game clamps a look it receives to the catalogue (`clampLook`) before it draws it. `Welcome` is unchanged at 24 B.
+- **The arena table** (`net/model/ArenaIds`) forwards to `sim::Arenas`: ids 0, 1 and 2 (Proving Grounds, Lava Isle and Sky Docks), still a u8.
+- **One source for the rules,** `onlineRules(StartMatch)`, now returns `v1MatchRules()` with the lobby's combat switch and length, so a client never predicts with M3's loot weights while the server rolls v1's (D16). Practice and `--sim-match --combat` take the same rules. `MatchRules{}` keeps M3's table, so every M1–M4 golden holds.
+- **0.6 and 0.7 refuse each other:** `Join`'s frozen prefix gets a protocol-3 game `Reject{VersionMismatch}`, and discovery replies carry the protocol, so a protocol-3 server is not listed.
+
+**The new weapons on the mechanisms above** (D12–D15)
+- **Boomer** (lobbed, hold-to-charge): 4 shells; the charge is the ticks held, up to 60, and the range runs from 8 m to 30 m with it; the shell rides the muzzle through the 6-tick wind-up from the release, then flies a 45° lob, at most 240 ticks. A direct hit is lethal; the splash does 45 within 4 m.
+- **Frost Blaster** (straight projectile plus a status): 3 shots at 45 m/s for 120 ticks, after the 6-tick wind-up. A hit on a surviving, unshielded kart does 10 and sets `freezeTicks` to 150. A frozen kart neither drives nor fires (a running Stinger pauses). A kart frozen at the start of phase 5c that takes **any** damage entry, a bump's included, is wrecked: cause `Shatter`, credited to that entry's attacker.
+- **Overdrive** (ramming buff plus invulnerability): 300 ticks at 1.45 times the top speeds, steering unchanged. `applyDamage` skips a kart in Overdrive as it skips a shield, so it takes no damage and gives no credit. It pushes a lethal `Ram` on every touching kart not in Overdrive, so Overdrive against Overdrive does nothing and Overdrive beats the Spike Ring. Its kill is credited as a `Ram`.
+- **Sentry** (deployable): dropped 2 m behind the kart, it falls and rests where it first touches the arena, lives 600 ticks and cannot be destroyed; one per owner. While resting it fires every 10 ticks at the nearest live enemy of its owner within 25 m in sight (the Stinger's cast, from 0.6 m above it). Its rounds are damage entries, 2 each, not entities, and emit no event; the tracer is drawn from the owner's live turret by the Stinger's `lastAttacker` rule.
+- **Loot (D16):** `kV1LootWeights` = Stinger 14, Tri-Rockets 18, Pocket Mines 14, Spike Ring 10, Boomer 12, Frost Blaster 12, Overdrive 8, Sentry 12 (of 100).
+- **Arena features** (D4–D6) hold no state and emit no event, so nothing about them is on the wire: lava is a hazard box that wrecks with cause `Void` (presentation names lava from the wreck's position), a jump pad sets a grounded kart's velocity, and a teleporter moves a kart to its exit, which `interpolatePose` already snaps.
+
+**The v1 bandwidth (Task 15)**
+- **The v1 gate** (`net/CombatGateTest`, "the v1 gate"): M3's combat gate run with `v1MatchRules`: 8 clients at 150 ± 20 ms with 2% loss, every seat firing every 15 ticks, a 45 s match in a 60 s run, at seed 2, the first whose match spawns every v1 entity kind (seed 1 never rolls Pocket Mines or a Boomer). It needs every client synced, no malformed packet, the events and standings agreeing, no event overflow, all 5 entity kinds (Rocket, Mine, Shell, FrostShot, Sentry) on the wire and all 8 weapons used (`weaponsOk()`).
+  - **Measured:** down peak **123.2 kbps** (≤ 256; M3's gate 120.6), up peak **36.3 kbps** (≤ 48). Seeds 1–8 all measured 116–127 kbps down and 33–37 kbps up.
+- **The synthetic worst case** (`net/SnapshotLimitTest`): the ruling's every-tick case is now 1,352 B with all 32 events (10,813 bits) and fits one packet: 370 kbps with the relay, against the 384 kbps tripwire. With a changed match block, 1,356 B goes out with 23 events and the rest wait: 371 kbps.
+- **Sentry rounds and freezes are state, not entities or events,** and the entity caps are unchanged, so no remedy applies. No shared number changes.
+- **The final gate's figures:** check-all.sh --quick on 2026-12-16 (the local Linux and Wine container steps are left to GitHub CI): 11 of 12 steps pass, among them the dev and ASan/UBSan suites, warnings as errors, the off-screen runs with every golden and the menu, save and arena smokes; the soak step's only miss is Sky Docks' bot soak, reported, not gated (R-M6-6).
 
 ### Host loss and cheating
 

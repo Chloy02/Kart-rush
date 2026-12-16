@@ -28,7 +28,8 @@ struct Bindings {
 
 // Today's keys (InputMap's mapDrive and its Pause): W/Up, S/Down, A/Left, D/Right, Space/none, Escape/P.
 [[nodiscard]] Bindings defaultBindings();
-// The keys no action may be bound to: Escape (Pause's default keeps it), F11 (fullscreen) and F12 (screenshot).
+// The keys no action may be bound to: Escape (Pause's default keeps it), F11 (fullscreen), F12 (screenshot), and Q and
+// Enter (a match's quit and play again).
 [[nodiscard]] bool reservedKey(KeyCode k);
 
 struct Settings {

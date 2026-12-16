@@ -45,11 +45,15 @@ class Mixer {
     // kMixRate; `engineLoop` is mono and loops; `music` is indexed by MusicTrack.
     void load(std::vector<std::vector<int16_t>> sfx, std::vector<int16_t> engineLoop, std::vector<MusicBuffer> music);
 
-    // Main thread: each posts one command; a full queue drops it and counts it.
+    // Main thread: each posts one command; a full queue drops it and counts it. A dropped setMusic or setBus is also
+    // kept, the latest of each, for retryPending() (review M2: an engine flood must not lose the music for good).
     void play(SfxId id, float pan, float gain);
     void setEngine(uint8_t seat, EngineVoice v);
     void setMusic(std::optional<MusicTrack> t); // nullopt: no music; a change crossfades over 0.5 s
     void setBus(MixBus b);
+    // Main thread, once a frame (SfxBank::update): posts the kept setMusic and setBus; one dropped again is counted and
+    // kept again.
+    void retryPending();
 
     // The audio thread (or a test): drains the commands, then mixes `frames` stereo frames into `interleaved` (L, R,
     // L, R...), each sample limited to [-1, 1].

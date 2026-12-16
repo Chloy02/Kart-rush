@@ -14,16 +14,17 @@
 #include "game/render/KartMesh.hpp"
 #include "game/render/MeshData.hpp"
 #include "game/render/Renderer.hpp"
+#include "game/save/Cosmetics.hpp"
+#include "game/save/Profile.hpp"
 #include "game/screens/Screens.hpp"
 #include "game/ui/Hud.hpp"
 #include "game/ui/HudLayout.hpp"
 #include "net/client/PredictedClient.hpp"
-#include "net/model/ArenaIds.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
 #include "sim/kart/KartState.hpp"
 #include "sim/match/Weapons.hpp"
-#include "sim/world/ProvingGrounds.hpp"
+#include "sim/world/Arenas.hpp"
 
 #include <algorithm>
 #include <array>
@@ -56,6 +57,16 @@ const char* boolean(bool value)
 
 constexpr sim::Tick kSmokeTicks = 6;    // a wrecked kart's smoke: one puff every 0.1 s (wave-A contract notes)
 constexpr float kTracerSeconds = 0.05f; // a Stinger tracer stays up for one round's 3 ticks, so the stream is unbroken
+constexpr float kEngineGain = 0.5f;     // an engine at full loudness, under the effects bus
+constexpr float kMaxSpeedRatio = 1.5f;  // Overdrive's top speed is 1.45 times the plain one
+constexpr int kTopLevel = 20;           // clampLook at the top level drops only values the catalogue does not have
+constexpr float kEngineSeconds = 1.0f / 120.0f; // the engines are updated at most 120 times a second (review M2)
+
+// Your look in practice: the profile's, as far as your level unlocks it (D23).
+KartLook ownLook(const Profile& p)
+{
+    return clampLook(p.look, levelForXp(p.xp));
+}
 
 // D13's banner: the first row of the standings, or "DRAW" when the first place is shared.
 std::string winnerText(std::span<const sim::StandingRow> standings, uint8_t ownSeat)
@@ -102,10 +113,54 @@ CueEffect cueEffect(CueKind kind)
         return {std::nullopt, SfxId::RocketLaunch};
     case CueKind::Drop:
         return {std::nullopt, SfxId::MineDrop};
+    case CueKind::ShellLob:
+        return {std::nullopt, SfxId::ShellLob};
+    case CueKind::ShellBlast:
+        return {Burst::ShellBlast, SfxId::ShellBlast};
+    case CueKind::FrostShot:
+        return {std::nullopt, SfxId::FrostShot};
+    case CueKind::FrostHit:
+        return {Burst::FrostHit, std::nullopt};
+    case CueKind::Freeze:
+        return {std::nullopt, SfxId::Freeze};
+    case CueKind::Shatter:
+        return {Burst::Shatter, SfxId::Shatter};
+    case CueKind::OverdriveOn:
+        return {Burst::OverdriveOn, SfxId::OverdriveOn};
+    case CueKind::SentryDeploy:
+        return {Burst::SentryDeploy, SfxId::SentryDeploy};
+    case CueKind::SentryTracer:
+        return {std::nullopt, SfxId::SentryRound};
+    case CueKind::PadLaunch:
+        return {Burst::PadLaunch, SfxId::PadLaunch};
+    case CueKind::Teleport:
+        return {Burst::Teleport, SfxId::Teleport};
+    case CueKind::LavaSink:
+        return {Burst::LavaSplash, SfxId::LavaHiss};
     case CueKind::Fade:
         break;
     }
     return {};
+}
+
+EngineVoice engineVoice(const sim::KartState& k, float topSpeed, SfxMix mix, std::optional<int8_t> ownThrottle)
+{
+    if (k.active == 0 || k.life != sim::LifeState::Driving || !(topSpeed > 0.0f)) {
+        return {}; // gain 0
+    }
+    const float load = ownThrottle ? static_cast<float>(std::abs(*ownThrottle)) / 127.0f : 0.0f;
+    EngineVoice v;
+    v.rate = 0.6f + 1.2f * std::min(length(k.velocity) / topSpeed, kMaxSpeedRatio) + 0.15f * load;
+    v.gain = std::min(kEngineGain * mix.volume * (ownThrottle ? 0.7f + 0.6f * load : 1.0f), 1.0f);
+    v.pan = mix.pan;
+    return v;
+}
+
+MatchResult matchResult(std::span<const sim::StandingRow> standings, uint8_t ownSeat, int kills)
+{
+    const auto own = std::find_if(standings.begin(), standings.end(),
+                                  [ownSeat](const sim::StandingRow& r) { return r.seat == ownSeat; });
+    return {.kills = kills, .finished = true, .won = own != standings.end() && own->rank == 1};
 }
 
 uint32_t eventSeed(const sim::SimEvent& e)
@@ -159,7 +214,7 @@ HudModel matchHud(const sim::WorldState& predicted, const sim::MatchState& confi
 }
 
 struct PracticeScreen::Round {
-    explicit Round(const LocalMatchConfig& cfg) : match(cfg) {}
+    Round(const LocalMatchConfig& cfg, const sim::ArenaFeatures& features) : match(cfg), feed(features) {}
 
     struct LiveTracer {
         TracerDraw draw;
@@ -173,10 +228,12 @@ struct PracticeScreen::Round {
     std::set<sim::SimEvent> cancelled; // every event the ledger cancelled, for cancel_then_play
     sim::Tick smokeTick = 0;           // the predicted tick of the last frame, for the smoke's cadence
     bool endSounded = false;           // MatchEnd has played
+    bool xpAwarded = false;            // M6 D22: once, at the results
+    int kills = 0;                     // your confirmed kills, for the XP
     // The telemetry's counts.
     int plays = 0, confirms = 0, cancels = 0, cancelThenPlay = 0, entities = 0, pickups = 0, wrecks = 0, respawns = 0;
 
-    void count(const net::LedgerAction& a)
+    void count(const net::LedgerAction& a, uint8_t ownSeat)
     {
         switch (a.kind) {
         case net::LedgerActionKind::Play:
@@ -188,6 +245,9 @@ struct PracticeScreen::Round {
             entities += a.event.kind == sim::EventKind::EntitySpawned ? 1 : 0;
             pickups += a.event.kind == sim::EventKind::LootPicked ? 1 : 0;
             wrecks += a.event.kind == sim::EventKind::KartWrecked ? 1 : 0;
+            kills += a.event.kind == sim::EventKind::KartWrecked && a.event.seatB == ownSeat && a.event.seatA != ownSeat
+                         ? 1
+                         : 0;
             break;
         case net::LedgerActionKind::Cancel:
             ++cancels;
@@ -200,17 +260,23 @@ struct PracticeScreen::Round {
 // The player's seat in practice is 0: the client takes the lowest free one, and the bots (or scripted karts) hold the
 // rest (LocalMatch).
 PracticeScreen::PracticeScreen(App& app, LocalMatchConfig first)
-    : app_(app), online_(first.online != nullptr), ownSeat_(online_ ? first.start.seat : 0),
-      round_(std::make_unique<Round>(first))
+    : app_(app), config_(first), online_(first.online != nullptr), ownSeat_(online_ ? first.start.seat : 0)
 {
-    // Online, StartMatch's arena: its decoder takes only ids in ArenaIds.
-    const sim::ArenaDef arena = online_ ? net::arenaForId(first.start.arenaId).value() : sim::provingGrounds();
+    const sim::ArenaDef arena = arenaOf(first); // online, StartMatch's
+    const auto arenaId = online_ ? static_cast<sim::ArenaId>(first.start.arenaId) : first.arena;
+    arenaName_ = arena.name;
+    arena_ = arenaId;
+    arenaMusic_ = arenaId == sim::ArenaId::SkyDocks ? MusicTrack::Arena2 : MusicTrack::Arena1; // D19's mapping
+    features_ = arena.features;
+    round_ = std::make_unique<Round>(first, features_);
     spawns_ = arena.spawns;
     lootPoints_ = arena.lootPoints;
     const sim::HandlingDef handling{}; // the match's: ClientConfig's and MatchConfig's default
+    topSpeed_ = handling.topSpeed;
     std::vector<MeshData> karts;
     for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
-        karts.push_back(buildKartMesh(handling, seat));
+        // A look from the network is clamped before it indexes the catalogue (D23); the default look is the old mesh.
+        karts.push_back(buildKartMesh(handling, seat, clampLook(first.looks[seat], kTopLevel)));
     }
     std::string error;
     if (!app_.renderer().init(renderSettingsFrom(app_.options()), buildArenaVisual(arena), karts, error)) {
@@ -218,28 +284,49 @@ PracticeScreen::PracticeScreen(App& app, LocalMatchConfig first)
     }
 }
 
-PracticeScreen::~PracticeScreen() = default;
+PracticeScreen::~PracticeScreen()
+{
+    if (SfxBank* const sfx = app_.sfx(); sfx != nullptr) {
+        for (uint8_t seat = 0; seat < kEngineVoices; ++seat) {
+            sfx->setEngine(seat, {}); // the engines stop with the match
+        }
+    }
+}
 
 void PracticeScreen::update(float dtSeconds)
 {
+    if (left_) {
+        return;
+    }
     const Input& input = app_.input();
     if (input.pressed(Action::Pause)) {
         paused_ = !paused_;
     }
     const bool results = hud_.results; // the overlay as last drawn
     if ((paused_ || results) && input.pressed(Action::Quit)) {
+        if (quitsToTitle(app_.options())) { // online, the title replaces OnlineScreen, which holds this one
+            app_.setScreen(makeTitleScreen(app_));
+            left_ = true;
+            return;
+        }
         app_.quit();
     }
     const auto down = [&input](Key k) { return input.state().keys[static_cast<size_t>(k)]; };
     const bool enter = down(Key::Enter);
     if (!online_ && playAgainPressed(results, enter, enterHeld_, down(Key::LeftAlt) || down(Key::RightAlt))) {
         round_.reset(); // the old match's server thread is joined before the new one starts
-        round_ = std::make_unique<Round>(matchConfigFrom(app_.options(), ++matchNumber_));
+        LocalMatchConfig next = config_;
+        next.matchSeed = ++matchNumber_;
+        round_ = std::make_unique<Round>(next, features_);
         paused_ = false;
     }
     enterHeld_ = enter;
+    const sim::InputCmd drive = input.drive();
+    throttle_ = paused_ ? int8_t{0} : drive.throttle;
+    const bool fireHeld = !paused_ && (drive.buttons & sim::kFireHeld) != 0;
+    fireHeldSeconds_ = fireHeld ? fireHeldSeconds_ + dtSeconds : 0.0f;
     // Paused, your kart gets neutral input and the match runs on, as online (D5).
-    round_->match.setLocalInput(paused_ ? sim::InputCmd{} : input.drive());
+    round_->match.setLocalInput(paused_ ? sim::InputCmd{} : drive);
     round_->match.pump();
     present(dtSeconds);
 }
@@ -261,7 +348,7 @@ void PracticeScreen::present(float dtSeconds)
 
     const std::span<const net::LedgerAction> actions = client.ledger().actions();
     for (const net::LedgerAction& a : actions) {
-        r.count(a);
+        r.count(a, ownSeat_);
     }
     r.feed.update(client.predictedTick(), actions, world, ownSeat_, dtSeconds);
 
@@ -291,7 +378,7 @@ void PracticeScreen::present(float dtSeconds)
                     : sim::SimEvent{world.tick, {}, cue.seat, sim::kNoSeat, static_cast<uint8_t>(cue.kind), 0};
             r.particles.emit(*effect.burst, cue.position, eventSeed(key));
         }
-        if (cue.kind == CueKind::Tracer) {
+        if (cue.kind == CueKind::Tracer || cue.kind == CueKind::SentryTracer) {
             r.tracers.push_back({{cue.position, cue.to, cue.seat}, 0.0f});
         }
         if (sfx != nullptr && effect.sound) {
@@ -303,6 +390,33 @@ void PracticeScreen::present(float dtSeconds)
         if (sfx != nullptr) {
             sfx->play(SfxId::MatchEnd, 0.5f, 1.0f);
         }
+    }
+    // D19: the arena's music while the match runs, the menu's at the results.
+    const MusicTrack music = phase == MatchPhase::Results ? MusicTrack::Menu : arenaMusic_;
+    if (sfx != nullptr && music_ != music) {
+        sfx->setMusic(music);
+        music_ = music;
+    }
+    engineSeconds_ += dtSeconds;
+    if (sfx != nullptr && engineSeconds_ >= kEngineSeconds) { // 8 posts each: a fast frame rate would fill the queue
+        engineSeconds_ = 0.0f;
+        for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
+            const std::optional<int8_t> load = seat == ownSeat_ ? std::optional<int8_t>(throttle_) : std::nullopt;
+            sfx->setEngine(seat,
+                           engineVoice(world.karts[seat], topSpeed_, mixFor(view_, seats[seat].pose.position), load));
+        }
+    }
+    // M6 D22: the match's XP, once, at the results, into the profile, which is saved (App::saveProfile: only when it
+    // may be written).
+    if (phase == MatchPhase::Results && !r.xpAwarded) {
+        r.xpAwarded = true;
+        const MatchResult result = matchResult(standings, ownSeat_, r.kills);
+        Profile& profile = app_.profile();
+        profile.xp += static_cast<uint32_t>(matchXp(result));
+        profile.matches += 1;
+        profile.kills += static_cast<uint32_t>(std::max(result.kills, 0));
+        profile.wins += result.won ? 1u : 0u;
+        app_.saveProfile();
     }
     if (world.tick / kSmokeTicks != r.smokeTick / kSmokeTicks) { // wrecks trail smoke
         for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
@@ -332,11 +446,19 @@ void PracticeScreen::present(float dtSeconds)
     hud_.pingMs = client.stats().srttUs > 0 ? static_cast<int>(client.stats().srttUs / 1000) : -1;
     hud_.synced = client.synced();
     hud_.paused = paused_;
+    hud_.arena = arena_;
     hud_.view = view_;
+    if (hud_.weapon == sim::WeaponKind::Boomer && fireHeldSeconds_ > 0.0f) { // the charge while fire is held
+        hud_.charge = chargeFraction(static_cast<uint32_t>(fireHeldSeconds_ * static_cast<float>(sim::kTickHz)));
+    }
 }
 
 void PracticeScreen::draw()
 {
+    if (left_) {
+        ClearBackground(Color{18, 16, 30, 255}); // the title has initialised the renderer with its own scene
+        return;
+    }
     // Minimised, raylib keeps the last size (its framebuffer callback ignores 0 x 0), so 0 x 0 is passed here, which
     // the renderer skips (review m1).
     const bool hidden = IsWindowMinimized();
@@ -373,7 +495,8 @@ std::string PracticeScreen::telemetry() const
            field("cancel_then_play", r.cancelThenPlay) +
            ",\"match_over\":" + boolean(sim::matchOver(world, client.rules())) +
            ",\"results\":" + boolean(hud_.results) + ",\"match\":" + std::to_string(matchNumber_) +
-           ",\"presented_differs\":" + boolean(&client.presented() != &client.predicted()) + "}";
+           ",\"presented_differs\":" + boolean(&client.presented() != &client.predicted()) + ",\"arena\":\"" +
+           arenaName_ + "\"}";
 }
 
 std::string PracticeScreen::finish()
@@ -392,7 +515,7 @@ std::string PracticeScreen::finish()
            ",\"server_owner_thread_violations\":" + std::to_string(match.serverOwnerThreadViolations()) +
            ",\"spawn\":[" + number(spawn.ground.x) + "," + number(spawn.ground.z) + "," + number(spawn.yawRad) +
            "],\"hud_status_panel\":[" + std::to_string(left) + "," + std::to_string(top) + "," +
-           std::to_string(right - left) + "," + std::to_string(bottom - top) + "]}";
+           std::to_string(right - left) + "," + std::to_string(bottom - top) + "],\"arena\":\"" + arenaName_ + "\"}";
 }
 
 bool PracticeScreen::ready() const
@@ -407,13 +530,14 @@ const LocalMatch& PracticeScreen::match() const
 
 std::unique_ptr<Screen> makePracticeScreen(App& app)
 {
-    return std::make_unique<PracticeScreen>(app, matchConfigFrom(app.options()));
+    LocalMatchConfig cfg = matchConfigFrom(app.options());
+    cfg.looks[0] = ownLook(app.profile());
+    return std::make_unique<PracticeScreen>(app, std::move(cfg));
 }
 
-// Task 17's stub, so that Task 18's title links: Task 19 builds the match from the setup.
-std::unique_ptr<Screen> makePracticeScreen(App& app, const PracticeSetup& /*setup*/)
+std::unique_ptr<Screen> makePracticeScreen(App& app, const PracticeSetup& setup)
 {
-    return makePracticeScreen(app);
+    return std::make_unique<PracticeScreen>(app, matchConfigFrom(app.options(), setup, ownLook(app.profile())));
 }
 
 } // namespace kr::game

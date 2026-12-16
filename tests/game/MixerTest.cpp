@@ -268,6 +268,31 @@ TEST_CASE("300 posts before a render drop 44 and count them, and a render makes 
     CHECK(m.droppedCommands() == 300 - kCommandCapacity);
 }
 
+TEST_CASE("review M2: a setMusic or setBus that a full queue dropped is kept, the latest of each, and retryPending() "
+          "posts it once there is room")
+{
+    Mixer m;
+    m.load({}, {}, {stereoOf(constant(16384, 100)), stereoOf(constant(8192, 100))});
+    for (int i = 0; i < kCommandCapacity; ++i) { // a frame's flood of engine updates fills the queue
+        m.setEngine(0, EngineVoice{});
+    }
+    m.setMusic(MusicTrack::Arena1);
+    m.setMusic(MusicTrack::Menu); // the latest is the one kept
+    m.setBus(MixBus{0.5f, 1.0f, 1.0f});
+    CHECK(m.droppedCommands() == 3);
+    m.retryPending(); // still full: both dropped again, and still kept
+    CHECK(m.droppedCommands() == 5);
+    CHECK(std::abs(left(render(m, 64), 63)) <= kTiny); // the render drains the engines' commands: no music yet
+    m.retryPending();
+    CHECK(m.droppedCommands() == 5);
+    CHECK(left(render(m, kMixRate), kMixRate - 1) == doctest::Approx(0.25f)); // Menu, at master 0.5
+    m.retryPending(); // nothing is pending now: the empty queue takes exactly kCommandCapacity more
+    for (int i = 0; i < kCommandCapacity; ++i) {
+        m.setEngine(0, EngineVoice{});
+    }
+    CHECK(m.droppedCommands() == 5);
+}
+
 TEST_CASE("commands apply in the order they were posted")
 {
     Mixer m;

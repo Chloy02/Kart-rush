@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <doctest/doctest.h>
 #include <limits>
+#include <vector>
 
 using namespace kr::game;
 using kr::sim::EntityKind;
@@ -42,7 +43,7 @@ TEST_SUITE("game/entity-mesh") {
 
 TEST_CASE("every entity kind, the crystal and the Spike Ring are small meshes the renderer accepts")
 {
-    for (int kind = 1; kind <= 6; ++kind) {
+    for (int kind = 1; kind <= 9; ++kind) { // M6: the Shell, the FrostShot and the Sentry too
         CAPTURE(kind);
         checkMesh(buildEntityMesh(static_cast<EntityKind>(kind)));
     }
@@ -77,6 +78,46 @@ TEST_CASE("a rocket points along +Z")
         back = std::min(back, v.position.z);
     }
     CHECK(front > -back); // the nose is further forward than the tail is back
+}
+
+TEST_CASE("M6: the Shell, the FrostShot and the Sentry each have their own look, not a rocket's or a mine's")
+{
+    const auto colours = [](EntityKind kind) {
+        std::vector<uint32_t> out;
+        for (const Vertex& v : buildEntityMesh(kind).vertices) {
+            out.push_back(static_cast<uint32_t>(v.color.r) << 16 | static_cast<uint32_t>(v.color.g) << 8 | v.color.b);
+        }
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+        return out;
+    };
+    const std::vector<std::vector<uint32_t>> looks{colours(EntityKind::Rocket), colours(EntityKind::Mine),
+                                                   colours(EntityKind::Shell), colours(EntityKind::FrostShot),
+                                                   colours(EntityKind::Sentry)};
+    for (size_t a = 0; a < looks.size(); ++a) {
+        for (size_t b = a + 1; b < looks.size(); ++b) {
+            CAPTURE(a);
+            CAPTURE(b);
+            CHECK(looks[a] != looks[b]);
+        }
+    }
+    // The frost shot reads as ice: every vertex bluer than it is red.
+    for (const Vertex& v : buildEntityMesh(EntityKind::FrostShot).vertices) {
+        CHECK(v.color.b > v.color.r);
+    }
+}
+
+TEST_CASE("M6: the Sentry stands on its base at -radius, as the sim rests it, and the shell fits its sphere")
+{
+    const MeshData sentry = buildEntityMesh(EntityKind::Sentry);
+    float lowest = std::numeric_limits<float>::infinity();
+    for (const Vertex& v : sentry.vertices) {
+        lowest = std::min(lowest, v.position.y);
+    }
+    CHECK(lowest == doctest::Approx(-kr::sim::kindDef(EntityKind::Sentry).radius).epsilon(1.0e-4));
+    for (const Vertex& v : buildEntityMesh(EntityKind::Shell).vertices) {
+        CHECK(kr::core::length(v.position) <= 1.5f * kr::sim::kindDef(EntityKind::Shell).radius);
+    }
 }
 
 TEST_CASE("the supply crystal is an octahedron, amber, with no mark")

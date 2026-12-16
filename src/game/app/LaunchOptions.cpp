@@ -179,7 +179,9 @@ ParseStatus parseLaunchOptions(std::span<const std::string_view> args, LaunchOpt
             }
             const std::string_view value = args[++i];
             if (!parseValue(arg, value, out)) {
-                error = std::string(arg) + " '" + std::string(value) + "' is out of range or malformed";
+                error = arg == "--password" // a password never reaches a log, even a bad one (M5 review)
+                            ? "--password is too long: at most " + std::to_string(net::kPasswordBytes) + " bytes"
+                            : std::string(arg) + " '" + std::string(value) + "' is out of range or malformed";
                 return ParseStatus::Error;
             }
         } else {

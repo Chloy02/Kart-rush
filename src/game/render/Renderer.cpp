@@ -32,13 +32,17 @@ namespace {
 constexpr int kShadowUnit = 8;                       // ADR-001; DrawMesh binds only the units its material has maps for
 constexpr Vector3 kGroundLight{0.40f, 0.36f, 0.33f}; // the hemisphere's ambient, from below; the rest is SceneLook's
 
-constexpr float kWreckShade = 0.3f;              // a wreck is its kart, darkened (D22)
-constexpr Rgba8 kShieldColor{90, 220, 255, 255}; // glowing (alpha: emissive)
+constexpr float kWreckShade = 0.3f;                 // a wreck is its kart, darkened (D22)
+constexpr Rgba8 kShieldColor{90, 220, 255, 255};    // glowing (alpha: emissive)
+constexpr Rgba8 kOverdriveColor{255, 120, 30, 255}; // M6: hot, glowing
+constexpr Rgba8 kIce{200, 236, 255, 255};           // M6: a frozen kart is its kart, iced over
+constexpr float kIceMix = 0.65f;
 constexpr float kTracerWidthM = 0.08f;
-constexpr int kEntityMeshKinds = 6; // EntityKind 1 to 6: M1's test kinds, Rocket and Mine
-// The batch's room: every particle, a shield ring per seat and 64 tracers, 6 vertices each.
+constexpr int kEntityMeshKinds =
+    9; // EntityKind 1 to 9: M1's test kinds, Rocket, Mine, and M6's Shell, FrostShot, Sentry
+// The batch's room: every particle, a shield and an Overdrive ring per seat and 64 tracers, 6 vertices each.
 constexpr int kBillboardCapacity =
-    6 * (static_cast<int>(ParticleSystem::kMaxParticles) + sim::kMaxKarts * kShieldSegments + 64);
+    6 * (static_cast<int>(ParticleSystem::kMaxParticles) + 2 * sim::kMaxKarts * kShieldSegments + 64);
 constexpr std::array<gl::VertexAttrib, 3> kBillboardAttribs{{
     {0, 3, false, static_cast<int>(offsetof(BillboardVertex, position))},
     {1, 2, false, static_cast<int>(offsetof(BillboardVertex, cornerU))},
@@ -168,6 +172,7 @@ struct Renderer::Impl {
     SceneLook look;
     std::vector<Mesh> karts;    // one per seat
     std::vector<Mesh> wrecks;   // one per seat: its kart, darkened
+    std::vector<Mesh> frozen;   // one per seat: its kart, iced over (M6)
     std::vector<Mesh> entities; // EntityKind k at k - 1
     Mesh loot{}, spikeRing{};
     float kartGroundY = 0.0f, kartReach = 1.0f; // kart space: the wheels' lowest point; the farthest from the centre
@@ -255,7 +260,7 @@ void Renderer::Impl::drawDynamic(const RenderList& list, const Material& m)
     };
     for (const KartDraw& kart : list.karts) {
         if (kart.seat < karts.size()) {
-            draw(kart.wrecked ? wrecks[kart.seat] : karts[kart.seat], kart.pose);
+            draw(kart.wrecked ? wrecks[kart.seat] : kart.frozen ? frozen[kart.seat] : karts[kart.seat], kart.pose);
             if (kart.spiked) {
                 draw(spikeRing, kart.pose);
             }
@@ -280,6 +285,9 @@ void Renderer::Impl::drawBillboards(const RenderList& list, const CameraView& vi
     for (const KartDraw& kart : list.karts) {
         if (kart.shielded) {
             appendShieldRing(batch, kart.pose, kartGroundY + 0.04f, kartReach, kShieldColor);
+        }
+        if (kart.overdrive) {
+            appendShieldRing(batch, kart.pose, kartGroundY + 0.05f, kartReach + 0.3f, kOverdriveColor);
         }
     }
     for (const TracerDraw& t : list.tracers) {
@@ -366,6 +374,11 @@ bool Renderer::init(const RenderSettings& s, const ArenaVisual& arena, std::span
             v.color = pal::shade(v.color, kWreckShade);
         }
         r.wrecks.push_back(upload(wreck));
+        MeshData ice = kart;
+        for (Vertex& v : ice.vertices) {
+            v.color = pal::mix(v.color, kIce, kIceMix);
+        }
+        r.frozen.push_back(upload(ice));
     }
     // The shield ring and the Spike Ring's hoop fit the karts as drawn.
     r.kartGroundY = 0.0f;
@@ -401,7 +414,7 @@ void Renderer::shutdown()
         UnloadMesh(p.mesh);
     }
     r.props.clear();
-    for (const std::vector<Mesh>* meshes : {&r.karts, &r.wrecks, &r.entities}) {
+    for (const std::vector<Mesh>* meshes : {&r.karts, &r.wrecks, &r.frozen, &r.entities}) {
         for (const Mesh& mesh : *meshes) {
             UnloadMesh(mesh);
         }
@@ -415,6 +428,7 @@ void Renderer::shutdown()
     r.arena.clear();
     r.karts.clear();
     r.wrecks.clear();
+    r.frozen.clear();
     r.entities.clear();
     gl::destroyStreamBuffer(r.billboards);
     for (Shader* shader : {&r.lit, &r.depth, &r.fxaa, &r.particle, &r.litInstanced, &r.depthInstanced}) {

@@ -1,5 +1,5 @@
 {
   "gl_renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
   "gl_version": "4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5",
-  "note": "Re-recorded by M3 Task 12 (2026-12-07): practice is now the combat match, so both frames gain the loot crystals and the match HUD (leaderboard, HP and timer, in the HUD font) in place of M2's title panel."
+  "note": "M6: practice plays v1 loot; a pickup burst before frame 120 reseeds its sparkles (59 px). spawn.png only, re-recorded by M6 FX5 (2026-12-16); drive.png unchanged. Before that, M3 Task 12 (2026-12-07): practice became the combat match (loot crystals and the match HUD)."
 }

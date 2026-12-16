@@ -10,8 +10,12 @@
 #include "net/server/MatchServer.hpp"
 #include "sim/Events.hpp"
 #include "sim/SimTypes.hpp"
+#include "sim/WorldState.hpp"
+#include "sim/match/Weapons.hpp"
+#include "sim/world/EntityState.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <doctest/doctest.h>
@@ -448,5 +452,39 @@ TEST_CASE("a match with no client has no event to disagree about")
     CHECK(r.eventsAgree);
     CHECK(r.spuriousCorrections == 0);
     CHECK(r.botGuesses == 0);
+}
+
+TEST_CASE("weaponsInUse (M6 Task 16): a Boomer's shell, a Frost shot, Overdrive on and a Sentry; Sentry's bit 8 counts")
+{
+    using kr::sim::EntityKind;
+    using kr::sim::WeaponKind;
+    const auto bit = [](WeaponKind k) { return static_cast<uint16_t>(1u << static_cast<unsigned>(k)); };
+    kr::sim::WorldState w = kr::sim::emptyWorld(1);
+    w.karts[2].weapon = static_cast<uint8_t>(WeaponKind::Overdrive);
+    w.karts[2].ammo = 1; // held, not pressed
+    w.karts[2].weaponCooldown = 0;
+    CHECK(weaponsInUse(w) == 0);
+    w.karts[2].ammo = 0; // pressed: on while its cooldown runs
+    w.karts[2].weaponCooldown = 300;
+    CHECK(weaponsInUse(w) == bit(WeaponKind::Overdrive));
+    w.entityCount = 1;
+    w.entities[0].kind = EntityKind::Sentry;
+    CHECK(weaponsInUse(w) == (bit(WeaponKind::Overdrive) | bit(WeaponKind::Sentry)));
+    CHECK(bit(WeaponKind::Sentry) == 0x100); // past a u8
+
+    // Every v1 kind at once: bits 1-8, eight kinds.
+    w.karts[0].weapon = static_cast<uint8_t>(WeaponKind::Stinger);
+    w.karts[0].ammo = kr::sim::kStingerRounds - 1;
+    w.karts[1].weapon = static_cast<uint8_t>(WeaponKind::SpikeRing);
+    w.karts[1].weaponCooldown = 10;
+    const EntityKind kinds[] = {EntityKind::Sentry, EntityKind::Rocket, EntityKind::Mine, EntityKind::Shell,
+                                EntityKind::FrostShot};
+    w.entityCount = 0;
+    for (const EntityKind k : kinds) {
+        w.entities[w.entityCount++].kind = k;
+    }
+    const uint16_t all = weaponsInUse(w);
+    CHECK(all == 0x1FE);
+    CHECK(std::popcount(all) == kr::sim::kWeaponKinds - 1);
 }
 } // TEST_SUITE("net/audit")

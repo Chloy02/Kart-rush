@@ -10,6 +10,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <initializer_list>
+#include <optional>
 #include <utility>
 
 namespace kr::game {
@@ -82,6 +84,7 @@ struct Mixer::State {
     // kCommandCapacity divides 2^32, so `tail - head` is the queue's length across the wrap.
     std::array<Command, kCommandCapacity> ring{};
     std::atomic<uint32_t> head{0}, tail{0}, dropped{0};
+    std::optional<Command> pendingMusic, pendingBus; // the main thread's: dropped, for retryPending()
 
     // The audio thread's alone.
     std::array<OneShot, kOneShotVoices> shots{};
@@ -90,15 +93,25 @@ struct Mixer::State {
     MusicVoice fadingIn, fadingOut; // the track playing (or fading in), and the one it replaced
     MixBus bus;
 
-    void post(const Command& c)
+    bool post(const Command& c)
     {
         const uint32_t t = tail.load(std::memory_order_relaxed);
         if (t - head.load(std::memory_order_acquire) >= kCommandCapacity) {
             dropped.fetch_add(1, std::memory_order_relaxed);
-            return;
+            return false;
         }
         ring[t % kCommandCapacity] = c;
         tail.store(t + 1, std::memory_order_release);
+        return true;
+    }
+
+    // Posts `c`, or keeps it in `pending` for retryPending() when the queue is full.
+    void postOrKeep(Command c, std::optional<Command>& pending) // by value: `pending` may hold it
+    {
+        pending.reset();
+        if (!post(c)) {
+            pending = c;
+        }
     }
 
     void drain()
@@ -253,7 +266,7 @@ void Mixer::setMusic(std::optional<MusicTrack> t)
     Command c;
     c.kind = Command::Kind::Music;
     c.index = static_cast<uint8_t>(t.value_or(MusicTrack::Count));
-    state_->post(c);
+    state_->postOrKeep(c, state_->pendingMusic);
 }
 
 void Mixer::setBus(MixBus b)
@@ -262,7 +275,16 @@ void Mixer::setBus(MixBus b)
     c.kind = Command::Kind::Bus;
     c.bus = {clamped(b.master, 0.0f, 1.0f, 0.0f), clamped(b.effects, 0.0f, 1.0f, 0.0f),
              clamped(b.music, 0.0f, 1.0f, 0.0f)};
-    state_->post(c);
+    state_->postOrKeep(c, state_->pendingBus);
+}
+
+void Mixer::retryPending()
+{
+    for (std::optional<Command>* const pending : {&state_->pendingMusic, &state_->pendingBus}) {
+        if (*pending) {
+            state_->postOrKeep(**pending, *pending);
+        }
+    }
 }
 
 void Mixer::render(float* interleaved, int frames)

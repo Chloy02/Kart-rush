@@ -8,9 +8,10 @@
 - **Amended on 2026-11-03** (M1 planning, review finding 3): the no-misprediction claim holds on a stable link only. With jitter and loss, the rate is measured and reported (see Timing and difficulty).
 - **M1 measured it (2026-11-24):** on a flat link at 120 ms the bot-guess count is 0 at every fire cadence; at 150 ± 20 ms with 2% loss the rate is bursty, 0.03% to 0.88% across seeds 1–3, and about 0.34% on average (see Timing and difficulty).
 - **Amended on 2026-12-14** (M4 close): the bots are built, for Proving Grounds and M3's four weapons. "M4 as built" below records the values, the changes Task 6's tuning made to the M4 plan, and the measured gates. Two values above change: easy's added reaction is 750 ms, not 200 ms, and the graph's two tables take about 1.5 MB at the 512-node cap, not 0.5 MB.
+- **Amended on 2026-12-16** (M6 close): the bots play Lava Isle and Sky Docks and use the four new weapons. "M6 as built" below records the values. Two rules above change: the danger zones (rule 2) are boxes marked after the erosion, not polygons before the build, and **off-mesh links (rule 4) are cut to v1.1:** bots avoid jump pads and teleporters, and both new arenas are connected on the ground.
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-03 and 2026-12-14)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-03, 2026-12-14 and 2026-12-16)
 
 ## Context
 
@@ -238,6 +239,42 @@ It never touches `PhysicsWorld`, `Simulation`, a client's state, the wall clock 
 - **The think budget** passed with about 4× headroom on the quiet-machine run of 2026-12-15 (23.4 µs against 100). One Detour query costs 0.2–1.55 µs at -O2 (Task 2), so a brain that drops the sight and lookahead limits above could break it.
 - **The graph's build time** depends on the machine's load (0.2–0.57 s at -O2). It is reported, not gated.
 - **Bot guesses on lossy links** stay a measured, reported rate, as M1 found.
+
+### M6 as built (2026-12-16)
+
+D-numbers are the [M6 plan](../superpowers/plans/2026-12-15-m6-content.md)'s; FX1, FX3 and FX4 are its coordinator's fix-up tasks. All are approved under the owner's delegation, and the owner can overrule any of them. **What M6 covers:** Lava Isle and Sky Docks, and bots for the Boomer, the Frost Blaster, Overdrive and the Sentry. The navigation and driving changes below leave Proving Grounds as M4 built it: its graph digest is unchanged, and its 9 bot soaks gave the same reports, byte for byte, before and after FX1 and FX3.
+
+**Navigation on the new arenas (D11; rules 2 and 4 above, as built).**
+- **The holes:** every hazard box (lava and the void), jump pad and teleporter of `ArenaDef::features` cuts a hole in the navmesh: `rcMarkBoxArea` paints `RC_NULL_AREA` after the erosion and the area checkerboard. Each box is grown sideways by the erosion radius, as the erosion grows every other edge, and downwards by the kart's ride height, never upwards, so Lava Isle's floor, 1.5 m above its lava's top, stays walkable. Lava Isle's pit and Sky Docks' open edges are eroded borders, as Proving Grounds' are.
+- **No off-mesh links (rule 4, cut to v1.1):** bots use neither pads nor teleporters, so both are holes, and both arenas are connected on the ground. Every spawn and loot point snaps to a node, and all of them reach each other (`NavGraphTest`); each graph builds in at most 0.6 s at -O2.
+- **`NavConfig`** is D6's defaults on every arena; Task 9's sweep found no setting that fixed the bots' trouble near edges, which was their driving (below).
+- **Each arena's `NavGraph::digest()` is pinned** in `NavGraphTest`, as Proving Grounds' is; Sky Docks' was re-pinned when FX3 moved its cargo blocks. The digests as finally built: Lava Isle `0x8734c5a11754a0fe` (re-pinned when FX4 widened its ramps), Sky Docks `0x7210aae241a9fd4e` (re-pinned by FX4's bridges and FX6's pads), Proving Grounds `0xa71db7ac3934c067`, unchanged.
+
+**Driving near lethal ground (FX1, FX3).** M4's soak budgets failed on both new arenas at first (Task 9: stuck runs of 13.6 to 38 s and 2 to 7 deaths by environment a run), because pure pursuit, rocking turns and the brain's 2 s leave timer took karts over the pit's rim and the docks' edges.
+- **The ground map (FX1):** built only for an arena with hazard boxes. A column of the arena's 2D grid is lethal when nothing solid in it stands clear of every hazard box. `lethalDistance(p)` is the planar distance to the nearest lethal column (to 0.1 m, capped at 25 m), and `groundTop(p)` the top of the highest solid thing in p's column, so a rail or a wall that stops a kart is not mistaken for a cliff (FX3).
+- **The drive (FX1, FX3),** with a ground map: it slows near lethal ground; it steers the pursuit off it; it checks a U-turn's circle, a recovery's way and Back's way before it takes them, each kept 1.5 m from lethal ground; and it turns to an aim behind with **Turn**, a three-point turn that keeps one sense of rotation, each leg ending at lethal ground, a stop or its length, instead of reversing to it. A kart that makes no progress drives straight out the longer of its safe ways (`escape`, after 1.5 s). Without a ground map the drive is M4's, byte for byte.
+- **The brain (FX3):** the aim is held with hysteresis, so it no longer jumps between portals mid-turn; the leave and progress watchdogs do not reset while a kart turns; targets and boxes are sticky; close aims get a manoeuvre only where it is safe; and a blocked pursuit turns.
+- **A level-design lever** (FX3, approved by the coordinator for genuine traps, symmetric and with every test green): Sky Docks' cargo blocks moved into the docks' near corners, flush with both open edges, because the pocket left beside them was too narrow for a kart to turn in. FX4 then widened Sky Docks' bridges from 6 m to 10 m and Lava Isle's eight ramps from 6 m to 9 m (wider plateau tops and 12 m ramps measured worse), and FX6 moved Sky Docks' jump pads to leave 1.5 m between each bridge mouth and its pad.
+
+**Fire rules for the new weapons (Task 14, with D11's debounce and `blindPlans` unchanged).**
+
+| Weapon | A bot fires when |
+|---|---|
+| Boomer | the target is at least 8 m away and within 20° of the forward, with no line of sight needed (a lob), and in reach: `boomerCharge` finds the least charge, 1 to 60, whose shell lands at least as far ahead as the aim, or 0 when none lands within the splash radius of it. The bot holds fire for that many ticks and lets go, asking afresh each plan tick; out of reach mid-hold, it lets go. Levels that lead (normal, hard) count the kart's run-up to the launch: that is the lob correction |
+| Frost Blaster | as Tri-Rockets, with the intercept at its 45 m/s |
+| Overdrive | as the Spike Ring: the target within `spikeRange` and 30°, in a clear line; then the bot rams |
+| Sentry | the target within 20 m (the turret reaches 25) in a clear line |
+
+- **Never** at a kart in Overdrive past the plan tick (immune, as a shielded one is), and never while frozen: `canFire` checks the ammo, the cooldown and the freeze at the plan tick. A kart in Overdrive is not a target either.
+- **A frozen target is rammed,** armed or not, while the bot can get there at 15 m/s before it thaws: any bump shatters it (D13).
+- **Getting clear:** a bot gets away (the Recover goal) from an enemy in Overdrive within 20 m, and else from the nearest enemy turret within its 25 m plus 3 m in a clear line (one Detour query). A bot in Overdrive ignores both.
+- **The held-weapon lever** (M4's mine drop, 10 s) extends to the new weapons: one held that long is used as soon as it can be.
+- **Randomness:** the Boomer's reach uses the same per-shot aim draw as the Tri-Rockets' error (keyed on the weapon and the shot in hand); nothing new is drawn.
+
+**The gates.**
+- **`bots/arena-bots`** (Task 9, FX1, FX3): 30 s runs of 8 bots on each new arena, for quick checks of deaths by environment and stuck time.
+- **`check-all.sh`'s `soak` step** runs the normal bot soak on Lava Isle and on Sky Docks at seeds 1, 2 and 3, with R-M4-2's rule (a level fails at 2 misses of 3). Besides M4's budgets, each run must use all 8 weapons and name its arena. Proving Grounds' 9 soaks now play v1's rules (all 8 weapons from the boxes), since `--sim-match --combat` does.
+- **Measured** (normal bots, 180 s, v1 rules, seeds 1–3): Lava Isle passes at 3 of 3 seeds (stuck 3.98/4.47/4.02 s, no environment deaths); Sky Docks is reported, not gated (ruling R-M6-6): stuck 5.50/4.32/4.33 s and no environment deaths, but loiter 16.45/24.25/13.70 s against 15, from a navmesh node that flickers at the bridge mouths, M7's first item. FX6's brain changes on the new arenas only (a turn's headway resets the watchdog, the leave point lies ahead of the kart, a 2.5 s backstop picks the clear arc that ends farthest out, no escapes while frozen or stunned, a 7 s loiter watchdog) took Lava Isle from 0 to 3 passing seeds. Proving Grounds' nine soaks are byte-identical to M4's code path at every step.
 
 ## Alternatives considered
 

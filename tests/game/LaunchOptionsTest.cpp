@@ -338,6 +338,8 @@ TEST_CASE("M5 D21: --host, --join, --name, --port, --password and --bind; the de
     }
     const std::string longPassword(33, 'p'), longName(17, 'n'); // kPasswordBytes and kNameBytes, plus one
     CHECK(names(parse({"--password", longPassword}).error, "--password"));
+    CHECK(parse({"--password", longPassword}).error.find(longPassword) ==
+          std::string::npos); // never echoed (M5 review)
     CHECK(names(parse({"--name", longName}).error, "--name"));
     for (const std::string_view option : {"--name", "--port", "--password", "--bind"}) {
         CAPTURE(option);

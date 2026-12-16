@@ -67,6 +67,8 @@ RenderList buildRenderList(std::span<const SeatPose, sim::kMaxKarts> seats, cons
         draw.wrecked = k.life == sim::LifeState::Wrecked;
         draw.shielded = k.invulnTicks > 0;
         draw.spiked = sim::spikeActive(k);
+        draw.frozen = sim::frozen(k);
+        draw.overdrive = sim::overdriveActive(k);
     }
 
     const uint32_t count = std::min<uint32_t>(predicted.entityCount, sim::kMaxEntities);

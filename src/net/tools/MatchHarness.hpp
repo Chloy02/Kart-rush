@@ -78,6 +78,9 @@ struct MatchRunOptions {
     // input call, with its seat and a bot mask of 0xFF; the arena's graph is warmed by one request before the run.
     // None: M1's ScriptedDriver.
     std::optional<sim::BotLevel> clientBots;
+    // M6 Task 16: the arena, by its id in ArenaIds (net/model/ArenaIds.hpp), on the server, every client and every bot
+    // request. M1's scripted drivers know Proving Grounds' open site only, so another arena is for bots.
+    uint8_t arenaId = 0;
 };
 // Client i's links, in connect order, use the seeds seed x 1000 + 2i (up) and seed x 1000 + 2i + 1 (down): two links
 // with one seed lose the same packets (finding 24).
@@ -102,9 +105,10 @@ inline constexpr uint32_t kBotEnvDeathsGate = 1; // the bot seats' uncredited Vo
 inline constexpr double kBotKillsPerMinuteGate = 2.5;
 inline constexpr uint32_t kBotPickupsGate = 1;
 
-// M5's netem gate (D14, D17), the four checks netemBudgetsOk() adds to budgetsOk(): shown false wrecks (a KartWrecked
+// M5's netem gate (D14, D17), the checks netemBudgetsOk() adds to budgetsOk(): shown false wrecks (a KartWrecked
 // played, then cancelled) at most 1% of the shown wrecks, with at least 10 server wrecks; the show delay's p95 at most
-// 30 ticks; and the worst client's snapshot delivery at least 0.95, so an ENet throttle that drops snapshots fails.
+// 30 ticks; the worst client's snapshot delivery at least 0.95, so an ENet throttle that drops snapshots fails; and
+// every judged server wreck shown on every client (review M11: unshownWrecks 0).
 inline constexpr double kShownFalseWreckGate = 0.01;
 inline constexpr uint32_t kMinServerWrecksGate = 10;
 inline constexpr float kWreckShowDelayP95GateTicks = 30.0f;
@@ -133,6 +137,8 @@ struct MatchRunReport {
     bool combat = false, standingsAgree = false;
     CombatTally combatTally;
     uint32_t weaponsUsed = 0, predictedWrecks = 0, cancelledWrecks = 0;
+    // M6 Task 16 (review I4): the run's arena, its id in ArenaIds; toJson writes its name first, as "arena".
+    uint8_t arenaId = 0;
 
     // M4, with bot seats (toJson then writes their keys after M3's and before budgets_ok): how many, at what level, and
     // D15's figures over them. Kills: the KartWrecked events credited to a bot seat, and per minute of match (the
@@ -153,6 +159,9 @@ struct MatchRunReport {
     // sets). Relay loss: what the relays lost over what they carried, both ways, every client; 0 on the loopback.
     Network network = Network::Loopback;
     uint32_t shownWrecks = 0, tentativeWrecksDropped = 0;
+    // Review M11, also not in the JSON: the server's wrecks judged by the audit (up to kEventAuditHorizonTicks before
+    // the end) that a client never played, summed over the clients (countUnshownWrecks).
+    uint32_t unshownWrecks = 0;
     float wreckShowDelayP95Ticks = 0;
     double snapshotDelivery = 0, relayLossRate = 0;
 
@@ -172,8 +181,11 @@ struct MatchRunReport {
     // (Task 6) and the environment deaths within kBotEnvDeathsGate; with
     // combat, the kills per minute at least kBotKillsPerMinuteGate and every bot seat at least kBotPickupsGate pickups.
     [[nodiscard]] bool botBudgetsOk() const;
+    // M6 Task 16 (spec 9.4, review B4): every weapon of v1 used, weaponsUsed == 8. Never part of budgetsOk(), as M3's
+    // rules can use only 4; the v1 soak lines of check-all.sh require its "weapons_ok" in the JSON.
+    [[nodiscard]] bool weaponsOk() const;
     // M5's netem gate (D17): budgetsOk(); at most one visible correction per 10 s (gated from M5 on, spec 9.3); the
-    // four checks of kShownFalseWreckGate's comment; and a relay that lost some datagrams (it really impaired), as the
+    // checks of kShownFalseWreckGate's comment; and a relay that lost some datagrams (it really impaired), as the
     // gate's profile is a lossy one.
     [[nodiscard]] bool netemBudgetsOk() const;
     // correctionP95Meters < 0.5 and visibleJumpsPer10s <= 1: reported, never gated (finding 23).
@@ -225,6 +237,11 @@ struct SeatTally {
 };
 [[nodiscard]] SeatTally tallySeats(std::span<const sim::SimEvent> events);
 
+// Review M11: the server's KartWrecked events with a tick at most judgedUpTo that `shown`, the KartWrecked events one
+// client played, lacks. An event is known by its whole value, as the client's ledger knows it.
+[[nodiscard]] uint32_t countUnshownWrecks(std::span<const sim::SimEvent> server, int64_t judgedUpTo,
+                                          std::vector<sim::SimEvent> shown);
+
 // Runs a match. MatchConfig::expectedSeats is clients + serverSeats, so the tick clock starts when everyone is seated.
 // Options that cannot run (no seat, more than eight, bots or client bots with no factory, bots in real time, ENet in
 // real time) log an error and return a report that fails budgetsOk(); so does an ENet run whose sockets cannot be
@@ -257,8 +274,9 @@ class PeakMeter {
 // The command line of `kartrush --sim-match` (SimMatch.cpp):
 //   --seconds N (180)  --bots N (0)  --clients N (8 - bots)  --rtt-ms N (150)  --jitter-ms N (20, so +-10 each way)
 //   --loss-pct N (2)  --fire-every N (120; 0 never fires)  --realtime  --seed N (1)
-//   --combat (M3's match, ending 3 s before the run; not with --realtime)
+//   --combat (v1's match, v1MatchRules: all 8 weapons from the boxes; it ends 3 s before the run; not with --realtime)
 //   --bot-skill easy|normal|hard (the --bots seats are bots of that level; needs --bots N >= 1, not with --realtime)
+//   --arena proving-grounds|lava-isle|sky-docks (M6 Task 16; ArenaIds' names)
 // A bad flag or value gives nullopt and a message in `error`.
 [[nodiscard]] std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_view> args,
                                                                std::string& error);

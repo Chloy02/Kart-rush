@@ -89,8 +89,10 @@ struct CombatTally {
 };
 [[nodiscard]] CombatTally tallyCombat(std::span<const sim::SimEvent> events);
 
-// The weapons in use in a world, bit k for WeaponKind k: a Stinger firing, a Spike Ring on, a rocket or a mine in it.
-[[nodiscard]] uint8_t weaponsInUse(const sim::WorldState& w);
+// The weapons in use in a world, bit k for WeaponKind k: a Stinger firing, a Spike Ring or an Overdrive on, or one of
+// their entities in it (a rocket, a mine, a Boomer's shell, a Frost shot, a Sentry). M6 Task 16: a u16, so that
+// Sentry's bit 8 counts.
+[[nodiscard]] uint16_t weaponsInUse(const sim::WorldState& w);
 
 // A client's wrecks, from its ledger's actions, added to `into`. Predicted: a KartWrecked played before the server
 // confirmed it, which is every Play but one followed at once by its own Confirm (how the ledger plays an event the

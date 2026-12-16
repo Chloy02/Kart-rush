@@ -10,6 +10,7 @@
 #include "game/app/Screen.hpp"
 #include "game/audio/Sfx.hpp"
 #include "game/render/Gl.hpp"
+#include "game/save/Progression.hpp"
 #include "game/screens/Screens.hpp"
 #include "game/ui/Hud.hpp"
 
@@ -82,6 +83,26 @@ const char* platformName(int id)
     }
 }
 
+constexpr const char* kSettingsFile = "settings.cfg"; // in core::userConfigDir() (P12)
+constexpr const char* kProfileFile = "profile.sav";   // in core::userDataDir() (P12)
+
+const char* loadStatusName(LoadStatus s)
+{
+    switch (s) {
+    case LoadStatus::Fresh:
+        return "fresh";
+    case LoadStatus::Loaded:
+        return "loaded";
+    case LoadStatus::RestoredBackup:
+        return "restored-backup";
+    case LoadStatus::Corrupt:
+        return "corrupt";
+    case LoadStatus::Newer:
+        return "newer";
+    }
+    return "unknown";
+}
+
 // HillRush's timestampName: kartrush-<yyyymmdd>-<hhmmss>.
 std::string timestampName()
 {
@@ -94,7 +115,28 @@ std::string timestampName()
 
 } // namespace
 
-App::App(LaunchOptions options) : options_(std::move(options)) {}
+LaunchOptions withSettings(LaunchOptions commandLine, const Settings& s)
+{
+    const LaunchOptions defaults;
+    LaunchOptions& o = commandLine;
+    o.fullscreen = o.fullscreen || s.fullscreen;
+    o.vsync = o.vsync && s.vsync;
+    if (o.renderScale == defaults.renderScale) {
+        o.renderScale = s.renderScale;
+    }
+    if (o.name == defaults.name) {
+        o.name = s.name;
+    }
+    return o;
+}
+
+MixBus mixBusFrom(const Settings& s)
+{
+    const auto gain = [](int percent) { return static_cast<float>(std::clamp(percent, 0, 100)) / 100.0f; };
+    return {gain(s.volumeMaster), gain(s.volumeEffects), gain(s.volumeMusic)};
+}
+
+App::App(LaunchOptions options) : commandLine_(options), options_(std::move(options)) {}
 
 App::~App() = default;
 
@@ -118,6 +160,8 @@ int App::run()
             return 2;
         }
     }
+    loadPlayerFiles();
+    options_ = withSettings(commandLine_, settings_); // before the window, which reads fullscreen and vsync
     if (!openWindow()) {
         return 4;
     }
@@ -129,15 +173,20 @@ int App::run()
     } else if (auto bank = std::make_unique<SfxBank>(); bank->init()) {
         sfx_ = std::move(bank);
     }
+    applySettings(); // the buses and the bindings; the video is in options_ already
     if (options_.fullscreen) {
         toggleFullscreen();
         fullscreenFailed_ = !fullscreen_;
     }
-    // M5 D21: --host and --join open the online screens. They will skip M6's title screen, as --practice does; until
-    // Task 18 adds the title, --practice changes nothing.
-    screen_ = options_.host || options_.join
-                  ? makeOnlineScreen(*this, OnlineChoice{options_.host, options_.joinAddress, options_.name, {}})
-                  : makePracticeScreen(*this);
+    // M5 D21 and M6 D24: --host and --join open the online screens, and --practice the match; each skips the title.
+    if (options_.host || options_.join) {
+        const KartLook look = clampLook(profile_.look, levelForXp(profile_.xp));
+        screen_ = makeOnlineScreen(*this, OnlineChoice{options_.host, options_.joinAddress, options_.name, look});
+    } else if (options_.practice) {
+        screen_ = makePracticeScreen(*this);
+    } else {
+        screen_ = makeTitleScreen(*this);
+    }
     KR_LOG_INFO("%s %s: %dx%d", std::string(core::kProductName).c_str(), std::string(core::kVersion).c_str(),
                 GetScreenWidth(), GetScreenHeight());
 
@@ -194,7 +243,9 @@ int App::run()
         jsonMerge("{\"frames\":" + std::to_string(frame_) + ",\"gl_errors\":" + std::to_string(glErrors_) +
                       ",\"gl_renderer\":" + jsonString(info.renderer) + ",\"gl_version\":" + jsonString(info.version) +
                       ",\"framebuffer\":[" + std::to_string(GetRenderWidth()) + "," +
-                      std::to_string(GetRenderHeight()) + "],\"exit\":" + std::to_string(exitCode) + "}",
+                      std::to_string(GetRenderHeight()) + "],\"exit\":" + std::to_string(exitCode) +
+                      ",\"profile_status\":" + jsonString(loadStatusName(profileStatus_)) + ",\"profile_start_xp\":" +
+                      std::to_string(startXp_) + ",\"profile_xp\":" + std::to_string(profile_.xp) + "}",
                   screenSummary));
     CloseWindow();
     if (!failure_.empty()) { // after the window is gone, so that a message box is not behind a fullscreen one
@@ -275,6 +326,9 @@ void App::frameStep()
         requestScreenshot("");
     }
     screen_->update(frameSeconds_);
+    if (sfx_ != nullptr) {
+        sfx_->update(); // after the screen's posts: a dropped music or bus change is posted again
+    }
     BeginDrawing();
     renderer_.beginFrame(frame_);
     screen_->draw();
@@ -299,10 +353,69 @@ void App::setScreen(std::unique_ptr<Screen> next)
     nextScreen_ = std::move(next);
 }
 
-// Stubs: Task 18 loads, saves and applies the settings and the profile.
-void App::saveProfile() {}
+void App::loadPlayerFiles()
+{
+    if (const std::filesystem::path dir = core::userConfigDir(); !dir.empty()) {
+        settings_ = loadSettings(dir / kSettingsFile);
+    }
+    const std::filesystem::path dir = core::userDataDir();
+    if (dir.empty()) {
+        KR_LOG_WARN("no data directory: the profile is neither loaded nor saved");
+        return;
+    }
+    LoadResult loaded = loadProfile(dir / kProfileFile);
+    KR_LOG_INFO("profile: %s, %u xp%s%s", loadStatusName(loaded.status), loaded.profile.xp,
+                loaded.detail.empty() ? "" : ": ", loaded.detail.c_str());
+    profile_ = loaded.profile;
+    profileStatus_ = loaded.status;
+    profileWritable_ = loaded.writable;
+    startXp_ = profile_.xp;
+}
 
-void App::applySettings() {}
+void App::saveProfile()
+{
+    if (!profileWritable_) { // played in memory, never written over (D21): LoadResult::writable said so
+        KR_LOG_WARN("the profile loaded as %s: not saving over it", loadStatusName(profileStatus_));
+        return;
+    }
+    if (const std::filesystem::path dir = core::userDataDir(); !dir.empty()) {
+        (void)game::saveProfile(dir / kProfileFile, profile_); // it logs a failure
+    }
+}
+
+void App::saveSettings()
+{
+    if (const std::filesystem::path dir = core::userConfigDir(); !dir.empty()) {
+        (void)game::saveSettings(dir / kSettingsFile, settings_); // it logs a failure
+    }
+}
+
+void App::applySettings()
+{
+    const LaunchOptions next = withSettings(commandLine_, settings_);
+    if (IsWindowReady()) {
+        // Only a setting that changed: F11 may have changed the window since.
+        if (next.fullscreen != options_.fullscreen && next.fullscreen != fullscreen_) {
+            toggleFullscreen();
+        }
+        if (next.vsync != options_.vsync && !options_.fixedStep) {
+            setVsync(next.vsync);
+        }
+    }
+    options_ = next;
+    input_.setBindings(settings_.bindings);
+    if (sfx_ != nullptr) {
+        sfx_->setBus(mixBusFrom(settings_));
+    }
+}
+
+void App::setVsync(bool on)
+{
+    glfwSwapInterval(on ? 1 : 0);
+    const int refresh = GetMonitorRefreshRate(GetCurrentMonitor());
+    targetFps_ = on ? (refresh > 0 ? refresh : 60) : 0;
+    SetTargetFPS(targetFps_);
+}
 
 void App::recordFrame(const std::vector<GpuFrameTimes>& gpu)
 {

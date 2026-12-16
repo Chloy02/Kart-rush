@@ -40,7 +40,8 @@ class SfxBank {
     // Stops the stream and closes the device; before CloseWindow. Safe to call twice.
     void shutdown();
     // Starts the effect on one of the Mixer's 24 one-shot voices (the oldest is stolen when all sound). StingerRound
-    // starts at most one voice every 3 ticks (50 ms), whoever fires. Nothing happens before init() or at volume 0.
+    // and SentryRound each start at most one voice every 3 ticks (50 ms), whoever fires. Nothing happens before init()
+    // or at volume 0.
     void play(SfxId id, float pan, float volume);
     void play(SfxId id, SfxMix mix) { play(id, mix.pan, mix.volume); }
     // M6 D18, over the Mixer: `seat`'s engine voice (0 to 7), the music (nullopt: none; a change crossfades over 0.5 s)
@@ -48,6 +49,8 @@ class SfxBank {
     void setEngine(uint8_t seat, EngineVoice v);
     void setMusic(std::optional<MusicTrack> t);
     void setBus(MixBus b);
+    // Once a frame (App): a setMusic or setBus that the Mixer's full queue dropped, posted again (Mixer::retryPending).
+    void update();
 
   private:
     struct Impl;

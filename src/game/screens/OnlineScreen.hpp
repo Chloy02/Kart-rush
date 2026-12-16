@@ -8,17 +8,21 @@
 //   join ADDR     ENet to ADDR; join without one lists the LAN's rooms (arrows and Enter).
 // In the lobby R toggles ready and the host cycles the settings with 1 to 5 (D7). At StartMatch a PracticeScreen plays
 // the match on the lobby's match transport (an online LocalMatch), and it goes when the room sends everyone back to the
-// lobby. Closed: the reason, and Enter or Q quits. With --autodrive it readies by itself 2 s into each lobby visit
-// (the host smoke). Main thread only (P3).
+// lobby. Closed: the reason, and Enter or Q quits. Q quits from every phase, or goes back to the title in a run that
+// began there (quitsToTitle). With --autodrive it readies by itself 2 s into each lobby visit (the host smoke). Main
+// thread only (P3).
 #pragma once
 
 #include "game/app/Screen.hpp"
+#include "game/save/Cosmetics.hpp"
 #include "game/screens/Screens.hpp"
 #include "net/Clock.hpp"
 #include "net/lobby/Discovery.hpp"
 #include "net/model/Wire.hpp"
 #include "net/transport/UdpSocket.hpp"
+#include "sim/SimTypes.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -40,6 +44,10 @@ class PracticeScreen;
 // D7: the host's key 1 to 5 cycles the arena (in ArenaIds' order), the match's length (120, 180, 300 s), bots on and
 // off, their level and the most players (1 to 8). Any other key changes nothing.
 [[nodiscard]] net::LobbySettings cycleSetting(net::LobbySettings s, int key);
+
+// M6 D17: each match seat's kart look from the roster (slot i is seat i): a member's as its Join sent it, clamped to
+// the catalogue, since it is untrusted; a bot's and an empty slot's the default.
+[[nodiscard]] std::array<KartLook, sim::kMaxKarts> rosterLooks(const net::LobbyState& lobby);
 
 class OnlineScreen final : public Screen {
   public:

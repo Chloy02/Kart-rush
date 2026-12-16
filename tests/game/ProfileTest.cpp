@@ -248,6 +248,39 @@ TEST_CASE("a newer version is never overwritten, even when damaged")
     CHECK(readAll(dir.file()) == damaged);
 }
 
+TEST_CASE("a file that cannot be read is not damage: nothing is moved, and the session is not saved")
+{
+    const std::string good = fixture("profile-v1.sav");
+    const std::string damaged = fixture("profile-flipped-byte.sav");
+    // The profile itself unreadable; then a damaged profile whose good backup is unreadable.
+    for (const bool lockBackup : {false, true}) {
+        CAPTURE(lockBackup);
+        const TempDir dir;
+        writeAll(dir.file(), lockBackup ? damaged : good);
+        if (lockBackup) {
+            writeAll(dir.backup(), good);
+        }
+        const fs::path locked = lockBackup ? dir.backup() : dir.file();
+        fs::permissions(locked, fs::perms::none);
+        if (std::ifstream(locked).is_open()) { // root, or Windows: mode 000 still reads
+            MESSAGE("skipped: this user can read a mode-000 file");
+            return;
+        }
+        const auto loaded = loadProfile(dir.file());
+        std::error_code moved; // set if loading renamed the file away
+        fs::permissions(locked, fs::perms::owner_read | fs::perms::owner_write, moved);
+        CHECK(loaded.status == (lockBackup ? LoadStatus::Corrupt : LoadStatus::Fresh));
+        CHECK_FALSE(loaded.writable);
+        CHECK_FALSE(loaded.detail.empty());
+        checkSame(loaded.profile, Profile{});
+        CHECK_FALSE(fs::exists(dir.quarantine()));
+        CHECK(readAll(dir.file()) == (lockBackup ? damaged : good));
+        if (lockBackup) {
+            CHECK(readAll(dir.backup()) == good);
+        }
+    }
+}
+
 TEST_CASE("a save keeps the previous file as .bak")
 {
     const TempDir dir;

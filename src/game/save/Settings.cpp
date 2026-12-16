@@ -137,7 +137,7 @@ Bindings defaultBindings()
 
 bool reservedKey(KeyCode k)
 {
-    return k == KEY_ESCAPE || k == KEY_F11 || k == KEY_F12;
+    return k == KEY_ESCAPE || k == KEY_F11 || k == KEY_F12 || k == KEY_Q || k == KEY_ENTER;
 }
 
 std::string serializeSettings(const Settings& s)

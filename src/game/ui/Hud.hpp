@@ -12,6 +12,7 @@
 #include "game/app/ChaseCamera.hpp"
 #include "sim/match/Standings.hpp"
 #include "sim/match/Weapons.hpp"
+#include "sim/world/Arenas.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -33,6 +34,7 @@ struct HudModel {
     int pingMs = -1;     // -1: no RTT sample yet
     bool synced = false; // false: "Joining the local match..." in the middle of the screen
     bool paused = false; // the pause overlay, with the controls
+    sim::ArenaId arena = sim::ArenaId::ProvingGrounds; // the title panel's (hudTitle), while match is false
 
     // M3's match HUD. False draws M2's frames pixel for pixel, in raylib's font, so M2's goldens hold until M3 Task 12
     // sets it (review I5); every field below is read only when it is true.
@@ -43,6 +45,7 @@ struct HudModel {
     std::vector<sim::StandingRow> standings; // best first (sim::standings of the confirmed match block)
     sim::WeaponKind weapon = sim::WeaponKind::None;
     int ammo = 0, weaponCooldown = 0;  // your kart's, as KartState has them
+    std::optional<float> charge;       // M6: the Boomer's charge, 0 to 1, while fire is held (chargeBar)
     std::vector<std::string> killFeed; // newest last (MatchFeed::killFeed's texts)
     std::string banner;                // a streak or multi-kill call-out; "" for none
     CameraView view;                   // the frame's camera, for the name tags

@@ -136,7 +136,7 @@ std::string validateArena(const ArenaDef& a, const HandlingDef& h)
     if (loot < static_cast<std::size_t>(kMinLootPoints) || loot > static_cast<std::size_t>(kMaxLootBoxes)) {
         return std::to_string(loot) + " loot points (10 to 16)"; // before the world: it asserts at most 16
     }
-    std::vector<Box> features, teleporters;
+    std::vector<Box> features;
     for (const HazardBox& b : a.features.hazards) {
         features.push_back({b.min, b.max});
     }
@@ -145,7 +145,6 @@ std::string validateArena(const ArenaDef& a, const HandlingDef& h)
     }
     for (const Teleporter& b : a.features.teleporters) {
         features.push_back({b.min, b.max});
-        teleporters.push_back({b.min, b.max});
     }
     const core::Vec3 ride{0.0f, rideHeight(h), 0.0f};
     const PhysicsWorld world(a, h);
@@ -177,9 +176,9 @@ std::string validateArena(const ArenaDef& a, const HandlingDef& h)
         }
     }
     for (std::size_t i = 0; i < a.features.teleporters.size(); ++i) {
-        const core::Vec3 exit = a.features.teleporters[i].exitGround;
-        if (inAny(teleporters, exit) || inAny(teleporters, exit + ride)) {
-            return "teleporter " + std::to_string(i) + ": its exit is inside a teleporter box";
+        const std::string what = "teleporter " + std::to_string(i) + "'s exit";
+        if (std::string problem = standing(a.features.teleporters[i].exitGround, what); !problem.empty()) {
+            return problem;
         }
     }
     const Footprint footprint = footprintOf(a);

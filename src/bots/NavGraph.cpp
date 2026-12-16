@@ -670,21 +670,19 @@ bool NavQuery::clearLine(core::Vec3 a, core::Vec3 b)
     return dtStatusSucceed(status) && t == FLT_MAX && count > 0 && q.path[static_cast<std::size_t>(count - 1)] == end;
 }
 
-EdgeReading NavQuery::edgeDistance(core::Vec3 p, float radius)
+float NavQuery::edgeDistance(core::Vec3 p, float radius)
 {
     Impl& q = *impl_;
-    const NavGraph* ground = q.graph->hasGround() ? q.graph.get() : nullptr;
     Vec3 on;
     const dtPolyRef ref = q.under(p, on);
     if (ref == 0) {
-        return {0.0f, ground};
+        return 0.0f;
     }
     const float c[3] = {on.x, on.y, on.z};
     float d = 0.0f;
     float hit[3];
     float normal[3];
-    return {dtStatusSucceed(q.query->findDistanceToWall(ref, c, radius, &q.filter, &d, hit, normal)) ? d : 0.0f,
-            ground};
+    return dtStatusSucceed(q.query->findDistanceToWall(ref, c, radius, &q.filter, &d, hit, normal)) ? d : 0.0f;
 }
 
 } // namespace kr::bots

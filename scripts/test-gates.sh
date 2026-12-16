@@ -742,7 +742,10 @@ EOF
     # project holds a file "fail-soak", or, for the combat soak only, "fail-combat-soak". A bot soak (M4) prints a report
     # with its "bot_seats": 8 line, which "no-bot-seats" leaves out; it misses a budget (the report, then exit status 1)
     # with "fail-bot-soak" at every level and seed, or "fail-bot-soak-LEVEL-SEED" at that one (R-M4-2); and it ends with
-    # status 3 and no report, which is no verdict on its budgets, with "crash-bot-soak-LEVEL-SEED".
+    # status 3 and no report, which is no verdict on its budgets, with "crash-bot-soak-LEVEL-SEED". M6 Task 16: a bot
+    # soak with --arena reports that arena ("wrong-arena": proving-grounds instead), and every combat report says
+    # "weapons_ok": true, false for the v1 combat soak with "no-weapons" and for an arena's bot soaks with
+    # "no-weapons-ARENA".
     put "$d/build/dev/bin/kartrush" <<'EOF2'
 #!/bin/sh
 here="$(dirname "$0")/../../.."
@@ -753,10 +756,11 @@ if [ -e "$here/fail-soak" ]; then
 fi
 case " $* " in
 *" --bot-skill "*)
-    level="" seed="" previous=""
+    level="" seed="" arena="" previous=""
     for argument in "$@"; do
         [ "$previous" = --bot-skill ] && level=$argument
         [ "$previous" = --seed ] && seed=$argument
+        [ "$previous" = --arena ] && arena=$argument
         previous=$argument
     done
     if [ -e "$here/crash-bot-soak-$level-$seed" ]; then
@@ -764,18 +768,28 @@ case " $* " in
         exit 3
     fi
     [ -e "$here/no-bot-seats" ] && exit 0
+    weapons=true
+    [ -n "$arena" ] && [ -e "$here/no-weapons-$arena" ] && weapons=false
+    printf '{\n'
+    if [ -n "$arena" ]; then
+        [ -e "$here/wrong-arena" ] && arena=proving-grounds
+        printf '  "arena": "%s",\n' "$arena"
+    fi
     if [ -e "$here/fail-bot-soak" ] || [ -e "$here/fail-bot-soak-$level-$seed" ]; then
-        printf '{\n  "bot_seats": 8,\n  "budgets_ok": false\n}\n'
+        printf '  "bot_seats": 8,\n  "weapons_ok": %s,\n  "budgets_ok": false\n}\n' "$weapons"
         echo "stub kartrush: the $level bot soak at seed $seed misses a budget on purpose" >&2
         exit 1
     fi
-    printf '{\n  "bot_seats": 8,\n  "budgets_ok": true\n}\n'
+    printf '  "bot_seats": 8,\n  "weapons_ok": %s,\n  "budgets_ok": true\n}\n' "$weapons"
     ;;
 *" --combat "*)
     if [ -e "$here/fail-combat-soak" ]; then
         echo "stub kartrush: the combat soak fails on purpose" >&2
         exit 1
     fi
+    weapons=true
+    [ -e "$here/no-weapons" ] && weapons=false
+    printf '{\n  "weapons_ok": %s,\n  "budgets_ok": true\n}\n' "$weapons"
     ;;
 esac
 EOF2
@@ -834,7 +848,28 @@ reports: $(grep -c '"bot_seats": 8,' "$case_dir/build/check/soak.log" 2>&1)"
     verdict "check-all: a bot soak run of three that misses a budget is tolerated (R-M4-2); the log has every report" 0 \
         'soak: the hard bot soak at seed 2 exited with status 1' \
         'stub kartrush: the hard bot soak at seed 2 misses a budget on purpose' \
-        'soak: the hard bot soak passed at 2 of 3 seeds' 'soak: the easy bot soak passed at 3 of 3 seeds' 'reports: 9$'
+        'soak: the hard bot soak passed at 2 of 3 seeds' 'soak: the easy bot soak passed at 3 of 3 seeds' \
+        'soak: the normal bot soak on sky-docks passed at 3 of 3 seeds' 'reports: 15$'
+    # M6 Task 16: the v1 lines need all 8 weapons used (spec 9.4), and an arena's soak a report of that arena (I4).
+    acase "a v1 combat soak that did not use all 8 weapons fails the soak step (M6 Task 16)" 1 no-weapons --quick \
+        ' 5  soak +FAIL' 'soak: the v1 combat soak did not use all 8 weapons' \
+        'check-all: FAIL: 1 of 12 steps failed \(soak\)'
+    acase "an arena's bot soak that never uses all 8 weapons misses at every seed and fails the soak step" 1 \
+        no-weapons-lava-isle --quick ' 5  soak +FAIL' \
+        'soak: the normal bot soak on lava-isle at seed 2 did not use all 8 weapons' \
+        'soak: the normal bot soak on lava-isle missed a budget at 3 of 3 seeds' \
+        'check-all: FAIL: 1 of 12 steps failed \(soak\)'
+    # R-M6-6: Sky Docks' bot soak is reported, not gated; its misses stay in the step's log.
+    fresh all
+    touch "$case_dir/no-weapons-sky-docks"
+    run "$case_dir" ./scripts/check-all.sh --quick
+    ((status != 0)) || output="$(cat "$case_dir/build/check/soak.log" 2>&1)"
+    verdict "check-all: Sky Docks' bot soak missing at every seed leaves the soak step passing (R-M6-6)" 0 \
+        'soak: the normal bot soak on sky-docks at seed 2 did not use all 8 weapons' \
+        'soak: the normal bot soak on sky-docks passed at 0 of 3 seeds \(reported, not gated: R-M6-6\)'
+    acase "an arena's bot soak whose report names another arena fails the soak step at once (review I4)" 1 \
+        wrong-arena --quick ' 5  soak +FAIL' 'soak: the normal bot soak on lava-isle at seed 1 reported another arena' \
+        '!on lava-isle at seed 2' 'check-all: FAIL: 1 of 12 steps failed \(soak\)'
     # M5 D18: the windows step ends with the online matches, after the Wine tests.
     acase "a failing test-online.sh fails the windows step, and its log is shown" 1 fail-test-online "" \
         '13  linux +PASS' '14  windows +FAIL' '---- windows failed' 'stub test-online: failing on purpose' \
@@ -874,9 +909,10 @@ reports: $(grep -c '"bot_seats": 8,' "$case_dir/build/check/soak.log" 2>&1)"
         'ctest --preset dev' 'ctest --preset asan' '!-E' '!Realtime'
 
     # The soak is the 8-client, 60 s virtual-time match of the dev build, then M3's 180 s combat soak, then M4's 180 s
-    # bot soaks at each level (D15; review I3), each at seeds 1, 2 and 3 (R-M4-2), in --quick too.
+    # bot soaks at each level (D15; review I3), each at seeds 1, 2 and 3 (R-M4-2), then M6's normal ones on lava-isle
+    # and sky-docks (Task 16), in --quick too.
     scase() { # NAME OPTION: check-all.sh OPTION passes, and the soak ran with exactly the plans' arguments
-        local name=$1 option=$2 level seed
+        local name=$1 option=$2 level seed arena
         fresh all
         run "$case_dir" ./scripts/check-all.sh $option
         ((status != 0)) || output=$(cat "$case_dir/soak-args.txt" 2>&1)
@@ -887,9 +923,15 @@ reports: $(grep -c '"bot_seats": 8,' "$case_dir/build/check/soak.log" 2>&1)"
                 want+=$'\n'"kartrush --sim-match --combat --bots 8 --bot-skill $level --seconds 180 --seed $seed"
             done
         done
+        for arena in lava-isle sky-docks; do # M6 Task 16
+            for seed in 1 2 3; do
+                want+=$'\n'"kartrush --sim-match --combat --bots 8 --bot-skill normal --seconds 180 --seed $seed"
+                want+=" --arena $arena"
+            done
+        done
         verdict "check-all: $name" 0 "$want\$"
     }
-    scase "--quick runs the soaks: M1's, M3's --combat one, then the bot soaks at easy, normal and hard, seeds 1-3" --quick
+    scase "--quick runs the soaks: M1's, the --combat one, the bot soaks at each level, then on each new arena" --quick
     scase "the full run runs the soaks too" ""
 
     # The off-screen gate gets check-all's mode: --quick leaves out its runs in real time.

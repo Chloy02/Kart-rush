@@ -12,6 +12,7 @@
 #include "game/render/MeshData.hpp" // Rgba8
 #include "sim/match/Standings.hpp"
 #include "sim/match/Weapons.hpp"
+#include "sim/world/Arenas.hpp"
 
 #include <array>
 #include <cstddef>
@@ -53,7 +54,6 @@ enum class HudPanel : uint8_t { Title, Status, Leaderboard, Vitals, Banner, Kill
 
 // Text sizes are logical units (the panels' text and the pause overlay's lines).
 inline constexpr float kHudTextSize = 20.0f;
-inline constexpr const char* kHudTitle = "PRACTICE · PROVING GROUNDS"; // U+00B7: in raylib's default font
 inline constexpr const char* kHudJoining = "Joining the local match...";
 
 struct PauseLine {
@@ -76,6 +76,9 @@ inline constexpr std::array<PauseLine, 6> kPauseLines{{
 [[nodiscard]] std::string formatFps(int fps);              // "60 FPS"
 [[nodiscard]] std::string formatPing(int ms);              // "12 ms"; "-- ms" while there is no RTT sample (ms < 0)
 [[nodiscard]] std::string statusText(int fps, int pingMs); // "60 FPS · 12 ms"
+// The title panel's text with combat off: "PRACTICE · PROVING GROUNDS" (M2's; U+00B7 is in raylib's default font), or
+// the arena's own title (M6).
+[[nodiscard]] std::string hudTitle(sim::ArenaId arena);
 
 // ---- M3's match HUD ----------------------------------------------------------------------------------------------
 
@@ -114,8 +117,13 @@ inline constexpr std::array<const char*, 4> kResultsColumns{"#", "KART", "SCORE"
 // "#2 / 8": your rank among the rows; "" when your seat has no row.
 [[nodiscard]] std::string rankText(std::span<const sim::StandingRow> standings, uint8_t ownSeat);
 // The weapon panel: "TRI-ROCKETS · 3", the ammo left; the Spike Ring's "SPIKE RING" until pressed, then "SPIKE RING ·
-// 6s", the seconds left while it is active. "" for no weapon (no panel).
+// 6s", the seconds left while it is active, and Overdrive's the same way (M6). The Sentry's is "SENTRY". "" for no
+// weapon (no panel).
 [[nodiscard]] std::string weaponText(sim::WeaponKind kind, int ammo, int cooldownTicks);
+// M6: the Boomer's charge while fire is held, a thin bar along the weapon panel's bottom, under its text, filled by
+// chargeFraction: the ticks held over the Boomer's fullChargeTicks, at most 1.
+[[nodiscard]] UiRect chargeBar(int screenW, int screenH);
+[[nodiscard]] float chargeFraction(uint32_t ticksHeld);
 // "WRECKED BY KART 3" (seatName), or "WRECKED" with no credited killer (a void death).
 [[nodiscard]] std::string wreckedText(std::optional<uint8_t> killer, uint8_t ownSeat);
 [[nodiscard]] std::string respawnText(uint32_t respawnTicks); // "Respawning in 2", rounded up

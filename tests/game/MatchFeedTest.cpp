@@ -13,6 +13,7 @@
 #include "sim/WorldState.hpp"
 #include "sim/kart/KartState.hpp"
 #include "sim/match/Weapons.hpp"
+#include "sim/world/ArenaDef.hpp"
 #include "sim/world/EntityState.hpp"
 #include "support/MathTestSupport.hpp"
 
@@ -591,5 +592,228 @@ TEST_CASE("a trade's kill counts whatever the seats' order: your same-tick death
         r.update(w, 3.0f);
         CHECK(r.feed.banner().empty());
     }
+}
+
+// ---- M6 (Task 19): the new weapons' and the arenas' cues, each from a hand-built predicted-state pair -------------
+
+namespace {
+
+// An arena's features for the feed: a lava box around (50, -2, 50), a pad at the origin launching 15.5 m/s up, and a
+// teleporter at (80, 0, 0) whose exit is (-60, 0, 0).
+kr::sim::ArenaFeatures features()
+{
+    kr::sim::ArenaFeatures f;
+    f.hazards.push_back({Vec3{45, -4, 45}, Vec3{55, -1, 55}, kr::sim::HazardKind::Lava});
+    f.hazards.push_back({Vec3{-500, -40, -500}, Vec3{500, -12, 500}, kr::sim::HazardKind::Void});
+    f.pads.push_back({Vec3{-2, 0, -2}, Vec3{2, 2, 2}, Vec3{0, 15.5f, -10}});
+    f.teleporters.push_back({Vec3{78, 0, -2}, Vec3{82, 3, 2}, Vec3{-60, 0, 0}, 0.0f});
+    return f;
+}
+
+kr::sim::EntityState& addEntity(WorldState& w, kr::sim::EntityKind kind, uint8_t owner, Vec3 at, Tick spawnTick)
+{
+    kr::sim::EntityState& e = w.entities[w.entityCount];
+    e.kind = kind;
+    e.ownerSeat = owner;
+    e.id = kr::sim::makeEntityId(owner, spawnTick, static_cast<uint8_t>(w.entityCount)).value;
+    e.position = at;
+    e.ticksLeft = 100;
+    ++w.entityCount;
+    return e;
+}
+
+} // namespace
+
+TEST_CASE("M6 Plays: a Shell's spawn lobs, a FrostShot's shoots, a Sentry's deploys, where each entity is")
+{
+    Rig r;
+    WorldState w = world(500);
+    r.update(w);
+    w.tick = 501;
+    const uint32_t shell = addEntity(w, kr::sim::EntityKind::Shell, 1, Vec3{1, 2, 3}, 500).id;
+    const uint32_t frost = addEntity(w, kr::sim::EntityKind::FrostShot, 2, Vec3{4, 5, 6}, 500).id;
+    const uint32_t sentry = addEntity(w, kr::sim::EntityKind::Sentry, 3, Vec3{7, 0.5f, 9}, 500).id;
+    const auto spawned = [](uint8_t owner, uint32_t id) {
+        return SimEvent{.tick = 500, .kind = EventKind::EntitySpawned, .seatA = owner, .entity = id};
+    };
+    const std::array<SimEvent, 3> events{spawned(1, shell), spawned(2, frost), spawned(3, sentry)};
+    r.ledger.onPredicted(500, events);
+    r.update(w);
+    CHECK(r.feed.cues().size() == 3);
+    REQUIRE(r.cuesOf(CueKind::ShellLob).size() == 1);
+    CHECK(r.cuesOf(CueKind::ShellLob)[0].position == Vec3{1, 2, 3});
+    CHECK(r.cuesOf(CueKind::ShellLob)[0].event == events[0]);
+    REQUIRE(r.cuesOf(CueKind::FrostShot).size() == 1);
+    CHECK(r.cuesOf(CueKind::FrostShot)[0].seat == 2);
+    REQUIRE(r.cuesOf(CueKind::SentryDeploy).size() == 1);
+    CHECK(r.cuesOf(CueKind::SentryDeploy)[0].position == Vec3{7, 0.5f, 9});
+    CHECK(r.cuesOf(CueKind::SentryDeploy)[0].event == events[2]);
+}
+
+TEST_CASE("M6 Plays: a Shell's end blasts and a FrostShot's end bursts where last seen; a Sentry's end and fizzles "
+          "are quiet")
+{
+    Rig r;
+    WorldState w = world(500);
+    const uint32_t shell = addEntity(w, kr::sim::EntityKind::Shell, 1, Vec3{1, 2, 3}, 480).id;
+    const uint32_t frost = addEntity(w, kr::sim::EntityKind::FrostShot, 2, Vec3{4, 5, 6}, 480).id;
+    const uint32_t sentry = addEntity(w, kr::sim::EntityKind::Sentry, 3, Vec3{7, 0.5f, 9}, 480).id;
+    kr::sim::EntityState& fizzle = addEntity(w, kr::sim::EntityKind::Shell, 4, Vec3{9, 9, 9}, 480);
+    fizzle.ticksLeft = 1;
+    const uint32_t fizzled = fizzle.id;
+    r.update(w);
+
+    w.tick = 501;
+    w.entityCount = 0;
+    w.entities = {};
+    const auto despawn = [](uint8_t owner, uint32_t id) {
+        return SimEvent{.tick = 500, .kind = EventKind::EntityDespawned, .seatA = owner, .entity = id};
+    };
+    const std::array<SimEvent, 4> events{despawn(1, shell), despawn(2, frost), despawn(3, sentry), despawn(4, fizzled)};
+    r.ledger.onPredicted(500, events);
+    r.update(w);
+    CHECK(r.feed.cues().size() == 2);
+    REQUIRE(r.cuesOf(CueKind::ShellBlast).size() == 1);
+    CHECK(r.cuesOf(CueKind::ShellBlast)[0].position == Vec3{1, 2, 3});
+    CHECK(r.cuesOf(CueKind::ShellBlast)[0].event == events[0]);
+    REQUIRE(r.cuesOf(CueKind::FrostHit).size() == 1);
+    CHECK(r.cuesOf(CueKind::FrostHit)[0].position == Vec3{4, 5, 6});
+}
+
+TEST_CASE("M6: Freeze from freezeTicks rising, OverdriveOn from Overdrive starting, each once")
+{
+    Rig r;
+    WorldState w = world(100);
+    w.karts[2].weapon = static_cast<uint8_t>(kr::sim::WeaponKind::Overdrive);
+    w.karts[2].ammo = 1;
+    r.update(w);
+
+    w.tick = 101;
+    w.karts[1].freezeTicks = 150;
+    w.karts[2].ammo = 0;
+    w.karts[2].weaponCooldown = 300;
+    r.update(w);
+    CHECK(r.feed.cues().size() == 2);
+    REQUIRE(r.cuesOf(CueKind::Freeze).size() == 1);
+    CHECK(r.cuesOf(CueKind::Freeze)[0].seat == 1);
+    CHECK(r.cuesOf(CueKind::Freeze)[0].position == w.karts[1].position);
+    REQUIRE(r.cuesOf(CueKind::OverdriveOn).size() == 1);
+    CHECK(r.cuesOf(CueKind::OverdriveOn)[0].seat == 2);
+
+    w.tick = 102;
+    w.karts[1].freezeTicks = 149;
+    w.karts[2].weaponCooldown = 299;
+    r.update(w);
+    CHECK(r.feed.cues().empty());
+}
+
+TEST_CASE("M6: a shattered kart's wreck plays Shatter, not Wreck; a Void wreck in lava plays LavaSink and the feed "
+          "says LAVA; a Void wreck elsewhere stays a Wreck and VOID")
+{
+    Rig r;
+    r.feed = kr::game::MatchFeed(features());
+    WorldState w = world(200);
+    w.karts[3].life = kr::sim::LifeState::Wrecked;
+    w.karts[4].life = kr::sim::LifeState::Wrecked;
+    w.karts[4].position = Vec3{50, -2, 50}; // in the lava
+    w.karts[5].life = kr::sim::LifeState::Wrecked;
+    w.karts[5].position = Vec3{0, -20, 300}; // fallen into the void
+    const std::array<SimEvent, 3> events{wreck(199, 3, 1, DamageCause::Shatter),
+                                         wreck(199, 4, kr::sim::kNoSeat, DamageCause::Void),
+                                         wreck(199, 5, kr::sim::kNoSeat, DamageCause::Void)};
+    r.ledger.onPredicted(199, events);
+    r.update(w);
+    CHECK(r.feed.cues().size() == 3);
+    REQUIRE(r.cuesOf(CueKind::Shatter).size() == 1);
+    CHECK(r.cuesOf(CueKind::Shatter)[0].seat == 3);
+    CHECK(r.cuesOf(CueKind::Shatter)[0].event == events[0]);
+    REQUIRE(r.cuesOf(CueKind::LavaSink).size() == 1);
+    CHECK(r.cuesOf(CueKind::LavaSink)[0].seat == 4);
+    CHECK(r.cuesOf(CueKind::LavaSink)[0].event == events[1]);
+    REQUIRE(r.cuesOf(CueKind::Wreck).size() == 1);
+    CHECK(r.cuesOf(CueKind::Wreck)[0].seat == 5);
+
+    r.ledger.onConfirmed(events);
+    r.update(w);
+    REQUIRE(r.feed.killFeed().size() == 3);
+    CHECK(r.feed.killFeed()[0].text == "KART 2" + kDot + "SHATTER" + kDot + "KART 4");
+    CHECK(r.feed.killFeed()[1].text == "LAVA" + kDot + "KART 5");
+    CHECK(r.feed.killFeed()[2].text == "VOID" + kDot + "KART 6");
+}
+
+TEST_CASE("M6: a Ram kill by a kart in Overdrive says OVERDRIVE; by anyone else, SPIKES")
+{
+    Rig r;
+    WorldState w = world(300);
+    w.karts[1].weapon = static_cast<uint8_t>(kr::sim::WeaponKind::Overdrive);
+    w.karts[1].ammo = 0;
+    w.karts[1].weaponCooldown = 200;
+    r.confirm(wreck(299, 3, 1, DamageCause::Ram));
+    r.confirm(wreck(299, 4, 2, DamageCause::Ram));
+    r.update(w);
+    REQUIRE(r.feed.killFeed().size() == 2);
+    CHECK(r.feed.killFeed()[0].text == "KART 2" + kDot + "OVERDRIVE" + kDot + "KART 4");
+    CHECK(r.feed.killFeed()[1].text == "KART 3" + kDot + "SPIKES" + kDot + "KART 5");
+}
+
+TEST_CASE("M6: a resting Sentry that fired on the last tick (aux at roundTicks) gives a SentryTracer from 0.6 m above "
+          "it to its target, once")
+{
+    Rig r;
+    WorldState w = world(400);
+    kr::sim::EntityState& turret = addEntity(w, kr::sim::EntityKind::Sentry, 2, Vec3{5, 0.5f, 5}, 300);
+    turret.flags = kr::sim::kEntityResting;
+    turret.aux = 3;
+    r.update(w);
+    CHECK(r.cuesOf(CueKind::SentryTracer).empty());
+
+    w.tick = 401;
+    w.entities[0].aux = kr::sim::weaponDef(kr::sim::WeaponKind::Sentry).roundTicks; // fired on tick 400
+    w.karts[6].lastAttacker = 2;
+    w.karts[6].lastAttackTick = 400;
+    r.update(w);
+    REQUIRE(r.cuesOf(CueKind::SentryTracer).size() == 1);
+    const FeedCue tracer = r.cuesOf(CueKind::SentryTracer)[0];
+    CHECK(tracer.seat == 2);
+    CHECK(closeTo(tracer.position, Vec3{5, 1.1f, 5}));
+    CHECK(tracer.to == w.karts[6].position);
+
+    r.update(w); // the same tick again: no second round
+    CHECK(r.cuesOf(CueKind::SentryTracer).empty());
+    w.tick = 402;
+    w.entities[0].aux = 9;
+    r.update(w);
+    CHECK(r.cuesOf(CueKind::SentryTracer).empty());
+}
+
+TEST_CASE("M6: PadLaunch when a kart on a pad is thrown up; Teleport when a kart jumps to a teleporter's exit")
+{
+    Rig r;
+    r.feed = kr::game::MatchFeed(features());
+    WorldState w = world(600);
+    w.karts[1].position = Vec3{0, 0.6f, 0};  // on the pad, at rest
+    w.karts[2].position = Vec3{80, 0.6f, 0}; // in the teleporter
+    w.karts[3].position = Vec3{30, 0.6f, 0}; // far from both: a hard landing is no launch
+    w.karts[3].velocity = Vec3{0, -14, 0};
+    r.update(w);
+
+    w.tick = 601;
+    w.karts[1].velocity = Vec3{0, 15.5f, -10};
+    w.karts[2].position = Vec3{-60, 0.6f, 0};
+    w.karts[3].velocity = Vec3{0, 0, 0};
+    r.update(w);
+    CHECK(r.feed.cues().size() == 2);
+    REQUIRE(r.cuesOf(CueKind::PadLaunch).size() == 1);
+    CHECK(r.cuesOf(CueKind::PadLaunch)[0].seat == 1);
+    REQUIRE(r.cuesOf(CueKind::Teleport).size() == 1);
+    CHECK(r.cuesOf(CueKind::Teleport)[0].seat == 2);
+    CHECK(r.cuesOf(CueKind::Teleport)[0].position == w.karts[2].position);
+
+    w.tick = 602; // still rising off the pad, and driving away from the exit: nothing new
+    w.karts[1].position.y += 0.25f;
+    w.karts[1].velocity.y -= 0.3f;
+    w.karts[2].position.z += 0.3f;
+    r.update(w);
+    CHECK(r.feed.cues().empty());
 }
 } // TEST_SUITE("game/match-feed")

@@ -22,6 +22,10 @@ constexpr Rgba8 kRocketBody{232, 232, 238, 255}, kRocketNose{220, 62, 48, 255}, 
 constexpr Rgba8 kMineBody{64, 68, 76, 255}, kMineTop{96, 100, 108, 255}, kMineLight{255, 52, 40, 255};
 constexpr Rgba8 kCrystal{255, 176, 36, 255}; // amber
 constexpr Rgba8 kHoop{120, 124, 136, 255}, kSpike{214, 218, 228, 255};
+// M6: the Boomer's shell, the Frost Blaster's shot and the Sentry turret.
+constexpr Rgba8 kShellBody{58, 54, 64, 255}, kShellBand{255, 140, 40, 255}, kFuse{236, 214, 120, 255};
+constexpr Rgba8 kFrostCore{150, 220, 255, 255}, kFrostTip{226, 246, 255, 255};
+constexpr Rgba8 kSentryBase{70, 74, 86, 255}, kSentryHead{60, 150, 140, 255}, kSentryEye{255, 200, 60, 255};
 
 MeshData finish(const MeshBuilder& b)
 {
@@ -33,6 +37,53 @@ MeshData finish(const MeshBuilder& b)
 Xform alongZ(float r, float len, float z0)
 {
     return {{r, 0.0f, 0.0f}, {0.0f, 0.0f, len}, {0.0f, -r, 0.0f}, {0.0f, 0.0f, z0}};
+}
+
+// The same, laid along -Z from z0.
+Xform backZ(float r, float len, float z0)
+{
+    return {{r, 0.0f, 0.0f}, {0.0f, 0.0f, -len}, {0.0f, r, 0.0f}, {0.0f, 0.0f, z0}};
+}
+
+// An upright cylinder (MeshBuilder's prism) of radius r from y0.
+Xform upright(float r, float y0)
+{
+    return {{r, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, r}, {0.0f, y0, 0.0f}};
+}
+
+// A dark iron ball with a hot band and a lit fuse, inside its 0.3 m sphere.
+MeshData shell()
+{
+    MeshBuilder b;
+    b.sphere(boxXform({}, {0.26f, 0.26f, 0.26f}), 12, 6, kShellBody);
+    b.prism(upright(0.27f, -0.04f), 12, 1.0f, 1.0f, 0.08f, kShellBand, kShellBand, false, false);
+    b.prism(upright(0.035f, 0.22f), 6, 1.0f, 1.0f, 0.12f, kShellBody, kShellBody, false, true);
+    b.sphere(boxXform({0.0f, 0.37f, 0.0f}, {0.045f, 0.045f, 0.045f}), 6, 3, kFuse);
+    return finish(b);
+}
+
+// A pointed ice bolt along +Z, bluer than it is red everywhere.
+MeshData frostShot()
+{
+    MeshBuilder b;
+    b.prism(alongZ(0.12f, 0.35f, 0.0f), 6, 1.0f, 0.0f, 1.0f, kFrostTip, kFrostCore, false, false);
+    b.prism(backZ(0.12f, 0.25f, 0.0f), 6, 1.0f, 0.0f, 1.0f, kFrostCore, kFrostCore, false, false);
+    b.sphere(boxXform({}, {0.09f, 0.09f, 0.09f}), 8, 4, kFrostTip);
+    return finish(b);
+}
+
+// A turret on a squat base, its base at y = -radius where the sim rests it, its barrel along +Z.
+MeshData sentry(float radius)
+{
+    MeshBuilder b;
+    b.prism(upright(0.36f, -radius), 12, 1.0f, 0.8f, 0.16f, kSentryBase, kSentryBase, true, true);
+    b.prism(upright(0.07f, 0.16f - radius), 8, 1.0f, 1.0f, 0.42f, kRocketFin, kRocketFin, false, false);
+    b.box(boxXform({0.0f, 0.7f - radius, 0.0f}, {0.18f, 0.12f, 0.2f}), kSentryHead, kSentryHead);
+    Xform barrel = alongZ(0.04f, 0.3f, 0.2f);
+    barrel.t.y = 0.7f - radius; // out of the head's front
+    b.prism(barrel, 6, 1.0f, 1.0f, 1.0f, kRocketFin, kRocketFin, false, true);
+    b.sphere(boxXform({0.0f, 0.84f - radius, 0.06f}, {0.05f, 0.05f, 0.05f}), 6, 3, kSentryEye);
+    return finish(b);
 }
 
 MeshData rocket()
@@ -66,7 +117,16 @@ MeshData buildEntityMesh(sim::EntityKind kind)
     if (def.radius <= 0.0f) { // None, or a kind no definition has
         return {};
     }
-    return def.cls == sim::EntityClass::Projectile ? rocket() : mine(def.radius);
+    switch (kind) {
+    case sim::EntityKind::Shell:
+        return shell();
+    case sim::EntityKind::FrostShot:
+        return frostShot();
+    case sim::EntityKind::Sentry:
+        return sentry(def.radius);
+    default:
+        return def.cls == sim::EntityClass::Projectile ? rocket() : mine(def.radius);
+    }
 }
 
 MeshData buildLootMesh()

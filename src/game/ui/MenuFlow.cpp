@@ -4,6 +4,7 @@
 
 #include "game/save/Progression.hpp"
 #include "game/ui/KeyNames.hpp"
+#include "sim/world/Arenas.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,9 +24,6 @@ enum SettingsItem : int { kVideo, kAudio, kControls, kName };
 enum VideoItem : int { kFullscreen, kRenderScale, kVsync };
 enum AudioItem : int { kMaster, kEffects, kMusic };
 
-// shortcut: sim::ArenaId's titles in id order (D3), as Task 1's sim/world/Arenas.hpp is not in this copy; Task 18 can
-// read them from sim::arenaTitle and sim::kArenaCount once it is integrated.
-constexpr std::array<const char*, 3> kArenaTitles{"Proving Grounds", "Lava Isle", "Sky Docks"};
 constexpr std::array<int, 3> kLengths{120, 180, 300}; // seconds: 2, 3 or 5 minutes (D24)
 constexpr std::array<const char*, static_cast<size_t>(Bindable::Count)> kActions{"Throttle",    "Brake", "Steer left",
                                                                                  "Steer right", "Fire",  "Pause"};
@@ -68,6 +66,16 @@ std::string keyLabel(KeyCode k)
     return name.empty() ? "-" : std::string(name);
 }
 
+// sim::ArenaId's titles, in id order (D3).
+std::vector<std::string> arenaTitles()
+{
+    std::vector<std::string> titles;
+    for (int id = 0; id < sim::kArenaCount; ++id) {
+        titles.emplace_back(sim::arenaTitle(static_cast<sim::ArenaId>(id)));
+    }
+    return titles;
+}
+
 int last(const Menu& m)
 {
     return static_cast<int>(m.items.size()) - 1;
@@ -87,7 +95,7 @@ MenuFlow::MenuFlow(Settings settings, const Profile& profile)
     const PracticeSetup d;
     const auto length = std::ranges::find(kLengths, d.matchSeconds) - kLengths.begin();
     at(MenuPage::Practice) = {"PRACTICE",
-                              {choice("Arena", {kArenaTitles.begin(), kArenaTitles.end()}, static_cast<int>(d.arena)),
+                              {choice("Arena", arenaTitles(), static_cast<int>(d.arena)),
                                choice("Opponents", {"0", "1", "2", "3", "4", "5", "6", "7"}, d.karts - 1),
                                choice("Difficulty", {"Easy", "Normal", "Hard"}, static_cast<int>(d.level)),
                                choice("Length", {"2 min", "3 min", "5 min"}, static_cast<int>(length)), plain("Start"),

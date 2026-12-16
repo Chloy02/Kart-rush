@@ -210,13 +210,14 @@ TEST_CASE("matchBlocksAgree: the seats exactly, and each box's readiness at the 
     CHECK_FALSE(matchBlocksAgree(server, client, 400));
 }
 
-TEST_CASE("--combat: M3's rules, the match ending 3 s before the run; not with --realtime")
+TEST_CASE("--combat: v1's rules (M6 Task 16), the match ending 3 s before the run; not with --realtime")
 {
     std::string error;
     const std::vector<std::string_view> args{"--combat", "--seconds", "180", "--fire-every", "30"};
     const auto o = parseSimMatchArgs(args, error);
     REQUIRE(o.has_value());
     CHECK(o->rules.combat);
+    CHECK(o->rules.lootWeights == kr::sim::kV1LootWeights); // all 8 weapons from the boxes
     CHECK(o->rules.matchTicks == 177 * 60);
     CHECK(o->firePressEveryTicks == 30);
     const std::vector<std::string_view> plain{"--seconds", "180"};
@@ -363,7 +364,8 @@ TEST_CASE("the v1 gate: all 8 weapons from the boxes over protocol 4, at 150 +- 
                    << " s match in " << o.seconds << " s: down peak " << r.downKbpsPeak
                    << " kbps (M3's 120.6), up peak " << r.upKbpsPeak << " kbps (gates " << kDownKbpsGate << ", "
                    << kUpKbpsGate << "); " << r.combatTally.kills << " kills, " << r.combatTally.deaths << " deaths, "
-                   << r.combatTally.pickups << " pickups; weapons picked " << digits(picked)
+                   << r.combatTally.pickups << " pickups; weapons picked " << digits(picked) << ", " << r.weaponsUsed
+                   << " kinds used"
                    << ", entity kinds spawned " << digits(kinds) << "; replay P95 " << r.replayTicksP95 << ", "
                    << r.corrections << " corrections, " << r.resyncs << " resyncs, outbox high water "
                    << r.pendingEventsHighWater << ", budgetsOk " << r.budgetsOk());
@@ -388,6 +390,7 @@ TEST_CASE("the v1 gate: all 8 weapons from the boxes over protocol 4, at 150 +- 
     CHECK(r.eventsDropped == 0);
     if (!kSanitized) {           // a 15 s match (the sanitised run) is too short to promise each of the five
         CHECK(kinds == v1Kinds); // every kind of entity v1 makes, on the wire
+        CHECK(r.weaponsOk());    // and all 8 weapons seen in use, Sentry's bit 8 included (M6 Task 16)
     }
 }
 } // TEST_SUITE("net/combat-gate")

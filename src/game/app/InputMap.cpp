@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "game/app/InputMap.hpp"
 
+#include "game/save/Settings.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -20,6 +22,19 @@ static_assert(kKeyNames.back() == "f12", "one name per Key, in Key's order");
 bool held(const DeviceState& d, Key k)
 {
     return d.keys[static_cast<size_t>(k)];
+}
+
+bool button(const DeviceState& d, PadButton b)
+{
+    return d.padConnected && d.padButtons[static_cast<size_t>(b)];
+}
+
+// Either of `action`'s bound keys is held (an unbound slot is 0).
+bool bound(const DeviceState& d, const Bindings& b, Bindable action)
+{
+    const auto isHeld = [&d](KeyCode k) { return k > 0 && static_cast<size_t>(k) < kKeyCodes && d.keyCodes[k]; };
+    const auto& keys = b.keys[static_cast<size_t>(action)];
+    return isHeld(keys[0]) || isHeld(keys[1]);
 }
 
 // +1 for `plus` alone, -1 for `minus` alone, 0 for both or neither.
@@ -46,19 +61,16 @@ int8_t wire(float v)
     return static_cast<int8_t>(std::lround(127.0f * std::clamp(v, -1.0f, 1.0f)));
 }
 
-} // namespace
-
-sim::InputCmd mapDrive(const DeviceState& d)
+// The keyboard's levels and fire, however they were read, with the pad's added.
+sim::InputCmd drive(const DeviceState& d, bool up, bool down, bool left, bool right, bool fireKey)
 {
-    float throttle = level(held(d, Key::W) || held(d, Key::Up), held(d, Key::S) || held(d, Key::Down));
-    float steer = level(held(d, Key::A) || held(d, Key::Left), held(d, Key::D) || held(d, Key::Right));
+    float throttle = level(up, down);
+    float steer = level(left, right);
     if (d.padConnected) {
         throttle += trigger(d.padRightTrigger) - trigger(d.padLeftTrigger);
         steer -= stick(d.padLeftX); // the sim's steer is positive to the left; the stick's x is positive to the right
     }
-    const bool fire =
-        held(d, Key::Space) || (d.padConnected && (d.padButtons[static_cast<size_t>(PadButton::FaceDown)] ||
-                                                   d.padButtons[static_cast<size_t>(PadButton::RightBumper)]));
+    const bool fire = fireKey || button(d, PadButton::FaceDown) || button(d, PadButton::RightBumper);
     sim::InputCmd cmd;
     cmd.throttle = wire(throttle);
     cmd.steer = wire(steer);
@@ -66,22 +78,58 @@ sim::InputCmd mapDrive(const DeviceState& d)
     return cmd;
 }
 
+} // namespace
+
+sim::InputCmd mapDrive(const DeviceState& d)
+{
+    return drive(d, held(d, Key::W) || held(d, Key::Up), held(d, Key::S) || held(d, Key::Down),
+                 held(d, Key::A) || held(d, Key::Left), held(d, Key::D) || held(d, Key::Right), held(d, Key::Space));
+}
+
+sim::InputCmd mapDrive(const DeviceState& d, const Bindings& b)
+{
+    return drive(d, bound(d, b, Bindable::Throttle), bound(d, b, Bindable::Brake), bound(d, b, Bindable::SteerLeft),
+                 bound(d, b, Bindable::SteerRight), bound(d, b, Bindable::Fire));
+}
+
 bool actionHeld(const DeviceState& d, Action a)
 {
+    constexpr float kStickMenu = 0.5f; // past half its travel, the stick moves the menu's focus
+    const bool alt = held(d, Key::LeftAlt) || held(d, Key::RightAlt);
+    const auto axis = [&d](float v) { return d.padConnected ? v : 0.0f; };
     switch (a) {
     case Action::Pause:
-        return held(d, Key::Escape) || held(d, Key::P) ||
-               (d.padConnected && d.padButtons[static_cast<size_t>(PadButton::Start)]);
+        return held(d, Key::Escape) || held(d, Key::P) || button(d, PadButton::Start);
     case Action::Quit:
         return held(d, Key::Q);
     case Action::Fullscreen:
-        return held(d, Key::F11) || ((held(d, Key::LeftAlt) || held(d, Key::RightAlt)) && held(d, Key::Enter));
+        return held(d, Key::F11) || (alt && held(d, Key::Enter));
     case Action::Screenshot:
         return held(d, Key::F12);
+    case Action::MenuUp:
+        return held(d, Key::Up) || button(d, PadButton::DpadUp) || axis(d.padLeftY) < -kStickMenu;
+    case Action::MenuDown:
+        return held(d, Key::Down) || button(d, PadButton::DpadDown) || axis(d.padLeftY) > kStickMenu;
+    case Action::MenuLeft:
+        return held(d, Key::Left) || button(d, PadButton::DpadLeft) || axis(d.padLeftX) < -kStickMenu;
+    case Action::MenuRight:
+        return held(d, Key::Right) || button(d, PadButton::DpadRight) || axis(d.padLeftX) > kStickMenu;
+    case Action::MenuSelect:
+        return (held(d, Key::Enter) && !alt) || button(d, PadButton::FaceDown);
+    case Action::MenuBack:
+        return held(d, Key::Escape) || button(d, PadButton::FaceRight);
     case Action::Count:
         break;
     }
     return false;
+}
+
+bool actionHeld(const DeviceState& d, Action a, const Bindings& bindings)
+{
+    if (a == Action::Pause) {
+        return bound(d, bindings, Bindable::Pause) || button(d, PadButton::Start);
+    }
+    return actionHeld(d, a);
 }
 
 std::optional<Key> keyNamed(std::string_view name)

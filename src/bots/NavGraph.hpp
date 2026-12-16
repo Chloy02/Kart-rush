@@ -34,17 +34,6 @@ struct NavConfig { // D6's defaults
 
 class NavGraph;
 
-// NavQuery::edgeDistance's reading (M6 FX1): the distance, which it converts to as the float it was, and the graph it
-// was read on when that graph has a ground map, so that the drive can keep off the lethal ground near the kart.
-// shortcut: the map rides on the reading because the brain hands the drive nothing else; once BotBrain is free, give
-// DriveTarget the graph itself.
-struct EdgeReading {
-    float distance = 1e9f;
-    const NavGraph* ground = nullptr;
-    constexpr EdgeReading(float d = 1e9f, const NavGraph* g = nullptr) : distance(d), ground(g) {} // NOLINT: implicit
-    constexpr operator float() const { return distance; }                                          // NOLINT: implicit
-};
-
 struct NavBuildStats {
     int nodes = 0, triangles = 0, components = 0;
     float largestArea = 0; // m2, the largest polygon's horizontal area
@@ -99,8 +88,8 @@ class NavQuery {
     // Both ends snapped within kSnapRadius; Detour's raycast (2D) reaches b and ends on b's own polygon, so a line from
     // the floor to the bridge deck above it is not clear.
     [[nodiscard]] bool clearLine(core::Vec3 a, core::Vec3 b);
-    // To the nearest mesh edge, capped; 0 off the mesh. With the graph's ground map, if it has one (M6 FX1).
-    [[nodiscard]] EdgeReading edgeDistance(core::Vec3 p, float radius);
+    // To the nearest mesh edge, capped; 0 off the mesh.
+    [[nodiscard]] float edgeDistance(core::Vec3 p, float radius);
 
   private:
     struct Impl;

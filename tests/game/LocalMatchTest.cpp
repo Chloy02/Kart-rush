@@ -19,11 +19,16 @@
 #include "game/app/InputMap.hpp"
 #include "game/app/LaunchOptions.hpp"
 #include "game/app/MatchFeed.hpp"
+#include "game/app/PracticeSetup.hpp"
+#include "game/audio/Sfx.hpp"
 #include "game/audio/Synth.hpp"
 #include "game/render/Particles.hpp"
 #include "game/render/RenderList.hpp"
+#include "game/save/Cosmetics.hpp"
+#include "game/save/Progression.hpp"
 #include "game/screens/OnlineScreen.hpp"
 #include "game/screens/PracticeScreen.hpp"
+#include "game/screens/Screens.hpp"
 #include "game/ui/Hud.hpp"
 #include "net/Clock.hpp"
 #include "net/client/EventLedger.hpp"
@@ -45,6 +50,7 @@
 #include "sim/match/Weapons.hpp"
 #include "sim/tools/BotHook.hpp"
 #include "sim/world/ArenaDef.hpp"
+#include "sim/world/Arenas.hpp"
 #include "sim/world/ProvingGrounds.hpp"
 
 #include <algorithm>
@@ -525,6 +531,57 @@ TEST_CASE("combat, virtual time: a 20 s match with armed karts ends with matchOv
     CHECK(confirmed.respawns >= 1);
 }
 
+TEST_CASE("M6: --arena reaches the match's config (Proving Grounds without it); the title's setup gives the arena, "
+          "opponents, level, length and your look, over the launch options")
+{
+    kr::game::LaunchOptions options;
+    CHECK(kr::game::matchConfigFrom(options).arena == kr::sim::ArenaId::ProvingGrounds);
+    options.arena = kr::sim::ArenaId::SkyDocks;
+    CHECK(kr::game::matchConfigFrom(options).arena == kr::sim::ArenaId::SkyDocks);
+    CHECK(kr::game::matchConfigFrom(options, 4).matchSeed == 4);
+
+    options.fixedStep = true;
+    const kr::game::PracticeSetup setup{
+        .arena = kr::sim::ArenaId::LavaIsle, .karts = 3, .level = kr::sim::BotLevel::Hard, .matchSeconds = 120};
+    const kr::game::KartLook mine{2, 1, 0, 0};
+    const LocalMatchConfig cfg = kr::game::matchConfigFrom(options, setup, mine);
+    CHECK(cfg.arena == kr::sim::ArenaId::LavaIsle);
+    CHECK(cfg.karts == 3);
+    CHECK(cfg.botLevel == kr::sim::BotLevel::Hard);
+    CHECK(cfg.matchSeconds == 120);
+    CHECK(cfg.virtualTime); // the rest from the options
+    CHECK(cfg.matchSeed == 1);
+    CHECK(cfg.looks[0] == mine);
+    for (size_t seat = 1; seat < cfg.looks.size(); ++seat) {
+        CHECK(cfg.looks[seat] == kr::game::KartLook{}); // the bots keep the default look (D23)
+    }
+}
+
+TEST_CASE("M6, virtual time: practice on Lava Isle with 8 bots runs v1's rules on both ends and reaches tick 600 with "
+          "0 resyncs, the karts on the island's spawns")
+{
+    LocalMatchConfig cfg = virtualMatch(8);
+    cfg.arena = kr::sim::ArenaId::LavaIsle;
+    LocalMatch match(cfg);
+    const kr::sim::ArenaDef isle = kr::sim::arenaDef(kr::sim::ArenaId::LavaIsle);
+    pump(match, 10);
+    REQUIRE(match.client().synced()); // the Welcome check takes the arena: it is on both ends
+    const kr::core::Vec3 start = match.client().predicted().karts[0].position;
+    CHECK(std::hypot(start.x - isle.spawns[0].ground.x, start.z - isle.spawns[0].ground.z) < 0.5f);
+    CHECK(match.client().rules().lootWeights == kr::sim::kV1LootWeights); // D16, review I6
+    REQUIRE(match.serverState() != nullptr);
+    while (match.serverState()->tick < 600) { // the client predicts a few ticks ahead of it
+        match.pump();
+    }
+    CHECK(match.client().synced());
+    CHECK(match.client().stats().resyncs == 0);
+    int active = 0;
+    for (const kr::sim::KartState& k : match.client().predicted().karts) {
+        active += k.active != 0 ? 1 : 0;
+    }
+    CHECK(active == 8);
+}
+
 TEST_CASE("M4 D13: --bot-skill and --scripted-karts reach the match's config; bots at normal by default")
 {
     kr::game::LaunchOptions options;
@@ -772,6 +829,45 @@ TEST_CASE("D7: the host's keys 1 to 5 cycle the arena, the length, bots on and o
     CHECK((same.arenaId == s.arenaId && same.matchSeconds == s.matchSeconds && same.bots == s.bots &&
            same.botLevel == s.botLevel && same.maxPlayers == s.maxPlayers));
 }
+
+TEST_CASE("M6 D17: each seat's look from the roster, a member's clamped to the catalogue; a bot's and an empty "
+          "slot's the default, whatever their bytes")
+{
+    using kr::game::KartLook;
+    using kr::net::LobbySlot;
+    kr::net::LobbyState lobby;
+    lobby.slots[0] = {LobbySlot::Kind::Human, true, true, {}, {9, 3, 2, 0}};      // the top of each slot
+    lobby.slots[1] = {LobbySlot::Kind::Human, false, false, {}, {200, 4, 7, 55}}; // none the catalogue has
+    lobby.slots[2] = {LobbySlot::Kind::Bot, false, false, {}, {1, 1, 1, 0}};      // a bot wears the default
+    lobby.slots[3] = {LobbySlot::Kind::Empty, false, false, {}, {2, 2, 2, 0}};    // and so does an empty slot
+    lobby.slots[4] = {LobbySlot::Kind::Human, false, false, {}, {1, 255, 2, 0}};  // one bad slot of three
+    const std::array<KartLook, kr::sim::kMaxKarts> looks = kr::game::rosterLooks(lobby);
+    CHECK(looks[0] == KartLook{9, 3, 2, 0});
+    CHECK(looks[1] == KartLook{});
+    CHECK(looks[2] == KartLook{});
+    CHECK(looks[3] == KartLook{});
+    CHECK(looks[4] == KartLook{1, 0, 2, 0});
+    CHECK(looks[7] == KartLook{});
+}
+
+TEST_CASE("M6: Q at the results or the pause, or in the online screens, goes back to the title in a run that began "
+          "there; with --practice, --host or --join, and in a scripted or --autodrive run, it quits")
+{
+    using kr::game::quitsToTitle;
+    kr::game::LaunchOptions o;
+    CHECK(quitsToTitle(o)); // the title is the default start
+    o.seconds = 30;         // other options change nothing
+    o.fixedStep = true;
+    CHECK(quitsToTitle(o));
+    for (const auto skip :
+         {+[](kr::game::LaunchOptions& x) { x.practice = true; }, +[](kr::game::LaunchOptions& x) { x.host = true; },
+          +[](kr::game::LaunchOptions& x) { x.join = true; }, +[](kr::game::LaunchOptions& x) { x.autodrive = true; },
+          +[](kr::game::LaunchOptions& x) { x.script = "menu-smoke.txt"; }}) {
+        kr::game::LaunchOptions x;
+        skip(x);
+        CHECK_FALSE(quitsToTitle(x));
+    }
+}
 } // TEST_SUITE("game/online")
 
 namespace {
@@ -853,6 +949,19 @@ TEST_CASE("each cue's particles and sound")
         {CueKind::Fade, std::nullopt, std::nullopt}, // fades its event's bursts instead
         {CueKind::Launch, std::nullopt, SfxId::RocketLaunch},
         {CueKind::Drop, std::nullopt, SfxId::MineDrop},
+        // M6 (Task 19)
+        {CueKind::ShellLob, std::nullopt, SfxId::ShellLob},
+        {CueKind::ShellBlast, Burst::ShellBlast, SfxId::ShellBlast},
+        {CueKind::FrostShot, std::nullopt, SfxId::FrostShot},
+        {CueKind::FrostHit, Burst::FrostHit, std::nullopt}, // the Freeze, or the hit spark, makes its sound
+        {CueKind::Freeze, std::nullopt, SfxId::Freeze},
+        {CueKind::Shatter, Burst::Shatter, SfxId::Shatter},
+        {CueKind::OverdriveOn, Burst::OverdriveOn, SfxId::OverdriveOn},
+        {CueKind::SentryDeploy, Burst::SentryDeploy, SfxId::SentryDeploy},
+        {CueKind::SentryTracer, std::nullopt, SfxId::SentryRound}, // drawn as a tracer
+        {CueKind::PadLaunch, Burst::PadLaunch, SfxId::PadLaunch},
+        {CueKind::Teleport, Burst::Teleport, SfxId::Teleport},
+        {CueKind::LavaSink, Burst::LavaSplash, SfxId::LavaHiss},
     };
     for (const Want& want : table) {
         CAPTURE(static_cast<int>(want.kind));
@@ -991,5 +1100,49 @@ TEST_CASE("the match HUD's model: yours from the predicted state, the standings 
     CHECK(kr::game::matchHud(w, confirmed, rules, 0, feed, drawn).banner == "YOU WIN");
     confirmed.seats[1].score = 5; // the same score and deaths: a shared first place
     CHECK(kr::game::matchHud(w, confirmed, rules, 0, feed, drawn).banner == "DRAW");
+}
+
+TEST_CASE("M6: the engine voices: rate 0.6 at rest to 1.8 at top speed, your own throttle adds load, and a wrecked "
+          "or empty seat is silent")
+{
+    kr::sim::KartState k{};
+    k.active = 1;
+    k.life = kr::sim::LifeState::Driving;
+    const kr::game::SfxMix near{0.25f, 0.8f};
+    const float top = 20.0f;
+    kr::game::EngineVoice v = kr::game::engineVoice(k, top, near, std::nullopt);
+    CHECK(v.rate == doctest::Approx(0.6f));
+    CHECK(v.pan == doctest::Approx(0.25f));
+    CHECK(v.gain > 0.0f);
+    k.velocity = {0.0f, 0.0f, -20.0f};
+    CHECK(kr::game::engineVoice(k, top, near, std::nullopt).rate == doctest::Approx(1.8f));
+    k.velocity = {0.0f, 0.0f, 10.0f};
+    CHECK(kr::game::engineVoice(k, top, near, std::nullopt).rate == doctest::Approx(1.2f));
+
+    const kr::game::EngineVoice idle = kr::game::engineVoice(k, top, near, int8_t{0});
+    const kr::game::EngineVoice loaded = kr::game::engineVoice(k, top, near, int8_t{127});
+    CHECK(loaded.gain > idle.gain);
+    CHECK(loaded.rate > idle.rate);
+    CHECK(loaded.gain <= 1.0f);
+
+    k.life = kr::sim::LifeState::Wrecked;
+    CHECK(kr::game::engineVoice(k, top, near, int8_t{127}).gain == 0.0f);
+    k.life = kr::sim::LifeState::Driving;
+    k.active = 0;
+    CHECK(kr::game::engineVoice(k, top, near, std::nullopt).gain == 0.0f);
+}
+
+TEST_CASE("M6: the match's result for XP (D22): finished, your kills, and a win for a first place, shared or not")
+{
+    const std::vector<kr::sim::StandingRow> alone{{0, 1, 5, 0}, {3, 2, 2, 1}};
+    const std::vector<kr::sim::StandingRow> shared{{2, 1, 4, 0}, {0, 1, 4, 2}, {5, 3, 0, 4}};
+    const std::vector<kr::sim::StandingRow> behind{{4, 1, 9, 0}, {0, 2, 3, 1}};
+    for (const auto& [rows, won] : {std::pair{alone, true}, std::pair{shared, true}, std::pair{behind, false}}) {
+        const kr::game::MatchResult r = kr::game::matchResult(rows, 0, 3);
+        CHECK(r.finished);
+        CHECK(r.kills == 3);
+        CHECK(r.won == won);
+    }
+    CHECK_FALSE(kr::game::matchResult({}, 0, 0).won);
 }
 } // TEST_SUITE("game/practice")

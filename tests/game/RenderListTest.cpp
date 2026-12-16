@@ -165,6 +165,26 @@ TEST_CASE("with the world: the karts as before, with the wreck, shield and spike
     CHECK(list.particles.empty());
 }
 
+TEST_CASE("M6: the frozen and Overdrive flags come from KartState, and are off for every other kart")
+{
+    Scene scene;
+    scene.world.karts[1].freezeTicks = 150;
+    kr::sim::KartState& overdrive = scene.world.karts[2];
+    overdrive.weapon = static_cast<uint8_t>(kr::sim::WeaponKind::Overdrive);
+    overdrive.ammo = 0;
+    overdrive.weaponCooldown = 299;
+    scene.world.karts[3].weapon = static_cast<uint8_t>(kr::sim::WeaponKind::Overdrive); // held, not pressed
+    scene.world.karts[3].ammo = 1;
+    const RenderList list = buildRenderList(scene.seats, scene.world, 1.0f, {});
+    REQUIRE(list.karts.size() == 4);
+    for (size_t i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        CHECK(list.karts[i].frozen == (i == 1));
+        CHECK(list.karts[i].overdrive == (i == 2));
+    }
+    CHECK_FALSE(buildRenderList(scene.seats).karts[1].frozen); // the karts-only list has no state to read
+}
+
 TEST_CASE("an entity is drawn one tick behind: alpha 0, 0.5 and 1")
 {
     Scene scene;

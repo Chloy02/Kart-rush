@@ -10,6 +10,61 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
+Milestone M6, content and polish: all of v1's content, playable from real menus.
+
+### Added
+
+- **The title menu,** where the game now starts: Practice, Host, Join, Garage, Settings, Credits and Quit, over a turntable of your kart, with the menu music and UI sounds. The arrows, Enter and Escape drive each of its pages, as do the pad's stick or d-pad, A and B.
+  - **Practice setup:** the arena, 0 to 7 opponents, their level (easy, normal or hard) and the length (2, 3 or 5 minutes).
+  - **Settings:** video (fullscreen, render scale 50–100% in steps of 5, vsync), audio (master, effects and music, 0–100% in steps of 10), controls and your name (1 to 16 characters, "Player" by default). A change takes effect at once and is saved.
+  - **Keyboard rebinding:** two keys each for throttle, brake, steer left, steer right, fire and pause. Escape, F11 and F12 are reserved (only Pause may have Escape), and a key already bound elsewhere swaps places with the old one. The pad's buttons are shown, not rebindable.
+  - **Garage:** your kart's paint, helmet topper and wheels (10 paints, 4 toppers, 3 wheel sets), each unlocked at a level from 1 to 10. Your seat's colour stays on the stripe and the helmet, so name tags and tracers still match your kart. Online, the other players see your look.
+  - **Credits:** the licences of the game, its font and its libraries.
+- **`--practice`** starts practice at once, without the title, and **`--arena NAME`** picks its arena: `proving-grounds` (the default), `lava-isle` or `sky-docks`. `--host` and `--join` skip the title too.
+- **Two new arenas,** made for Kart Rush:
+  - **Lava Isle:** a 96 m four-fold symmetric island in a lava sea, inside a rim wall, with an 18 m lava pit in the middle and a raised plateau in each corner, reached by two ramps. A low warm sun and a dusky orange sky.
+  - **Sky Docks:** a railed hub and four docks with open edges over the void, joined by railed bridges. Two jump pads throw a kart from the north dock to the east one and from the south dock to the west one, and a teleporter pair joins the far ends of the west and east docks. A high white sun and a pale haze.
+  - Lava and the void wreck a kart at once; with nobody to credit within 3 s, it costs you a point, as a fall always has. A fall from Sky Docks takes about 1.7 s, so a bump off the edge is credited.
+  - Each new arena has 8 spawns, 12 loot crystals and its own props, from rocks and pillars to crates, barrels, buoys and lamps, drawn through ADR-001's instanced path, one draw per kind and pass.
+- **Four new weapons,** so all 8 of v1's drop from the loot crystals:
+  - **Boomer:** 4 shells. Hold fire to charge and let go to lob: the range runs from 8 m to 30 m over a 1 s charge. A direct hit wrecks; the blast does 45 within 4 m.
+  - **Frost Blaster:** 3 shots at 45 m/s. A hit does 10 and freezes the kart for 2.5 s: a frozen kart can neither drive nor fire, and anything that hits it, a bump included, shatters it.
+  - **Overdrive:** 5 s of 45% more top speed, immunity to every hit, and a touch that wrecks. Two karts in Overdrive just bounce, and Overdrive beats the Spike Ring.
+  - **Sentry:** a turret dropped behind you that lives 10 s and fires a round (2 damage) every 10 ticks at the nearest enemy in sight within 25 m.
+  - The kill feed names BOOMER, FROST, SENTRY, SHATTER, OVERDRIVE and LAVA, and the HUD shows the Boomer's charge.
+- **v1's loot table:** Stinger 14, Tri-Rockets 18, Pocket Mines 14, Spike Ring 10, Boomer 12, Frost Blaster 12, Overdrive 8 and Sentry 12 in 100. Practice and online matches use it, from one function on both ends of the wire.
+- **Bots on the new arenas and with the new weapons:**
+  - each new arena gets its navmesh, with the lava, the void, the pads and the teleporters cut out of it, so bots drive round them;
+  - near lava or the void, bots slow down, keep their pursuit off the edge, and turn round in three-point turns that never back over it;
+  - they charge the Boomer for the range of their target, fire the Frost Blaster as they fire rockets, ram with Overdrive, drop the Sentry near a target in sight, ram a frozen kart before it thaws, and get clear of a kart in Overdrive and of an enemy turret.
+- **Our own mixer** (ADR-001): one audio stream, mixed in its callback, with 8 positional engine voices, 24 effect voices and a music voice with a 0.5 s crossfade, the master, effects and music volumes, and a soft limiter. It replaces raylib's sound pool.
+  - **Engines:** a synthesised engine loop for every kart, pitched by its speed and placed by its position.
+  - **Effects:** every new weapon's, the jump pads', the teleporters', the lava's and the menus' sounds, all synthesised.
+  - **Music:** three original tracks, composed in code for Kart Rush and rendered at start-up: the menu's (F major, 96 bpm), Proving Grounds' and Lava Isle's (D minor, 144 bpm), and Sky Docks' (G major, 132 bpm). The title, the practice setup and the results play the menu's.
+- **XP, levels and the save:** a match gives 20 XP for finishing, 10 for each kill (at most 20) and 30 for a win, in practice and online. Level L needs 50 × L × (L − 1) XP, up to level 20.
+  - **Settings** live in `~/.config/kartrush/settings.cfg` and the **profile** (XP, matches, kills, wins and your look) in `~/.local/share/kartrush/profile.sav` (with `XDG_CONFIG_HOME` and `XDG_DATA_HOME` honoured; on Windows both in `%APPDATA%\KartRush`). Both are plain `key = value` text and are written atomically.
+  - **The profile survives damage:** it carries a checksum, and each save first keeps the last good file as `profile.sav.bak`. A damaged profile is restored from that backup, or else moved aside as `profile.sav.corrupt` (never over an older one) and a fresh one started. A profile from a newer version is played but never written over. On Windows a save retries for up to 0.2 s while another program holds the file.
+- **Protocol 4:** the snapshot's event kind, entity kind, wreck cause and pickup weapon grow from 3 to 4 bits, for the 8 weapons and 3 new entity kinds; `Join` and every lobby slot carry the player's 4-byte kart look; and the arena table has the three arenas. The v1 gate (8 clients at 150 ± 20 ms with 2% loss, all 8 weapons from the boxes) measured a down peak of 123.2 kbps against 256 and an up peak of 36.3 kbps against 48, with every weapon used and every kind of entity sent.
+- **Tools:**
+  - `--sim-match --arena NAME` and `--bench-sim --bots --arena NAME` run on any arena (bots only, off Proving Grounds), and their JSON names the arena first (`"arena"`);
+  - the combat report's `"weapons_ok"` says whether all 8 weapons were used.
+- **Gates:**
+  - `check-all.sh`'s `soak` step: the v1 combat soak must use all 8 weapons, and normal bot soaks on Lava Isle and Sky Docks (seeds 1 to 3, 2 misses fail, all 8 weapons used) join Proving Grounds' at each level. Measured: Lava Isle passes at 3 of 3 seeds (stuck 3.98/4.47/4.02 s, no environment deaths); Sky Docks is reported, not gated (ruling R-M6-6): stuck 5.50/4.32/4.33 s and no environment deaths, but loiter 16.45/24.25/13.70 s against 15, from a navmesh node that flickers at the bridge mouths, M7's first item;
+  - `test-offscreen.sh`: a smoke on each new arena, a run through the title and the practice setup into a match, and a save pair, in which the second run finds the XP the first one saved;
+  - unit tests for the mixer (one of them on two threads), the music's loop seams, the settings, and a missing, corrupt, truncated, old or newer profile.
+- **Rule P12:** the game writes the player's files only through `core::writeFileAtomically`, no test touches the real user directories, and the off-screen runs start from wiped ones.
+
+### Changed
+
+- **The game opens on the title menu,** not in a match. `--practice` starts as before, and every off-screen smoke and golden passes it.
+- **Protocol 4:** 0.7 and 0.6 don't play together. A 0.6 game is refused with a version mismatch, and a 0.6 server is not listed on the LAN.
+- **Practice and online matches play v1's rules,** with all 8 weapons from the loot crystals. So does `--sim-match --combat`, and with it the combat soak and Proving Grounds' bot soaks. M3's four-weapon table stays the default rules, which keep every old golden.
+- **Your online name** is the one in Settings unless `--name` gives another.
+- **Keyboard remapping** ships in v1 (the spec had it in v1.1).
+- **Sound:** every effect plays through the mixer, at the level M3 gave it.
+
 ## [0.6.0] - 2026-12-16
 
 Milestone M5, online play.

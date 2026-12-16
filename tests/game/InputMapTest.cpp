@@ -7,6 +7,7 @@
 
 #include "core/FpEnv.hpp"
 #include "core/Vec3.hpp"
+#include "game/save/Settings.hpp"
 #include "net/model/InputPipeline.hpp"
 #include "sim/Events.hpp"
 #include "sim/SimHarness.hpp"
@@ -21,10 +22,14 @@
 #include <cstdint>
 #include <doctest/doctest.h>
 #include <initializer_list>
+#include <utility>
 
 using kr::game::Action;
+using kr::game::Bindable;
+using kr::game::Bindings;
 using kr::game::DeviceState;
 using kr::game::Key;
+using kr::game::KeyCode;
 using kr::game::PadButton;
 using kr::sim::InputCmd;
 
@@ -48,6 +53,24 @@ DeviceState pad(float x, float lt = -1.0f, float rt = -1.0f)
     d.padLeftTrigger = lt;
     d.padRightTrigger = rt;
     return d;
+}
+
+// raylib's key codes, written out because tests may not include raylib (rule P6).
+constexpr KeyCode kKeyI = 73, kKeyO = 79, kKeyP = 80, kKeyW = 87, kKeyEscape = 256, kKeyUp = 265;
+
+// The raylib codes held, as Input fills DeviceState::keyCodes.
+DeviceState codes(std::initializer_list<KeyCode> held)
+{
+    DeviceState d;
+    for (const KeyCode k : held) {
+        d.keyCodes.set(static_cast<size_t>(k));
+    }
+    return d;
+}
+
+size_t slot(Bindable b)
+{
+    return static_cast<size_t>(b);
 }
 
 DeviceState padButton(PadButton b, bool connected = true)
@@ -217,6 +240,96 @@ TEST_CASE("actions: Esc, P and the pad's Start pause; Q quits; F11 and Alt + Ent
         CHECK_FALSE(actionHeld(holding({Key::W, Key::A, Key::Space}), a));
         CHECK_FALSE(actionHeld(DeviceState{}, a));
     }
+}
+
+TEST_CASE("M6 D20: mapDrive with bindings drives on the bound keys, and a key no longer bound does nothing")
+{
+    using kr::game::mapDrive;
+    Bindings b = kr::game::defaultBindings();
+    b.keys[slot(Bindable::Throttle)] = {kKeyI, 0}; // I instead of W, and no second key
+    CHECK(mapDrive(codes({kKeyI}), b) == InputCmd{0, 127, 0, 0});
+    CHECK(mapDrive(codes({kKeyW}), b) == InputCmd{});
+    CHECK(mapDrive(codes({kKeyUp}), b) == InputCmd{});
+    CHECK(mapDrive(pad(0.0f, -1.0f, 1.0f), b) == InputCmd{0, 127, 0, 0}); // the pad is shown, not rebound
+    // The old mapping reads Key alone, unchanged.
+    CHECK(mapDrive(holding({Key::W})) == InputCmd{0, 127, 0, 0});
+    CHECK(mapDrive(codes({kKeyI})) == InputCmd{});
+}
+
+TEST_CASE("M6 D20: with the default bindings, mapDrive(d, bindings) is mapDrive(d), key by key and with the pad")
+{
+    // Key's raylib codes, which Input mirrors into keyCodes.
+    const std::array<std::pair<Key, KeyCode>, 9> keys{{{Key::W, 87},
+                                                       {Key::A, 65},
+                                                       {Key::S, 83},
+                                                       {Key::D, 68},
+                                                       {Key::Up, 265},
+                                                       {Key::Down, 264},
+                                                       {Key::Left, 263},
+                                                       {Key::Right, 262},
+                                                       {Key::Space, 32}}};
+    const Bindings defaults = kr::game::defaultBindings();
+    for (const auto& [key, code] : keys) {
+        CAPTURE(code);
+        DeviceState d = holding({key});
+        d.keyCodes.set(static_cast<size_t>(code));
+        CHECK(kr::game::mapDrive(d, defaults) == kr::game::mapDrive(d));
+        CHECK(kr::game::mapDrive(d, defaults) != InputCmd{});
+    }
+    const DeviceState p = pad(0.6f, -1.0f, 0.5f);
+    CHECK(kr::game::mapDrive(p, defaults) == kr::game::mapDrive(p));
+}
+
+TEST_CASE("M6 D20: Pause follows its binding, the pad's Start still pauses, and the other actions are unchanged")
+{
+    using kr::game::actionHeld;
+    Bindings b = kr::game::defaultBindings();
+    b.keys[slot(Bindable::Pause)] = {kKeyEscape, kKeyO};
+    CHECK(actionHeld(codes({kKeyO}), Action::Pause, b));
+    CHECK(actionHeld(codes({kKeyEscape}), Action::Pause, b));
+    CHECK_FALSE(actionHeld(codes({kKeyP}), Action::Pause, b));
+    CHECK(actionHeld(padButton(PadButton::Start), Action::Pause, b));
+    CHECK(actionHeld(holding({Key::Q}), Action::Quit, b));
+    CHECK(actionHeld(holding({Key::F11}), Action::Fullscreen, b));
+    CHECK_FALSE(actionHeld(DeviceState{}, Action::Pause, b));
+}
+
+TEST_CASE("M6 D24: the menus' actions: the arrows, Enter and Esc; the pad's d-pad or stick, A and B")
+{
+    using kr::game::actionHeld;
+    CHECK(actionHeld(holding({Key::Up}), Action::MenuUp));
+    CHECK(actionHeld(holding({Key::Down}), Action::MenuDown));
+    CHECK(actionHeld(holding({Key::Left}), Action::MenuLeft));
+    CHECK(actionHeld(holding({Key::Right}), Action::MenuRight));
+    CHECK(actionHeld(holding({Key::Enter}), Action::MenuSelect));
+    CHECK_FALSE(actionHeld(holding({Key::LeftAlt, Key::Enter}), Action::MenuSelect)); // Alt + Enter is fullscreen
+    CHECK(actionHeld(holding({Key::Escape}), Action::MenuBack));
+    // Letters are typed into the name, never menu moves.
+    for (const Action a : {Action::MenuUp, Action::MenuDown, Action::MenuLeft, Action::MenuRight, Action::MenuSelect,
+                           Action::MenuBack}) {
+        CHECK_FALSE(actionHeld(holding({Key::W, Key::A, Key::S, Key::D, Key::P, Key::Q}), a));
+        CHECK_FALSE(actionHeld(DeviceState{}, a));
+    }
+
+    CHECK(actionHeld(padButton(PadButton::FaceDown), Action::MenuSelect));
+    CHECK(actionHeld(padButton(PadButton::FaceRight), Action::MenuBack));
+    CHECK(actionHeld(padButton(PadButton::DpadUp), Action::MenuUp));
+    CHECK(actionHeld(padButton(PadButton::DpadDown), Action::MenuDown));
+    CHECK(actionHeld(padButton(PadButton::DpadLeft), Action::MenuLeft));
+    CHECK(actionHeld(padButton(PadButton::DpadRight), Action::MenuRight));
+    CHECK_FALSE(actionHeld(padButton(PadButton::FaceRight, false), Action::MenuBack));
+
+    // The stick past half its travel; raylib's y is negative upwards.
+    CHECK(actionHeld(pad(-0.8f), Action::MenuLeft));
+    CHECK(actionHeld(pad(0.8f), Action::MenuRight));
+    CHECK_FALSE(actionHeld(pad(0.3f), Action::MenuRight));
+    DeviceState up = pad(0.0f);
+    up.padLeftY = -0.8f;
+    CHECK(actionHeld(up, Action::MenuUp));
+    up.padLeftY = 0.8f;
+    CHECK(actionHeld(up, Action::MenuDown));
+    up.padConnected = false;
+    CHECK_FALSE(actionHeld(up, Action::MenuDown));
 }
 
 TEST_CASE("the steer's sign through the real simulation: D turns towards the camera's right (-x), A towards its left")

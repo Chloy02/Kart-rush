@@ -150,6 +150,10 @@ TEST_CASE("validateArena passes the proving grounds and both stubs, and names th
     exitInBox.features.teleporters[0].exitGround = {48.0f, 0.0f, 48.0f};
     CHECK(mentions(validateArena(exitInBox, h), "teleporter 0"));
 
+    ArenaDef exitOverVoid = withTeleporters(); // the second exit over nothing
+    exitOverVoid.features.teleporters[1].exitGround = {500.0f, 0.0f, 500.0f};
+    CHECK(mentions(validateArena(exitOverVoid, h), "teleporter 1"));
+
     ArenaDef seventeen = lavaIsle(); // 17 loot points
     while (seventeen.lootPoints.size() < 17) {
         seventeen.lootPoints.push_back(seventeen.lootPoints[4]);

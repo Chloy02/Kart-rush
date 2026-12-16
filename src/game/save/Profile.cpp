@@ -167,8 +167,13 @@ LoadResult loadProfile(const fs::path& file)
         return {Profile{}, LoadStatus::Fresh, false,
                 kv::shown(file) + " cannot be looked at (" + error.message() + "); this session is not saved"};
     }
+    // A file that is there but cannot be read (EACCES, EIO, a sharing violation) is not damage (D21): it is never
+    // moved aside, and this session is not saved, so no save buries it.
     const std::optional<std::string> text = kv::readFile(file);
-    const Parsed current = text ? parse(*text) : Parsed{.problem = "it cannot be read"};
+    if (!text) {
+        return {Profile{}, LoadStatus::Fresh, false, kv::shown(file) + " cannot be read; this session is not saved"};
+    }
+    const Parsed current = parse(*text);
     if (usable(current)) {
         return result(file, current, LoadStatus::Loaded, {});
     }
@@ -180,6 +185,10 @@ LoadResult loadProfile(const fs::path& file)
         if (const Parsed b = parse(*bytes); usable(b)) {
             return result(backup, b, LoadStatus::RestoredBackup, why + "; using " + kv::shown(backup));
         }
+    } else if (fs::exists(backup, error) || error) {
+        return {Profile{}, LoadStatus::Corrupt, false,
+                why + "; " + kv::shown(backup) +
+                    " cannot be read, so neither is touched and this session is not saved"};
     }
 
     if (const std::optional<fs::path> quarantine = freeQuarantineName(file)) {

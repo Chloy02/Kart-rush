@@ -5,18 +5,25 @@
 // your kart. Each frame it hands the match your input, pumps it once, and then, between pumps (rule P5), reads where
 // the karts are. With combat (M3, the default) it also turns the ledger into the match feed's cues (particles, sounds,
 // fades), fills the match HUD, follows your killer while you are wrecked, and ends with the winner and the results
-// (D13): Enter plays a new match, Q quits. It draws presented() (M5 D14): the prediction, with a kart whose wreck is
-// still tentative held as it was, which is predicted() itself whenever nothing is held. M5: OnlineScreen makes one for
-// each online match (an online LocalMatchConfig), in the room's seat, with no play again.
+// (D13): Enter plays a new match, Q quits, or goes back to the title in a run that began there (quitsToTitle). It
+// draws presented() (M5 D14): the prediction, with a kart whose wreck is still tentative held as it was, which is
+// predicted() itself whenever nothing is held. M5: OnlineScreen makes one for
+// each online match (an online LocalMatchConfig), in the room's seat, with no play again. M6 (Task 19): the match's
+// arena with its look, props and music, each seat's kart look, the new weapons' cues, the engine voices, and XP into
+// the profile at the results.
 #pragma once
 
 #include "game/app/ChaseCamera.hpp"
 #include "game/app/LocalMatch.hpp"
 #include "game/app/MatchFeed.hpp"
 #include "game/app/Screen.hpp"
+#include "game/audio/Mixer.hpp"
+#include "game/audio/Music.hpp"
+#include "game/audio/Sfx.hpp"
 #include "game/audio/Synth.hpp"
 #include "game/render/Particles.hpp"
 #include "game/render/RenderList.hpp"
+#include "game/save/Progression.hpp"
 #include "game/ui/Hud.hpp"
 #include "sim/Events.hpp"
 #include "sim/SimTypes.hpp"
@@ -75,9 +82,21 @@ struct CueEffect {
                                 const sim::MatchRules& rules, uint8_t ownSeat, const MatchFeed& feed,
                                 std::span<const SeatPose, sim::kMaxKarts> drawn);
 
+// M6: a seat's engine voice for the frame. rate = 0.6 + 1.2 · |velocity| / topSpeed (the ratio at most 1.5, for
+// Overdrive), pan and loudness from mix (mixFor at its drawn place); your own (ownThrottle set) adds the throttle's
+// load to both. A wrecked or empty seat's gain is 0: silent.
+[[nodiscard]] EngineVoice engineVoice(const sim::KartState& k, float topSpeed, SfxMix mix,
+                                      std::optional<int8_t> ownThrottle);
+
+// M6 D22: what the match was worth to you: finished (it reached the results), your confirmed kills, and a win when
+// your row is ranked first, shared or not.
+[[nodiscard]] MatchResult matchResult(std::span<const sim::StandingRow> standings, uint8_t ownSeat, int kills);
+
 class PracticeScreen final : public Screen {
   public:
-    PracticeScreen(App& app, LocalMatchConfig first); // first: matchConfigFrom(app.options()), or an online match
+    // first: matchConfigFrom (the launch options, or the title's setup), or an online match. Play again repeats it with
+    // the next seed.
+    PracticeScreen(App& app, LocalMatchConfig first);
     ~PracticeScreen() override;
     PracticeScreen(const PracticeScreen&) = delete;
     PracticeScreen& operator=(const PracticeScreen&) = delete;
@@ -91,13 +110,13 @@ class PracticeScreen final : public Screen {
     // EntitySpawned, LootPicked and KartWrecked, every seat's); respawns (Respawn cues); the ledger's plays, confirms
     // and cancels; cancel_then_play (Plays of an event already cancelled: there should be none); match_over and
     // results; match, this match's number and seed (1, then 2, 3, ... with each play again); presented_differs, whether
-    // a tentative wreck holds a kart in what is drawn (M5 D14). The counts are this match's: Enter's new match starts
-    // them again.
+    // a tentative wreck holds a kart in what is drawn (M5 D14); arena, the arena's kebab name (M6, review I4). The
+    // counts are this match's: Enter's new match starts them again.
     [[nodiscard]] std::string telemetry() const override;
     // Stops the match. client_owner_thread_violations, server_owner_thread_violations, and spawn: the own seat's spawn
     // point as [x, z, yaw], which the drive smoke measures from; and hud_status_panel: the Status panel's inside as
     // [x, y, w, h] in screen pixels (on X11 the framebuffer's), where the goldens must match exactly across render
-    // scales.
+    // scales; and arena, as telemetry's.
     [[nodiscard]] std::string finish() override;
     [[nodiscard]] bool ready() const override;
     [[nodiscard]] const LocalMatch& match() const; // the current one: OnlineScreen counts its owner-thread checks
@@ -108,8 +127,16 @@ class PracticeScreen final : public Screen {
     void present(float dtSeconds); // between pumps: the feed, the effects, the camera, the render list and the HUD
 
     App& app_;
-    bool online_;     // no play again
-    uint8_t ownSeat_; // 0 in practice (LocalMatch); online, StartMatch's
+    LocalMatchConfig config_; // the first match's: play again repeats it with the next seed
+    bool online_;             // no play again
+    uint8_t ownSeat_;         // 0 in practice (LocalMatch); online, StartMatch's
+    std::string arenaName_;   // the arena's kebab name
+    sim::ArenaId arena_{};    // for the title panel with combat off
+    MusicTrack arenaMusic_ = MusicTrack::Arena1;
+    std::optional<MusicTrack> music_; // what the mixer was last told to play
+    float topSpeed_ = 0.0f;           // the handling's, for the engine voices
+    float engineSeconds_ = 0.0f;      // since the engine voices were last posted
+    sim::ArenaFeatures features_;     // each new match's feed reads them
     std::unique_ptr<Round> round_;
     std::array<sim::SpawnPoint, sim::kMaxKarts> spawns_{};
     std::vector<core::Vec3> lootPoints_; // ArenaDef::lootPoints
@@ -119,8 +146,11 @@ class PracticeScreen final : public Screen {
     HudModel hud_;
     SeatPose own_; // your seat's, as drawn this frame
     bool paused_ = false;
-    bool enterHeld_ = false;   // Enter in the previous frame, Alt or not: the results' play-again edge
-    uint64_t matchNumber_ = 1; // the current match's number and seed (matchConfigFrom)
+    bool left_ = false;            // Q went back to the title, which takes over at the end of this frame
+    bool enterHeld_ = false;       // Enter in the previous frame, Alt or not: the results' play-again edge
+    int8_t throttle_ = 0;          // your throttle this frame, for your engine's load
+    float fireHeldSeconds_ = 0.0f; // how long fire has been held, for the Boomer's charge bar
+    uint64_t matchNumber_ = 1;     // the current match's number and seed (matchConfigFrom)
 };
 
 } // namespace kr::game

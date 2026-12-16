@@ -53,11 +53,14 @@ constexpr float kWaySlip = 1.5f; // m/s: a way's arc is full lock's at this much
 constexpr uint8_t kLegTicks = 75, kLegStall = 24;
 constexpr float kStalled = 1.0f; // m/s
 constexpr uint16_t kTurnTicks = 360;
-constexpr uint16_t kBackOffTicks = 30;       // plan ticks: backing off when no way on is clear
 constexpr float kTurnRoom = 3.0f;            // m: a leg on lock this long turns the nose about 50 degrees
 constexpr float kTurnOverCos = -0.70710678f; // a turn's aim on the other side, more than 45 degrees off dead behind
 constexpr float kWallStep = 0.5f;            // m: a way that steps up more than this is blocked (NavGraph's own number)
 constexpr float kRideHeight = 0.6f;          // m: the chassis centre over the ground (sim::rideHeight, about)
+constexpr float kWallNear = 0.5f;            // m: FX3, a Turn leg's wall this near the planned pose ends it
+// FX3's escape: a straight way probed this far, taken when at least kEscapeLeast of it is clear, for kEscapeTicks.
+constexpr float kEscapeWay = 10.0f, kEscapeLeast = 4.0f; // m
+constexpr uint16_t kEscapeTicks = 75;                    // plan ticks
 
 // D9: the steer levels and their hysteresis.
 constexpr std::array<int8_t, 9> kSteerLevels = {-127, -96, -64, -32, 0, 32, 64, 96, 127};
@@ -192,13 +195,17 @@ constexpr float kInf = std::numeric_limits<float>::infinity();
 // ground than kLethalMargin (or, from a kart already nearer, nearer than it is, or than kLethalFloor), or, with
 // `walls`, steps up more than
 // kWallStep from the ground it was on (a rail, a block, a wall: the kart would stop there). A positive steer bends the
-// path to the right either way (the tail swings right reversing). Every way ends with `length` when clear.
+// path to the right either way (the tail swings right reversing). Every way ends with `length` when clear. FX6: the
+// clear part's end into endAt.
 [[nodiscard]] float wayRun(const NavGraph& g, const PlannedPose& p, float dir, int8_t steer, float speed, float length,
                            const sim::HandlingDef& h, bool walls, const Vec3* aim = nullptr, bool* lethal = nullptr,
-                           float* endDistance = nullptr)
+                           float* endDistance = nullptr, Vec3* endAt = nullptr)
 {
     if (endDistance != nullptr) {
         *endDistance = g.lethalDistance(p.position);
+    }
+    if (endAt != nullptr) {
+        *endAt = p.position; // FX6: where the clear part ends
     }
     // Relative to where the kart is now, a floor that each plan tick allowed a little under would ratchet it over the
     // edge; so a kart inside the margin may only keep its distance, and never below kLethalFloor.
@@ -220,6 +227,9 @@ constexpr float kInf = std::numeric_limits<float>::infinity();
         }
         if (endDistance != nullptr) {
             *endDistance = distance;
+        }
+        if (endAt != nullptr) {
+            *endAt = at;
         }
         ground = std::max(top, ground - kWallStep); // a drop, a step at a time: a ramp's sides are not walls
         f = core::normalized(f + Vec3{f.z, 0.0f, -f.x} * bend);
@@ -263,6 +273,43 @@ int8_t coarseSteer(float wanted, int8_t last)
     return nearest;
 }
 
+float escape(const sim::KartState& me, const NavGraph& g, const sim::HandlingDef& h, DriveMemory& m, const Vec3* from)
+{
+    const PlannedPose p = plannedPose(me);
+    const float on = wayRun(g, p, 1.0f, 0, kUTurnSpeed, kEscapeWay, h, true);
+    const float back = wayRun(g, p, -1.0f, 0, kReverseSpeed, kEscapeWay, h, true);
+    if (std::max(on, back) < kEscapeLeast) {
+        return 0.0f;
+    }
+    float dir = back > on ? -1.0f : 1.0f;
+    int8_t steer = 0;
+    if (from != nullptr) {
+        // FX6: of the straight ways and the arcs on half and full lock, on and back, the clear one whose end lies
+        // farthest from `from` (straight across a bridge, both ends lay inside the gate's disc).
+        float best = -1.0f;
+        for (const float d : {1.0f, -1.0f}) {
+            for (const int8_t s : {int8_t{0}, int8_t{64}, int8_t{-64}, int8_t{127}, int8_t{-127}}) {
+                Vec3 end{};
+                const float run = wayRun(g, p, d, s, d > 0.0f ? kUTurnSpeed : kReverseSpeed, kEscapeWay, h, true,
+                                         nullptr, nullptr, nullptr, &end);
+                const Vec3 gone{end.x - from->x, 0.0f, end.z - from->z};
+                const float score = run < kEscapeLeast ? -1.0f : core::dot(gone, gone);
+                if (score > best) {
+                    best = score;
+                    dir = d;
+                    steer = s;
+                }
+            }
+        }
+    }
+    m.mode = DriveMode::Pursue;
+    m.recoverTicks = kEscapeTicks;
+    m.recoverThrottle = static_cast<int8_t>(dir * 127.0f);
+    m.recoverSteer = steer;
+    m.slowTicks = 0;
+    return dir;
+}
+
 sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::HandlingDef& h, const BotSkillDef& skill,
                     const DriveTarget& t, DriveMemory& m)
 {
@@ -284,10 +331,18 @@ sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::Handlin
 
     const PlannedPose p = plannedPose(me);
     const float v = predictedSpeed(p.speed, m, h);
-    const NavGraph* g = t.edgeDistance.ground; // FX1's ground map; none on Proving Grounds
+    const NavGraph* g = t.ground; // FX1's ground map; none on Proving Grounds
     const auto clear = [&](float dir, int8_t steer, float speed, float length, bool walls, const Vec3* aim = nullptr) {
         return wayRun(*g, p, dir, steer, speed, length, h, walls, aim) >= length;
     };
+    // FX3: how far a way runs before lethal ground, all of it when a wall stops the kart first (the void lies behind a
+    // railed bridge's rail).
+    const auto lethalRun = [&](float dir, int8_t steer, float speed, float length) {
+        bool lethal = false;
+        const float run = wayRun(*g, p, dir, steer, speed, length, h, true, nullptr, &lethal);
+        return lethal ? run : length;
+    };
+    const float nearWay = stoppingWay(kReverseSpeed, h) + 1.0f; // FX3: Back's and Reverse's way, checked
     // The pursuit point: the aim, or, once the aim is nearer than the lookahead, the point that far along the route,
     // on the leg aim -> then. Chasing a corner point itself brings the kart to it pointing the wrong way.
     Vec3 goal = t.aim;
@@ -349,28 +404,38 @@ sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::Handlin
     case DriveMode::Pursue:
         break;
     case DriveMode::Back:
-        if (t.ram || need >= kReachMargin * tightest || m.backTicks == 0) {
+        if (t.ram || need >= kReachMargin * tightest || m.backTicks == 0 ||
+            (g != nullptr &&
+             lethalRun(m.backThrottle < 0 ? -1.0f : 1.0f, m.turnSteer, kReverseSpeed, nearWay) < nearWay)) {
             m.mode = DriveMode::Pursue;
         }
         break;
     case DriveMode::Reverse:
-        if (t.ram || cosine > 0.0f || d > kReverseLeave) {
+        if (t.ram || cosine > 0.0f || d > kReverseLeave ||
+            (g != nullptr && lethalRun(-1.0f, m.last.steer, kReverseSpeed, nearWay) < nearWay)) {
             m.mode = DriveMode::Pursue;
         }
         break;
     case DriveMode::UTurn:
         // Done once the aim is ahead; and an aim that has come near (the brain's goal moved inside the circle) is the
-        // near modes' (Task 6): the U-turn would circle it for ever.
-        if (cosine > kUTurnDoneCos || d < kReverseRange) {
+        // near modes' (Task 6): the U-turn would circle it for ever. FX3: with a ground map, only an aim at the route's
+        // end: a route point near is passed on as the kart turns.
+        if (cosine > kUTurnDoneCos || (d < kReverseRange && (g == nullptr || t.aim == t.then))) {
             m.mode = DriveMode::Pursue;
         }
         break;
-    case DriveMode::Turn:
-        if ((cosine > kUTurnDoneCos && (t.ram || need >= tightest || d >= kReverseRange)) ||
+    case DriveMode::Turn: {
+        // FX3: and only once the pursuit's arc to the aim is clear of lethal ground: else the pursuit, blocked, began
+        // another turn at once.
+        const float speed = std::max(std::fabs(v), kLockFloor), way = 1.0f + 0.5f * speed;
+        const int8_t steer = coarseSteer(curvature * lockRadius(h, speed), 0);
+        if ((cosine > kUTurnDoneCos && (t.ram || need >= tightest || d >= kReverseRange) &&
+             (g == nullptr || lethalRun(1.0f, steer, speed, way) >= way)) ||
             m.turnTicks >= kTurnTicks) {
             m.mode = DriveMode::Pursue;
         }
         break;
+    }
     }
     // FX1's way forward on the U-turn's lock, at its speed or more, until it points at the aim.
     const auto uTurnClear = [&](int8_t lock) {
@@ -428,13 +493,24 @@ sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::Handlin
         m.turnTicks = 0;
         nextLeg(v < -1.0f ? -1.0f : 1.0f); // the way it is going first
     };
-    if (g != nullptr) {
+    // M4's near modes: Back for an aim inside the circle, Reverse for one close behind. FX3: with a ground map they are
+    // taken too for an aim at the route's end (a box or a kart, to be reached: Turn's legs orbit one inside their
+    // circle) where their way keeps off lethal ground; Turn otherwise (a route point behind flips as the kart backs).
+    const bool backCase =
+        (m.mode == DriveMode::Pursue || m.mode == DriveMode::Reverse) && !t.ram && need < tightest && d < kReverseRange;
+    const bool reverseCase = !backCase && m.mode == DriveMode::Pursue && behind && d < kReverseRange && !t.ram;
+    const bool nearSafe =
+        g != nullptr && t.aim == t.then &&
+        (backCase ? lethalRun(m.mode == DriveMode::Reverse ? 1.0f : -1.0f, side < 0.0f ? int8_t{127} : int8_t{-127},
+                              kReverseSpeed, nearWay) >= nearWay
+                  : reverseCase && lethalRun(-1.0f, 0, kReverseSpeed, nearWay) >= nearWay);
+    if (g != nullptr && !nearSafe) {
         // FX1: an aim behind, or close by and inside the lock's circle, is turned to: a U-turn when the aim is not near
         // and the U-turn's circle is clear of lethal ground; otherwise a three-point turn, the nose towards the aim.
         const auto sense = side < 0.0f ? int8_t{-127} : int8_t{127};
         const bool inCircle = !t.ram && need < tightest && d < kReverseRange;
         if (m.mode == DriveMode::Pursue && (behind || inCircle)) {
-            if (behind && d >= kReverseRange && uTurnClear(sense)) {
+            if (behind && (d >= kReverseRange || t.aim != t.then) && uTurnClear(sense)) { // FX3: a route point near
                 m.mode = DriveMode::UTurn;
                 m.turnSteer = sense;
             } else {
@@ -453,8 +529,7 @@ sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::Handlin
                 beginTurn(lock);
             }
         }
-    } else if ((m.mode == DriveMode::Pursue || m.mode == DriveMode::Reverse) && !t.ram && need < tightest &&
-               d < kReverseRange) {
+    } else if (backCase) {
         // The other way from the way it was going; the opposite lock swings the nose (backing) or the tail (going on)
         // towards the aim.
         m.backThrottle = m.mode == DriveMode::Reverse ? int8_t{127} : int8_t{-127};
@@ -489,12 +564,17 @@ sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::Handlin
         ++m.turnTicks;
         const float dir = m.backThrottle < 0 ? -1.0f : 1.0f;
         const bool stalled = m.legTicks >= kLegStall && std::fabs(p.speed) < kStalled;
-        // A crawling leg (none was clear) goes on until it would reach lethal ground; a wall stalls it.
+        // A crawling leg (none was clear) goes on until it would reach lethal ground; a wall stalls it. FX3: a wall
+        // ends a leg only within kWallNear of the planned pose (it stops the kart; ended a stopping way off, a leg on a
+        // 6 m bridge turned the nose a few degrees).
         bool lethal = false;
         const float length = stoppingWay(std::max(std::fabs(v), kTurnSpeed), h);
-        const bool blocked =
-            legRun(dir, m.turnSteer, m.legStraight, length, &lethal) < length && (lethal || !m.legCrawl);
-        if (m.legTicks >= kLegTicks || stalled || blocked) {
+        const float run = legRun(dir, m.turnSteer, m.legStraight, length, &lethal);
+        const bool blocked = run < length && (lethal || (!m.legCrawl && run < kWallNear));
+        // FX3: a forward leg to a far aim runs on until the nose points at it (it is outside the circle): legs cut at
+        // kLegTicks backed and filled in open space, slower than turning on.
+        const bool longLeg = m.legTicks >= kLegTicks && (dir < 0.0f || d < kReverseRange);
+        if (longLeg || stalled || blocked) {
             nextLeg(-dir);
         }
         ++m.legTicks;
@@ -527,16 +607,18 @@ sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::Handlin
         float wayCap = kInf;
         if (g != nullptr && m.mode == DriveMode::Pursue) {
             // FX1: the pursuit's arc, held for half a second, keeps clear of lethal ground; else the steer level
-            // nearest the wanted one whose arc does; else it backs off on a clear way (a short recovery); else, at a
-            // crawl, it takes the arc that runs farthest.
+            // nearest the wanted one whose arc does; else (FX3) it turns to the aim with Turn, crawling this plan tick
+            // on the arc that runs farthest (backing off and driving on again met the same arcs again).
             const float speed = std::fabs(v), way = 1.0f + 0.5f * speed;
-            if (!clear(1.0f, out.steer, speed, way, false)) {
+            // FX3: an arc that a wall ends before lethal ground is clear (lethalRun).
+            const auto arcRun = [&](int8_t level) { return lethalRun(1.0f, level, speed, way); };
+            if (arcRun(out.steer) < way) {
                 float best = kInf, farthest = -1.0f;
                 int8_t crawl = out.steer;
                 wayCap = kLockFloor;
                 for (const int8_t level : kSteerLevels) {
                     const float off = std::fabs(static_cast<float>(level) - wanted * 127.0f);
-                    const float run = wayRun(*g, p, 1.0f, level, speed, way, h, false);
+                    const float run = arcRun(level);
                     if (run >= way && off < best) {
                         best = off;
                         out.steer = level;
@@ -549,16 +631,7 @@ sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::Handlin
                 }
                 if (wayCap < kInf) {
                     out.steer = crawl;
-                    for (const int8_t back : {int8_t{0}, int8_t{127}, int8_t{-127}}) {
-                        if (clear(-1.0f, back, kReverseSpeed, stoppingWay(kReverseSpeed, h) + 1.0f, true)) {
-                            m.recoverTicks = kBackOffTicks;
-                            m.recoverThrottle = -127;
-                            m.recoverSteer = back;
-                            out.steer = back;
-                            wayCap = -kInf; // brakes, then the recovery backs
-                            break;
-                        }
-                    }
+                    beginTurn(side < 0.0f ? int8_t{-127} : int8_t{127});
                 }
             }
             cap = std::min(cap, wayCap);

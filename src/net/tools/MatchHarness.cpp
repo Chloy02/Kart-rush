@@ -16,7 +16,9 @@
 #include "sim/Events.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/KartState.hpp"
+#include "sim/match/Weapons.hpp"
 #include "sim/tools/ScriptedDriver.hpp"
+#include "sim/world/Arenas.hpp"
 #include "sim/world/PhysicsWorld.hpp"
 #include "sim/world/ProvingGrounds.hpp"
 
@@ -125,7 +127,8 @@ struct ClientRun {
         replayCount = 0;
     }
     WreckTally wrecks;
-    std::vector<float> showDelays; // D17: per KartWrecked Play, predictedTick() - its tick at that pump
+    std::vector<float> showDelays;    // D17: per KartWrecked Play, predictedTick() - its tick at that pump
+    std::vector<sim::SimEvent> shown; // review M11: every KartWrecked Play's event
 
     // The next pump clears the previous one's ledger actions, so they are read after every pump.
     void harvestConfirmed()
@@ -137,6 +140,7 @@ struct ClientRun {
             }
             if (action.kind == LedgerActionKind::Play && action.event.kind == sim::EventKind::KartWrecked) {
                 showDelays.push_back(static_cast<float>(int64_t{client->predictedTick()} - int64_t{action.event.tick}));
+                shown.push_back(action.event);
             }
         }
     }
@@ -182,7 +186,8 @@ struct ServerFigures {
     const bool modeOk =
         !(o.rules.combat && o.realtime) && !(o.botLevel && o.realtime) && !(o.network == Network::Enet && o.realtime);
     const bool botsOk = !(o.botLevel || o.clientBots) || static_cast<bool>(o.bots);
-    return seatsOk && fireOk && secondsOk && modeOk && botsOk;
+    const bool arenaOk = o.arenaId < sim::kArenaCount;
+    return seatsOk && fireOk && secondsOk && modeOk && botsOk && arenaOk;
 }
 
 // The share of the seats' applied inputs, tick after tick, that equal the previous tick's (D9's repeat); 0 for none.
@@ -255,7 +260,9 @@ class MatchRig {
                 c->end = hub_.connect(c->up, c->down);
                 c->serverPeer = static_cast<PeerId>(i + 1);
             }
-            ClientConfig clientConfig;
+            ClientConfig clientConfig; // the arena as the server's, or Welcome's check refuses the client (D5)
+            clientConfig.arena = arena_;
+            clientConfig.arenaId = o.arenaId;
             clientConfig.rules = o.rules;
             c->client = std::make_unique<PredictedClient>(clientConfig, *c->end, clock,
                                                           o.clientBots ? botLocalInput(o.bots, botRequest)
@@ -283,6 +290,8 @@ class MatchRig {
         cfg.maxSeats = static_cast<uint8_t>(kMaxSeats);
         cfg.expectedSeats = static_cast<uint8_t>(o_.clients + o_.serverSeats);
         cfg.rules = o_.rules;
+        cfg.arena = arena_;
+        cfg.arenaId = o_.arenaId;
         return cfg;
     }
 
@@ -368,6 +377,7 @@ class MatchRig {
     {
         MatchRunReport r;
         r.serverTicks = server.ticks;
+        r.arenaId = o_.arenaId;
         r.clients = static_cast<uint32_t>(clients_.size());
         r.eventsDropped = server.eventsDropped;
         r.ownerThreadViolations = server.ownerThreadViolations;
@@ -454,6 +464,8 @@ class MatchRig {
             r.predictedWrecks += c->wrecks.predicted;
             r.cancelledWrecks += c->wrecks.cancelled;
             r.shownWrecks += static_cast<uint32_t>(c->showDelays.size());
+            r.unshownWrecks += countUnshownWrecks(
+                audit.serverEvents, int64_t{audit.endTick} - int64_t{kEventAuditHorizonTicks}, std::move(c->shown));
             showDelays.insert(showDelays.end(), c->showDelays.begin(), c->showDelays.end());
             r.tentativeWrecksDropped += stats.tentativeWrecksDropped;
             if (r.standingsAgree) {
@@ -594,8 +606,8 @@ class MatchRig {
 
     const MatchRunOptions& o_;
     const Clock& clock_;
-    // MatchConfig's and ClientConfig's arena, for the bot clients' requests.
-    const sim::ArenaDef arena_ = sim::provingGrounds();
+    // MatchConfig's and ClientConfig's arena, and the bot clients' requests' (runnable() checked the id).
+    const sim::ArenaDef arena_ = sim::arenaDef(static_cast<sim::ArenaId>(o_.arenaId));
     bool ready_ = false;
     LoopbackHub hub_;
     std::unique_ptr<Transport> serverEnd_;
@@ -603,7 +615,7 @@ class MatchRig {
     // Written by the observer: on the server's thread in real-time mode, so read only after its stop().
     Capture capture_;
     float farthestFromCentreM_ = 0;
-    uint8_t weaponsUsed_ = 0; // weaponsInUse of every tick of a virtual-mode server
+    uint16_t weaponsUsed_ = 0; // weaponsInUse of every tick of a virtual-mode server
     std::array<StuckRun, kMaxSeats> stuckRuns_{}, loiterRuns_{};
     std::array<sim::Tick, kMaxSeats> longestStuck_{}, longestLoiter_{}; // in ticks, per seat
 };
@@ -833,7 +845,12 @@ bool MatchRunReport::netemBudgetsOk() const
     return budgetsOk() && visibleJumpsPer10s <= 1.0f &&
            static_cast<double>(cancelledWrecks) <= kShownFalseWreckGate * static_cast<double>(shownWrecks) &&
            combatTally.deaths >= kMinServerWrecksGate && wreckShowDelayP95Ticks <= kWreckShowDelayP95GateTicks &&
-           snapshotDelivery >= kSnapshotDeliveryGate && relayLossRate > 0.0;
+           snapshotDelivery >= kSnapshotDeliveryGate && relayLossRate > 0.0 && unshownWrecks == 0;
+}
+
+bool MatchRunReport::weaponsOk() const
+{
+    return weaponsUsed == static_cast<uint32_t>(sim::kWeaponKinds - 1); // every kind but None
 }
 
 bool MatchRunReport::botBudgetsOk() const
@@ -865,6 +882,19 @@ SeatTally tallySeats(std::span<const sim::SimEvent> events)
     return t;
 }
 
+uint32_t countUnshownWrecks(std::span<const sim::SimEvent> server, int64_t judgedUpTo, std::vector<sim::SimEvent> shown)
+{
+    std::sort(shown.begin(), shown.end());
+    uint32_t unshown = 0;
+    for (const sim::SimEvent& e : distinctEvents({server.begin(), server.end()})) {
+        unshown += e.kind == sim::EventKind::KartWrecked && int64_t{e.tick} <= judgedUpTo &&
+                           !std::binary_search(shown.begin(), shown.end(), e)
+                       ? 1
+                       : 0;
+    }
+    return unshown;
+}
+
 bool MatchRunReport::provisionalTargetsMet() const
 {
     return correctionP95Meters < 0.5f && visibleJumpsPer10s <= 1.0f;
@@ -873,6 +903,7 @@ bool MatchRunReport::provisionalTargetsMet() const
 std::string MatchRunReport::toJson() const
 {
     JsonWriter j;
+    j.text("arena", sim::arenaName(static_cast<sim::ArenaId>(arenaId))); // kebab names need no escaping
     j.integer("server_ticks", serverTicks);
     j.integer("clients_synced", clientsSynced);
     j.integer("resyncs", resyncs);
@@ -901,6 +932,7 @@ std::string MatchRunReport::toJson() const
         j.integer("void_deaths", combatTally.voidDeaths);
         j.integer("pickups", combatTally.pickups);
         j.integer("weapons_used", weaponsUsed);
+        j.boolean("weapons_ok", weaponsOk());
         j.boolean("standings_agree", standingsAgree);
         j.integer("predicted_wrecks", predictedWrecks);
         j.integer("false_wrecks", cancelledWrecks);
@@ -940,6 +972,7 @@ MatchRunReport runLoopbackMatch(const MatchRunOptions& o, MatchRunDetail* detail
                                 : o.botLevel && o.realtime                 ? ", bots in real time"
                                 : o.network == Network::Enet && o.realtime ? ", ENet in real time"
                                 : (o.botLevel || o.clientBots) && !o.bots  ? ", bots with no factory"
+                                : o.arenaId >= sim::kArenaCount            ? ", an arena id not in ArenaIds"
                                                                            : "";
         KR_LOG_ERROR("match harness: cannot run %d clients and %d server seats for %g s with a fire cadence of %u%s",
                      o.clients, o.serverSeats, o.seconds, static_cast<unsigned>(o.firePressEveryTicks), why);

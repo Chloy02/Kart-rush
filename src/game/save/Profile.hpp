@@ -21,15 +21,16 @@ struct Profile {
     KartLook look{};
 };
 
-// Fresh: no file. Loaded: read as it was (a missing key takes its default). RestoredBackup: the file was damaged and
-// profile.sav.bak was good. Corrupt: neither was usable; the file is renamed profile.sav.corrupt and play starts fresh.
-// Newer: a version this build does not know, played in memory and never overwritten.
+// Fresh: no file, or one that cannot be read (left alone, and not writable). Loaded: read as it was (a missing key
+// takes its default). RestoredBackup: the file was damaged and profile.sav.bak was good. Corrupt: neither was usable;
+// the file is renamed profile.sav.corrupt and play starts fresh. Newer: a version this build does not know, played in
+// memory and never overwritten.
 enum class LoadStatus : uint8_t { Fresh, Loaded, RestoredBackup, Corrupt, Newer };
 
 struct LoadResult {
     Profile profile;
     LoadStatus status = LoadStatus::Fresh;
-    bool writable = true; // false for Newer: the caller must not save over it
+    bool writable = true; // false for Newer or a file that cannot be read: the caller must not save over it
     std::string detail;   // for the log: what was wrong, if anything
 };
 

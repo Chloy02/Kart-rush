@@ -143,7 +143,7 @@ CombatTally tallyCombat(std::span<const sim::SimEvent> events)
     return t;
 }
 
-uint8_t weaponsInUse(const sim::WorldState& w)
+uint16_t weaponsInUse(const sim::WorldState& w)
 {
     unsigned used = 0;
     const auto use = [&used](sim::WeaponKind k) { used |= 1u << static_cast<unsigned>(k); };
@@ -154,15 +154,32 @@ uint8_t weaponsInUse(const sim::WorldState& w)
         if (sim::spikeActive(k)) {
             use(sim::WeaponKind::SpikeRing);
         }
-    }
-    for (uint32_t i = 0; i < w.entityCount && i < w.entities.size(); ++i) {
-        if (w.entities[i].kind == sim::EntityKind::Rocket) {
-            use(sim::WeaponKind::TriRockets);
-        } else if (w.entities[i].kind == sim::EntityKind::Mine) {
-            use(sim::WeaponKind::PocketMines);
+        if (sim::overdriveActive(k)) {
+            use(sim::WeaponKind::Overdrive);
         }
     }
-    return static_cast<uint8_t>(used);
+    for (uint32_t i = 0; i < w.entityCount && i < w.entities.size(); ++i) {
+        switch (w.entities[i].kind) {
+        case sim::EntityKind::Rocket:
+            use(sim::WeaponKind::TriRockets);
+            break;
+        case sim::EntityKind::Mine:
+            use(sim::WeaponKind::PocketMines);
+            break;
+        case sim::EntityKind::Shell:
+            use(sim::WeaponKind::Boomer);
+            break;
+        case sim::EntityKind::FrostShot:
+            use(sim::WeaponKind::FrostBlaster);
+            break;
+        case sim::EntityKind::Sentry:
+            use(sim::WeaponKind::Sentry);
+            break;
+        default: // M1's test entities: no weapon's
+            break;
+        }
+    }
+    return static_cast<uint16_t>(used);
 }
 
 void tallyWrecks(std::span<const LedgerAction> actions, WreckTally& into)

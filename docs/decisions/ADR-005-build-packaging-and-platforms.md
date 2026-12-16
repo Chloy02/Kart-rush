@@ -14,9 +14,10 @@
   - **`test-online.sh`** plays Linux and Wine clients against a Linux server and a Linux game host, in `check-all.sh`'s `windows` step (D18);
   - **the dedicated server's command line, discovery and security limits** as built (D10–D12; see "The dedicated server");
   - **rule P11:** tests talk to localhost only (D19; see "Network test safety").
+- **Amended on 2026-12-16** (M6 close): **rule P12,** the player's files: the game writes its settings and profile only through `core::writeFileAtomically`, no test touches the real user directories, and every off-screen run but one starts from wiped ones (see "The player's files"). The off-screen gate gains the menu run, the save pair and a smoke on each new arena, and the soak step the new arenas' bot soaks. These are rules of the [M6 plan](../superpowers/plans/2026-12-15-m6-content.md).
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26, 2026-12-08, 2026-12-14 and 2026-12-15)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26, 2026-12-08, 2026-12-14, 2026-12-15 and 2026-12-16)
 
 ## Context
 
@@ -121,7 +122,7 @@ Every item has a numeric pass/fail threshold.
 | **`test-online.sh`** (as built in M5, D18): in the Wine container (`packaging/wine-test`) started with `--network none`, with the Linux and MinGW binaries mounted read-only, under `xvfb-run` after one `wineboot -i`. **Match 1:** a Linux `kartrush-server --once` (bots fill, a 20 s match) with a Linux and a Windows (Wine) `kartrush --net-client`; **match 2:** a Linux game host (`kartrush --net-client --host`) with a Windows `--net-client`. Every client readies at 2 humans (`--ready-when 2`), so Wine's slow start still makes one match. `check-all.sh`'s `windows` step runs it after `test-windows.sh`; `--linux-only` runs the Linux half alone, and `--linux-bin DIR` takes other Linux binaries. The CI's Windows job does not run it. | Container | Every client completes its match synced, with 0 resyncs, and its events and standings digests equal its server's. The Linux and Wine correction counts are reported (the 1.5× rule is M7's). |
 | **Sim benchmark** | Dev laptop | Step ≤ 100 µs typical and ≤ 150 µs at the entity cap; worst-case correction ≤ 3 ms (ADR-004). **M4:** the 7 bots' thinks, summed per tick, ≤ 100 µs at p95 (`open/bots7`, ADR-006) |
 | **Render benchmark:** scripted worst-case arena at 1080p, fixed power profile | Dev laptop (real Iris Xe) | p95 frame time ≤ 13 ms and p95 GPU time ≤ 13 ms (ADR-001) |
-| **Off-screen gate** (M2): `scripts/test-offscreen.sh`, `check-all.sh`'s `offscreen` step. The game runs under a private Xvfb with llvmpipe (`scripts/offscreen.sh`). | Host | A boot run, an 8-kart drive smoke, the goldens in `tests/fixtures/render/`, a fullscreen run with the frame report, and the window guard all pass with 0 GL errors and 0 owner-thread violations. The full gate adds a real-time smoke. The goldens must match exactly when this run's renderer is the one that recorded them, and within a tolerance on another (0.5% of pixels over 24, mean at most 2.0 per colour channel). |
+| **Off-screen gate** (M2): `scripts/test-offscreen.sh`, `check-all.sh`'s `offscreen` step. The game runs under a private Xvfb with llvmpipe (`scripts/offscreen.sh`). | Host | A boot run, an 8-kart drive smoke, the goldens in `tests/fixtures/render/`, a fullscreen run with the frame report, and the window guard all pass with 0 GL errors and 0 owner-thread violations. The full gate adds a real-time smoke. **M6:** a run from the title through the practice setup into a match; the save pair (a profile with XP written by the first run is read by the second, rule P12); and a smoke on Lava Isle and on Sky Docks, each with 8 karts synced and a pickup. Every run but the menu, host and guard runs passes `--practice`, so it keeps the meaning it had before the title existed. The goldens must match exactly when this run's renderer is the one that recorded them, and within a tolerance on another (0.5% of pixels over 24, mean at most 2.0 per colour channel). |
 | Linux-vs-Wine replay hash | Container | **Tracked metric**, not a blocker (ADR-002) |
 | **Before each release, manual:** real Windows on Iris Xe. Run the game, compile its shaders on Intel's driver, and check the replay hash. | Windows PC | Recorded in the release notes |
 
@@ -177,6 +178,15 @@ A refused or missing audio device is not an error: the game runs silent and logs
 - the `.rc` icon name (`GLFW_ICON`);
 - the desktop file's `StartupWMClass` and app id;
 - vendoring SDL 3.4.18 **and libdecor**, which AlmaLinux 8 lacks.
+
+### The player's files (rule P12, M6)
+
+**The game's own files, and nothing else of the user's.** The owner's machine is a real desktop, and parallel task copies share its home directory.
+- **Where:** the settings in `core::userConfigDir()/settings.cfg` and the profile in `core::userDataDir()/profile.sav`. On Linux those are `$XDG_CONFIG_HOME/kartrush` and `$XDG_DATA_HOME/kartrush`, by default `~/.config/kartrush` and `~/.local/share/kartrush`; on Windows both are `%APPDATA%\KartRush`, found through `SHGetKnownFolderPath` with wide paths.
+- **How:** only through `core::writeFileAtomically`, which writes a new file beside the target, flushes it and renames it over the target. On Windows the rename retries a sharing violation (or a denied access) 10 times, 20 ms apart, for a virus scanner or an indexer holding the file (M0's deferral).
+- **The profile is never lost to a bad write or a bad file** (M6 D21): it ends in an FNV-1a 64 checksum of every earlier byte; a save first copies the last good file to `profile.sav.bak`; a damaged profile is restored from that backup, or else renamed to the first free `profile.sav.corrupt` (`.corrupt.2`, …) and a fresh one started; a profile with a newer `version` is played in memory and never written over. Nothing deletes a player's file.
+- **Tests** never read or write the real user directories: the save tests take explicit paths under a temporary directory, and directory lookups use a fake `PathsEnv`, as `PathsTest` does.
+- **Off-screen runs:** `test-offscreen.sh` wipes `.config/kartrush` and `.local/share/kartrush` under `scripts/offscreen.sh`'s private HOME before every run except the save pair's second, so every other run starts from the defaults.
 
 ### Network test safety (rule P11, M5)
 

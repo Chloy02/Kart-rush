@@ -34,7 +34,7 @@ namespace {
 // raylib's key codes (raylib.h's KeyboardKey), written out here because tests may not include raylib (rule P6).
 constexpr KeyCode kKeyW = 87, kKeyA = 65, kKeyS = 83, kKeyD = 68, kKeyP = 80, kKeySpace = 32;
 constexpr KeyCode kKeyRight = 262, kKeyLeft = 263, kKeyDown = 264, kKeyUp = 265, kKeyEscape = 256;
-constexpr KeyCode kKeyF11 = 300, kKeyF12 = 301;
+constexpr KeyCode kKeyF11 = 300, kKeyF12 = 301, kKeyQ = 81, kKeyEnter = 257;
 
 struct Expected {
     CosmeticSlot slot;
@@ -138,11 +138,13 @@ TEST_CASE("the 14 new effects come after MatchEnd, and every effect has a length
     }
 }
 
-TEST_CASE("reservedKey holds for Escape, F11 and F12 only")
+TEST_CASE("reservedKey holds for Escape, F11, F12, Q and Enter only")
 {
     CHECK(reservedKey(kKeyEscape));
     CHECK(reservedKey(kKeyF11));
     CHECK(reservedKey(kKeyF12));
+    CHECK(reservedKey(kKeyQ));     // quits from the pause menu and the results
+    CHECK(reservedKey(kKeyEnter)); // plays again at the results
     CHECK_FALSE(reservedKey(kKeyW));
     CHECK_FALSE(reservedKey(kKeyP));
     CHECK_FALSE(reservedKey(kKeySpace));

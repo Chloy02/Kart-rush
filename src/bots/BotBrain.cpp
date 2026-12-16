@@ -6,7 +6,7 @@
 // plannedPose's, 12 ticks on, because the input decided here runs at the plan tick. core::det and + - * / sqrt only
 // (the maths gate covers kr_bots). Detour queries per think, at most 12 of D17's 16: my node; the node and line of the
 // target, of one other kart in turn, and of a new target (6); the goal's line; 3 lookahead lines; the edge distance;
-// M6 Task 14's line to an enemy turret (13).
+// M6 Task 14's line to an enemy turret (13); M6 FX3's line to the held aim (14).
 #include "bots/BotBrain.hpp"
 
 #include "bots/BotRandom.hpp"
@@ -31,8 +31,11 @@ namespace {
 using core::Vec3;
 
 // Task 6's levers, with D8's and D11's numbers.
-constexpr int kRouteSteps = 4;     // D8: the route's next points that the lookahead may take
-constexpr float kEdgeProbe = 3.0f; // m: edgeDistance's reach, the drive's "near an edge"
+constexpr int kRouteSteps = 4;        // D8: the route's next points that the lookahead may take
+constexpr float kEdgeProbe = 3.0f;    // m: edgeDistance's reach, the drive's "near an edge"
+constexpr float kAimReached = 3.0f;   // m: FX3's held aim is let go this near
+constexpr sim::Tick kTargetHold = 90; // FX3: a new target this soon after the last is taken only if that one is gone
+constexpr float kKeepBox = 0.75f;     // FX3: another box replaces the held one at this fraction of its distance
 // D11: mines held this long go to any enemy within 15 m (5 s at first; D16). M6 (Task 14): an M6 weapon held this long
 // is used as soon as it can be, so that no held weapon blocks the boxes for good.
 constexpr sim::Tick kMineDropTicks = 600;
@@ -49,10 +52,17 @@ constexpr float kAwayMin = 25.0f; // m: the nearest a point to get clear at may 
 // acts first, whatever the cause.
 constexpr float kProgressRadius = 4.0f, kLeaveRadius = 12.0f; // m
 constexpr sim::Tick kProgressTicks = 120, kLeaveTicks = 240;
+constexpr sim::Tick kEscapeAfter = 90; // FX3: with a ground map, where the leave starts with a straight escape
+// FX6, with a ground map: a Turn whose heading has swung this far since the last progress is making headway; and a
+// kart still inside the gate's 5 m disc after kBackstopTicks, whatever it is doing, escapes straight out at once.
+constexpr float kTurnHeadwayCos = 0.70710678f;                 // 45 degrees
+constexpr float kBackstopRadius = 5.0f;                        // m: D15's own disc
+constexpr sim::Tick kBackstopTicks = 150, kBackstopAgain = 75; // the second this soon, if the first did not get out
 // The same, for loitering (ruling R-M4-1's 12 m and 15 s): no way out of kLoiterRadius in kLoiterTicks. Wider than
 // the gate's disc, which a kart sweeping a patch would otherwise cross without leaving the gate's.
 constexpr float kLoiterRadius = 14.0f; // m
 constexpr sim::Tick kLoiterTicks = 540;
+constexpr sim::Tick kGroundLoiterTicks = 420; // FX6: with a ground map, where a leave takes longer to get anywhere
 
 // M6 Task 14. A frozen target is rammed while this speed gets there before it thaws (any bump shatters it, D13). A bot
 // gets clear of an enemy in Overdrive within kOverdriveClear, and of an enemy turret within its range and the margin,
@@ -190,7 +200,7 @@ Sight BotBrain::look(const sim::WorldState& w, uint8_t seat, Vec3 me, sim::Tick 
     return s;
 }
 
-int BotBrain::awayPoint(Vec3 me, Vec3 from) const
+int BotBrain::awayPoint(Vec3 me, Vec3 from, float least) const
 {
     const Vec3 away = flat(me - from);
     const float awayLength = core::length(away);
@@ -200,7 +210,7 @@ int BotBrain::awayPoint(Vec3 me, Vec3 from) const
         const Vec3 to = flat(loot_[i] - me);
         const float length = core::length(to);
         const float c = awayLength > 1e-3f ? core::dot(to, away) / (length * awayLength) : 1.0f;
-        if (length >= kAwayMin && c > bestCos) {
+        if (length >= least && c > bestCos) {
             best = static_cast<int>(i);
             bestCos = c;
         }
@@ -208,7 +218,7 @@ int BotBrain::awayPoint(Vec3 me, Vec3 from) const
     return best;
 }
 
-DriveTarget BotBrain::route(const PlannedPose& me, Vec3 goal, uint16_t goalNode, bool goalClear)
+DriveTarget BotBrain::route(const PlannedPose& me, Vec3 goal, uint16_t goalNode, bool goalClear, bool hold)
 {
     // The next route points: the portals of the next hops, then the goal once its node is reached.
     std::array<Vec3, kRouteSteps + 1> points{};
@@ -229,6 +239,7 @@ DriveTarget BotBrain::route(const PlannedPose& me, Vec3 goal, uint16_t goalNode,
 
     DriveTarget t;
     t.edgeDistance = nav_.edgeDistance(me.position, kEdgeProbe);
+    t.ground = g.hasGround() ? &g : nullptr;
     // The farthest point with a clear line, at any distance (Task 6: a portal is the midpoint of an edge up to 24 m
     // long, often well off the way, and the kart pursues its aim itself); the first point otherwise, which lies on my
     // own polygon's edge (a polygon is convex). The goal's line is already known, and blocked if we are here.
@@ -238,6 +249,21 @@ DriveTarget BotBrain::route(const PlannedPose& me, Vec3 goal, uint16_t goalNode,
             chosen = i;
             break;
         }
+    }
+    // FX3: the last aim holds (a portal's midpoint flips as the kart crosses polygons: on bridges, by plateau corners
+    // and round Sky Docks' hub block) unless today's route has gone past it or reaches the goal.
+    int held = count;
+    for (int i = 0; i < count; ++i) {
+        held = points[static_cast<std::size_t>(i)] == aim_ ? i : held;
+    }
+    const Vec3 toAim = flat(aim_ - me.position);
+    if (hold && held > chosen && points[static_cast<std::size_t>(chosen)] != goal && aim_ != goal &&
+        core::length(toAim) > kAimReached &&
+        (core::dot(toAim, me.forward) > 0.0f || drive_.mode == DriveMode::Turn || drive_.mode == DriveMode::UTurn) &&
+        nav_.clearLine(me.position, aim_)) {
+        t.aim = aim_;
+        t.then = held < count ? points[static_cast<std::size_t>(std::min(held + 1, count - 1))] : then_;
+        return t;
     }
     t.aim = points[static_cast<std::size_t>(chosen)];
     t.then = points[static_cast<std::size_t>(std::min(chosen + 1, count - 1))];
@@ -267,6 +293,17 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
     const Sight sight = look(w, seat, pm.position, planTick);
     const uint8_t previous = target_;
     target_ = chooseTarget(w, seat, botMask_, sight, *skill_, target_);
+    // FX3 (with a ground map, where turning round is slow): a target holds for kTargetHold while it is still one.
+    const bool ground = nav_.graph().hasGround();
+    if (ground && previous != sim::kNoSeat && target_ != previous && w.tick - targetTick_ < kTargetHold) {
+        Sight only = sight;
+        only.distance.fill(kInf);
+        only.distance[previous] = sight.distance[previous];
+        target_ = chooseTarget(w, seat, botMask_, only, *skill_, previous) == previous ? previous : target_;
+    }
+    if (target_ != previous) {
+        targetTick_ = w.tick;
+    }
     if (target_ != sim::kNoSeat && target_ != previous && target_ != planTick % sim::kMaxKarts) {
         refresh(target_, pm.position, plannedPose(w.karts[target_]).position); // a new target's line, fresh
     }
@@ -281,6 +318,7 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
                          sight.distance[target_] <= static_cast<float>(w.karts[target_].freezeTicks - kPlanAheadTicks) *
                                                         sim::kDt * kShatterSpeed;
 
+    const int heldBox = box_;
     box_ = -1;
     if (unarmed(me) && !shatter) {
         std::array<float, sim::kMaxLootBoxes> boxDistance{};
@@ -290,6 +328,14 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
             boxDistance[i] = nav_.graph().pathDistance(pm.position, node_, loot_[i], lootNodes_[i]);
         }
         box_ = chooseBox(w, seat, loot_, std::span<const float>(boxDistance.data(), boxes));
+        // FX3 (with a ground map): the box held at the last think holds while it is ready and no other is a quarter
+        // nearer: a rival nearer to it, and so the choice, flips as the karts move.
+        if (ground && heldBox >= 0 && box_ != heldBox && sim::lootReady(w.match, heldBox, w.tick) &&
+            boxDistance[static_cast<std::size_t>(heldBox)] < kInf &&
+            (box_ < 0 || !(boxDistance[static_cast<std::size_t>(box_)] <=
+                           kKeepBox * boxDistance[static_cast<std::size_t>(heldBox)]))) {
+            box_ = heldBox;
+        }
     }
     // What the kart drives at, that point's node, and whether the line to it is known to be clear.
     Vec3 goal = targetAt;
@@ -328,7 +374,7 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
             passing_ = true;
             passTarget_ = target_;
             passTick_ = w.tick;
-            passPoint_ = awayPoint(pm.position, targetAt);
+            passPoint_ = awayPoint(pm.position, targetAt, kAwayMin);
         }
     } else {
         passing_ = false;
@@ -341,9 +387,17 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
 
     // D15's stuck, as progress, and its loiter: with no progress for too long, whatever the cause, leave for a point
     // away from the goal.
-    if (!progressSeen_ || planarDistance(me.position, progressFrom_) > kProgressRadius) {
+    // FX6: a Turn that is still swinging the nose round makes progress (cut short, its next leave needed another).
+    const bool headway =
+        ground && drive_.mode == DriveMode::Turn && core::dot(pm.forward, progressHeading_) < kTurnHeadwayCos;
+    if (!progressSeen_ || headway || planarDistance(me.position, progressFrom_) > kProgressRadius) {
         progressFrom_ = me.position;
         progressTick_ = w.tick;
+        progressHeading_ = pm.forward;
+    }
+    if (!progressSeen_ || planarDistance(me.position, backstopFrom_) > kBackstopRadius) {
+        backstopFrom_ = me.position;
+        backstopTick_ = w.tick;
     }
     if (!progressSeen_ || planarDistance(me.position, loiterFrom_) > kLoiterRadius) {
         loiterFrom_ = me.position;
@@ -356,11 +410,33 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
     // Task 14: and get clear of an enemy in Overdrive or an enemy turret the same way, away from it.
     Vec3 threatAt{};
     const bool threat = threatened(w, seat, pm.position, nav_, threatAt);
-    if (!leaving_ && (threat || w.tick - progressTick_ >= kProgressTicks || w.tick - loiterTick_ >= kLoiterTicks)) {
+    const sim::Tick noProgress = ground ? kEscapeAfter : kProgressTicks;
+    // FX6: the backstop, matched to D15's gate, interrupts anything, a leave included; and neither it nor the
+    // watchdog acts on a kart frozen or stunned at the plan tick, which ignores its input (they act once it thaws).
+    const bool held = ground && (me.freezeTicks > kPlanAheadTicks || me.stunTicks > kPlanAheadTicks);
+    const bool backstop = ground && !threat && !held && w.tick - backstopTick_ >= kBackstopTicks;
+    const bool loiter = w.tick - loiterTick_ >= (ground ? kGroundLoiterTicks : kLoiterTicks);
+    if (backstop || (!leaving_ && (threat || (!held && w.tick - progressTick_ >= noProgress) || loiter))) {
         leaving_ = true;
         leaveTick_ = progressTick_ = loiterTick_ = w.tick;
         leaveFrom_ = me.position;
-        leavePoint_ = awayPoint(pm.position, threat ? threatAt : goal);
+        if (backstop) {
+            backstopTick_ = w.tick - (kBackstopTicks - kBackstopAgain);
+        }
+        // FX3: with a ground map, a kart with no progress first drives straight out, on or back (FX6: the backstop,
+        // the clear way, straight or on half or full lock, that ends farthest from its disc's centre). FX6: and
+        // leaves for the point most nearly ahead of it, which needs no turning round (FX3's, the way it drove out,
+        // often lay behind it); that point may be as near as the leave's end (on Sky Docks' bridges, the docks' were
+        // too near for kAwayMin).
+        if (!threat && ground) {
+            (void)escape(me, nav_.graph(), handling_, drive_, backstop ? &backstopFrom_ : nullptr);
+        }
+        const bool ahead = ground && !threat && !loiter;
+        leavePoint_ = awayPoint(pm.position,
+                                threat   ? threatAt
+                                : ground ? pm.position - pm.forward
+                                         : goal,
+                                ahead ? kLeaveRadius : kAwayMin);
     }
     if (leaving_) {
         goal_ = Goal::Recover;
@@ -375,9 +451,15 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
     }
 
     // 6-7. The route, its lookahead, and the drive.
-    DriveTarget t = route(pm, goal, goalNode, goalClear);
+    // FX3: the goal is the same one while its kind is, and its kart, or else its loot point, is.
+    const int which = (goal_ == Goal::Target && !passing_) || goal_ == Goal::Ram ? int{target_} : int{goalNode};
+    const bool holdAim = ground && goal_ == aimGoal_ && which == aimWhich_;
+    DriveTarget t = route(pm, goal, goalNode, goalClear, holdAim);
     t.ram = goal_ == Goal::Ram;
     aim_ = t.aim;
+    then_ = t.then;
+    aimGoal_ = goal_;
+    aimWhich_ = which;
     sim::InputCmd out = drive(me, w.tick, handling_, *skill_, t, drive_);
     if (drive_.recoverTicks > 0) {
         goal_ = Goal::Recover;

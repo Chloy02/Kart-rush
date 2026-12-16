@@ -102,7 +102,7 @@ Deferred to v1.1: a multi-level fort with a moat.
 | Over karts | Name tags and health bars |
 | Messages | Kill feed, streak banners |
 
-**Screens:** title · practice vs bots · host · join (LAN list + by address) · lobby · match · results · garage (cosmetics) · settings (video: fullscreen, render scale, vsync; audio; controls view; online name) · credits.
+**Screens:** title · practice vs bots · host · join (LAN list + by address) · lobby · match · results · garage (cosmetics) · settings (video: fullscreen, render scale, vsync; audio; controls, with keyboard rebinding since M6; online name) · credits.
 
 **Practice runs through the same path as online play:** a local `MatchServer` thread and a predicted client over the loopback transport.
 
@@ -124,7 +124,7 @@ Deferred to v1.1: a multi-level fort with a moat.
 | Networking | NAT traversal, IPv6 |
 | Content and tools | Mods, level editor, replay viewer (input logs exist for tests only) |
 | Localisation | English only |
-| Controls | Remapping comes in v1.1; v1 shows the bindings |
+| Controls | Gamepad remapping comes in v1.1; v1 shows the pad's bindings. **Keyboard remapping ships in v1** (M6, D26: the owner's M6 brief asked for it) |
 
 ## 4. Capability map and build order (netcode-first)
 
@@ -151,11 +151,11 @@ Deferred to v1.1: a multi-level fort with a moat.
 |---|---|---|
 | **M0 Foundations** (done 2026-11-04) | Repo, CMake presets, vendored deps (from S0), `core`, doctest, `check-all.sh`; Linux, MinGW and Wine pipelines green from day one | `check-all.sh` passes in both containers |
 | **M1 Headless sim + netcode skeleton** (done 2026-11-24) | `sim-world`, `sim-kart` (from S1), `net-model`, the loopback transport, `net-server`, `net-client` | **8 scripted karts play through `MatchServer` and predicted clients over loopback with injected 150 ms latency and loss.** Determinism and rollback-with-quantisation tests pass; `--handling-test` output is pinned. **Step p95 ≤ 100 µs on S1's dense-deck scenario** (S1 measured 113 µs; M1 measured 82.9 µs). |
-| **M2 First playable** (done 2026-11-26) | Window, arena and kart rendering, camera, input, minimal HUD; practice through the local server thread + loopback | **You drive around Proving Grounds;** R1's frame budget holds on your laptop (R1 passed on 2026-12-14: median p95 4.39 ms per frame and 3.75 ms on the GPU under XWayland; the exit check measured ⟨M2 exit⟩) |
-| **M3 Combat** (built 2026-12-08) | `sim-match`: HP, loot boxes, Stinger, Tri-Rockets, Pocket Mines, Spike Ring; respawn, scoring, 3-min FFA; event ledger; full HUD; particles; first sound effects | A full match against idle karts; event and confirmation tests (the exit check: ⟨M3 exit⟩) |
-| **M4 Bots** (built 2026-12-14) | Navmesh, driving, combat, difficulty levels | **A full 3-minute FFA against 7 bots;** soak metrics within budget (the exit check: ⟨M4 exit⟩) |
+| **M2 First playable** (done 2026-11-26) | Window, arena and kart rendering, camera, input, minimal HUD; practice through the local server thread + loopback | **You drive around Proving Grounds;** R1's frame budget holds on your laptop (R1 passed on 2026-12-14: median p95 4.39 ms per frame and 3.75 ms on the GPU under XWayland; the exit check: replaced by one combined hands-on check after M6, by the owner's decision (2026-12-16)) |
+| **M3 Combat** (built 2026-12-08) | `sim-match`: HP, loot boxes, Stinger, Tri-Rockets, Pocket Mines, Spike Ring; respawn, scoring, 3-min FFA; event ledger; full HUD; particles; first sound effects | A full match against idle karts; event and confirmation tests (the exit check: replaced by one combined hands-on check after M6, by the owner's decision (2026-12-16)) |
+| **M4 Bots** (built 2026-12-14) | Navmesh, driving, combat, difficulty levels | **A full 3-minute FFA against 7 bots;** soak metrics within budget (the exit check: replaced by one combined hands-on check after M6, by the owner's decision (2026-12-16)) |
 | **M5 Online** (built 2026-12-15) | ENet transport, lobby, LAN discovery, `kartrush-server`, netem gate | **Linux host + Wine client + dedicated server play together** (`test-online.sh`, and the owner's exit check: replaced by one combined hands-on check after M6, by the owner's decision (2026-12-16)); netem budgets pass (`net/NetemGateRealtimeTest`: on 2026-12-16 at load 1.7–3.2: case 150 down 119.8 / up 34.1 kbps, 0 visible jumps, 16 server wrecks shown 128 times on 8 clients with 0 false, show delay p95 13 ticks, delivery 0.970, replay p95 14; case 250 down 123.5 / up 35.2 kbps, 0 false wrecks, 0 resyncs, replay p95 19 (reported); test-online.sh: Linux, Wine and host digests all equal, 0 resyncs, room owner-thread violations 0) |
-| **M6 Content and polish** | Boomer, Frost Blaster, Overdrive, Sentry; Lava Isle, Sky Docks; full audio and music; menus, garage, progression and save; settings | All v1 content playable; save tests |
+| **M6 Content and polish** (built 2026-12-16) | Boomer, Frost Blaster, Overdrive, Sentry; Lava Isle, Sky Docks; full audio and music; menus, garage, progression and save; settings, with keyboard rebinding (D26); protocol 4 | **All v1 content playable** (`check-all.sh`'s soaks on all 3 arenas with all 8 weapons used, and a smoke on each arena: check-all.sh --quick on 2026-12-16 (the local Linux and Wine container steps are left to GitHub CI): 11 of 12 steps pass, among them the dev and ASan/UBSan suites, warnings as errors, the off-screen runs with every golden and the menu, save and arena smokes; the soak step's only miss is Sky Docks' bot soak, reported, not gated (R-M6-6); the bot soaks on the new arenas: Lava Isle passes at 3 of 3 seeds (stuck 3.98/4.47/4.02 s, no environment deaths); Sky Docks is reported, not gated (ruling R-M6-6): stuck 5.50/4.32/4.33 s and no environment deaths, but loiter 16.45/24.25/13.70 s against 15, from a navmesh node that flickers at the bridge mouths, M7's first item); save tests (a missing, corrupt, truncated, old and newer profile, and the off-screen save pair). The owner's exit check: one combined hands-on check after M6, before any release, by the owner's decision (2026-12-16): optional, at the owner's convenience, and not yet done |
 | **M7 Release** | Packages, licence manifest, every gate, real-GPU render benchmark, manual real-Windows check, release notes | §9 passes, giving **v1.0** |
 
 **Rough size:** about 8–14 working days of agent time across M0–M7. This is an estimate, not a commitment. Each milestone is reviewed before the next starts.
@@ -172,10 +172,11 @@ From ADR-001 to ADR-006:
 
 Every dependency is vendored in `third_party/`, listed in its manifest, and built offline.
 
-## 6. Commands (they exist from M0; M2 added the game's options, and M5 online play)
+## 6. Commands (they exist from M0; M2 added the game's options, M5 online play, and M6 the title and `--practice`)
 
 ```sh
-./run.sh                                   # build (RelWithDebInfo) and play; bootstraps pinned cmake/ninja
+./run.sh                                   # build (RelWithDebInfo) and open the title menu; bootstraps pinned cmake/ninja
+./run.sh --practice --arena lava-isle      # straight into practice, without the title (sky-docks, proving-grounds)
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
 ./scripts/check-all.sh                     # pre-merge gate: tests (the netem gate among them), maths/include checks, shaders,
@@ -183,9 +184,10 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 ./scripts/build-all.sh                     # AppImage, .deb, tarball, Windows zip, SHA256SUMS
 ./build/dev/bin/kartrush --handling-test   # handling numbers as JSON
 ./build/dev/bin/kartrush --sim-match --combat --bots 8 --bot-skill normal --seconds 180   # headless bot soak (easy, normal or hard), JSON stats
+                                           # (--arena lava-isle or sky-docks for another arena; --combat plays v1's rules)
 ./build/dev/bin/kartrush --script FILE --telemetry FILE       # automated play-tests (HillRush style)
 ./scripts/test-offscreen.sh                # the game under a private Xvfb: smoke runs and goldens (never on your display)
-./build/dev/bin/kartrush --fullscreen --no-vsync --autodrive --seconds 25 --render-scale S --frame-report FILE   # the frame budget
+./build/dev/bin/kartrush --practice --fullscreen --no-vsync --autodrive --seconds 25 --render-scale S --frame-report FILE   # the frame budget
 ./build/dev/bin/kartrush-server --port 47831 --arenas lava-isle,sky-docks --bots fill   # the dedicated server; --lan for discovery
 ./run.sh --host                            # host a match from the game (UDP 47831; LAN discovery on UDP 47830)
 ./run.sh --join [ADDRESS[:PORT]]           # join by address, or with none pick a match on the LAN
@@ -193,7 +195,8 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 ./scripts/test-online.sh                   # Linux server + Linux and Wine clients, then Linux host + Wine client, no network
 ```
 
-**The game's options** (M2 to M4; `--help` has the exact text):
+**The game's options** (M2 to M4, and M6's; `--help` has the exact text):
+- `--practice` starts practice at once, without the title (M6, D24), and `--arena NAME` (`proving-grounds`, the default, `lava-isle` or `sky-docks`) picks its arena. `--host` and `--join` skip the title too. Without them the game opens on the title menu, whose practice setup picks the arena, the opponents, their level and the length;
 - `--size WxH`, `--fullscreen`, `--render-scale S` (0.25 to 1.0) and `--no-vsync`: the window and the renderer;
 - `--karts N` (1 to 8): you and N − 1 opponents, which are bots at `--bot-skill easy|normal|hard` (default normal), or M3's scripted karts with `--scripted-karts`;
 - `--match-seconds N` (10 to 600, default 180), `--no-audio` and `--armed-karts` (scripted karts that fire every 90 ticks; it implies `--scripted-karts`): M3's match;

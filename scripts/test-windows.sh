@@ -103,8 +103,10 @@ docker run --rm --init --network none -u "$(id -u):$(id -g)" -e HOME=/tmp \
     "$image" xvfb-run -a -s "-screen 0 1280x720x24" bash -c "$wine_script" >"$results" 2>&1 \
     || status=$?
 
+# A failing doctest case prints its suite, case and failed check, so a CI log names it without the record.
 awk -v expected="$expected" '$0 == expected ||
-    /^(wine:|wineboot exit code|\[doctest\] (test cases|assertions|Status)|.*\.exe exit code|error|RESULT)/' "$results"
+    /^(wine:|wineboot exit code|\[doctest\] (test cases|assertions|Status)|.*\.exe exit code|error|RESULT)/ ||
+    /^(TEST SUITE|TEST CASE): |: (FATAL )?ERROR: |^  values: /' "$results"
 if ! grep -q '^RESULT:' "$results"; then
     echo "error: the Wine run did not finish (exit code $status); the end of its record:" >&2
     tail -n 20 "$results" >&2

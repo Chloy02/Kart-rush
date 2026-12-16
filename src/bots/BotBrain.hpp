@@ -47,10 +47,13 @@ class BotBrain {
     [[nodiscard]] Sight look(const sim::WorldState& w, uint8_t seat, core::Vec3 me, sim::Tick planTick);
     void refresh(uint8_t seat, core::Vec3 me, core::Vec3 them);
     // D8's lookahead on the route to `goal`: the goal itself in a clear line, else the farthest clear route point.
-    [[nodiscard]] DriveTarget route(const PlannedPose& me, core::Vec3 goal, uint16_t goalNode, bool goalClear);
-    // The loot point, at least kAwayMin from `me`, most nearly straight away from `from`: where a bot drives to get
+    // FX3: with `hold`, the aim of the last think holds while it is clear, ahead and not reached, unless the route has
+    // gone past it or the goal is in sight.
+    [[nodiscard]] DriveTarget route(const PlannedPose& me, core::Vec3 goal, uint16_t goalNode, bool goalClear,
+                                    bool hold);
+    // The loot point, at least `least` m from `me`, most nearly straight away from `from`: where a bot drives to get
     // clear of something.
-    [[nodiscard]] int awayPoint(core::Vec3 me, core::Vec3 from) const;
+    [[nodiscard]] int awayPoint(core::Vec3 me, core::Vec3 from, float least) const;
 
     NavQuery nav_; // the brain's own: Detour's query object is not thread-safe
     sim::HandlingDef handling_;
@@ -66,18 +69,23 @@ class BotBrain {
     Goal goal_ = Goal::None;
     uint8_t target_ = sim::kNoSeat;
     int box_ = -1;
-    core::Vec3 aim_{};
+    core::Vec3 aim_{}, then_{};
+    Goal aimGoal_ = Goal::None; // FX3: the goal that aim_ was chosen for, and its kart or else its node
+    int aimWhich_ = -1;
     uint16_t node_ = kNoNode;                          // mine: the last one found
     std::array<uint16_t, sim::kMaxKarts> seatNodes_{}; // every kart's, as last refreshed
     uint8_t clear_ = 0;                                // bit s: the sight line to seat s, as last refreshed
     uint8_t weapon_ = 0;                               // what was held at the last think
     sim::Tick weaponTick_ = 0;                         // when it was first held
+    sim::Tick targetTick_ = 0;                         // FX3: when target_ last changed
     // Task 6: passing a near target off the nose, to turn on it from range; and leaving a spot with no progress.
     bool passing_ = false, leaving_ = false, progressSeen_ = false;
     uint8_t passTarget_ = sim::kNoSeat;
     int passPoint_ = 0, leavePoint_ = 0;
     sim::Tick passTick_ = 0, leaveTick_ = 0, progressTick_ = 0, loiterTick_ = 0;
     core::Vec3 progressFrom_{}, leaveFrom_{}, loiterFrom_{};
+    core::Vec3 progressHeading_{}, backstopFrom_{}; // FX6: the heading at the last progress; the backstop's disc
+    sim::Tick backstopTick_ = 0;
 };
 
 } // namespace kr::bots

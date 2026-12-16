@@ -33,6 +33,7 @@ namespace kr::game {
 namespace {
 
 constexpr float kAutoReadySeconds = 2.0f; // --autodrive: after the host smoke's lobby screenshot
+constexpr int kTopLevel = 20;             // clampLook at the top level drops only values the catalogue does not have
 
 // Text from the network (a player's or a server's name) as the font can draw it: up to its first NUL, which a full
 // field lacks, and any byte outside printable ASCII as '?'. The server sanitises names (D9); this one may not.
@@ -90,6 +91,17 @@ net::LobbySettings cycleSetting(net::LobbySettings s, int key)
         break;
     }
     return s;
+}
+
+std::array<KartLook, sim::kMaxKarts> rosterLooks(const net::LobbyState& lobby)
+{
+    std::array<KartLook, sim::kMaxKarts> looks{};
+    for (std::size_t i = 0; i < looks.size(); ++i) {
+        if (lobby.slots[i].kind == net::LobbySlot::Kind::Human) {
+            looks[i] = clampLook(std::bit_cast<KartLook>(lobby.slots[i].look), kTopLevel);
+        }
+    }
+    return looks;
 }
 
 OnlineScreen::OnlineScreen(App& app, OnlineChoice choice) : app_(app), choice_(std::move(choice))
@@ -183,6 +195,9 @@ void OnlineScreen::update(float dtSeconds)
             cfg.online = &lobby_->matchTransport();
             cfg.onlineClock = &clock();
             cfg.start = *start;
+            if (const std::optional<net::LobbyState>& roster = lobby_->lobby()) {
+                cfg.looks = rosterLooks(*roster);
+            }
             match_ = std::make_unique<PracticeScreen>(app_, std::move(cfg));
             ++matches_;
         } else if (lobby_->state() != net::LobbyClient::State::Match) {
@@ -199,7 +214,11 @@ void OnlineScreen::update(float dtSeconds)
         updateLobby(dtSeconds);
     }
     if (app_.input().pressed(Action::Quit) || (closed() && enterPressed())) {
-        app_.quit();
+        if (quitsToTitle(app_.options())) {
+            app_.setScreen(makeTitleScreen(app_)); // this screen, and the room it may host, go at the end of the frame
+        } else {
+            app_.quit();
+        }
     }
 }
 

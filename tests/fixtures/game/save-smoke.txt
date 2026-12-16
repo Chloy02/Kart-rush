@@ -1,0 +1,6 @@
+# Save run 1 of scripts/test-offscreen.sh (--practice --fixed-step --karts 2 --match-seconds 10): the 10 s match, the
+# winner for 3 s, then the results overlay (from about frame 780 after sync), where the XP is awarded and saved.
+wait-synced 300
+wait 850
+screenshot results
+quit

@@ -3,8 +3,8 @@
 //
 // Lava Isle (M6 D8), drawn for this project. A 96 m square island at y 0 in a lava sea, inside a 1.2 m rim wall:
 //   - in the middle, an 18 m square pit (a hole in the floor) with lava from -4 m to -1.5 m;
-//   - in each corner, a 14 m square plateau, 3 m high, with a parapet on its two outer edges; two 15 degree ramps meet
-//     at its inner corner, each a grid whose du runs up the slope, closed at its sides;
+//   - in each corner, a 14 m square plateau, 3 m high, with a parapet on its two outer edges; two 15 degree ramps, 9 m
+//     wide (M6 FX4: 6 m before), meet at its inner corner, each a grid whose du runs up the slope, closed at its sides;
 //   - 8 spawns, two per side, each facing out to the rim;
 //   - 12 loot points: one on each plateau, one at the middle of each side, and one off each corner of the pit;
 //   - props: lamps on the rim, a pillar on each plateau's outer corner, rocks in the pit's lava.
@@ -64,8 +64,8 @@ constexpr std::array<BoxPart, 4> kQuarterBoxes{
 };
 
 // A ramp rising east onto the west face of the north-east plateau, its south side on the plateau's south edge: 4
-// cells up the slope (each 2.8125 m along x and 0.75 m up, exact in binary) by 3 across. The unit normal of a rise of 3
-// over 11.25.
+// cells up the slope (each 2.8125 m along x and 0.75 m up, exact in binary) by 3 across (3 m each). The unit normal of
+// a rise of 3 over 11.25.
 constexpr int kRampCells = 4, kRampAcross = 3;
 constexpr Vec3 kRampFoot{kPlateauNear - kRampRun, 0.0f, kPlateauNear};
 constexpr Vec3 kRampUp{kRampRun / kRampCells, kPlateauTop / kRampCells, 0.0f};

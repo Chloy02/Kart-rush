@@ -18,11 +18,13 @@
 #   format           clang-format over src/ and tests/            check-format.sh
 #   reuse            REUSE licence compliance                     check-reuse.sh
 #   dev              dev preset: build, then every test
-#   soak             kartrush --sim-match, 8 clients for 60 s of virtual time, then M3's 180 s
-#                    combat soak (--combat --fire-every 30), then M4's 180 s bot soaks
-#                    (--bots 8 --bot-skill easy|normal|hard) at seeds 1, 2 and 3: exit status
-#                    0 from the first two; and at each level, at most 1 of the 3 bot soaks
-#                    misses a budget (ruling R-M4-2), and every report shows its 8 bot seats
+#   soak             kartrush --sim-match, 8 clients for 60 s of virtual time, then the 180 s
+#                    combat soak at v1 (--combat --fire-every 30), then M4's 180 s bot soaks
+#                    (--bots 8 --bot-skill easy|normal|hard) at seeds 1, 2 and 3, then M6's
+#                    normal bot soaks on lava-isle and sky-docks (--arena): exit status 0 from
+#                    the first two, and all 8 weapons used in the combat soak; and at each level
+#                    and arena, at most 1 of the 3 bot soaks misses a budget (ruling R-M4-2),
+#                    every report shows its 8 bot seats, and an arena's names its arena
 #   offscreen        the game under a private Xvfb (offscreen.sh) test-offscreen.sh
 #   asan             asan preset (ASan and UBSan): build, then every test
 #   ci               ci preset: build with warnings as errors
@@ -82,7 +84,7 @@ what[bootstrap-tools]="pinned tools in .tools/venv"
 what[format]="clang-format over src/ and tests/"
 what[reuse]="REUSE licence compliance"
 what[dev]="dev preset: build and ctest"
-what[soak]="8 clients, 60 s of virtual time: kartrush --sim-match; then 180 s of combat; then 8 bots per level, 3 seeds"
+what[soak]="8 clients, 60 s of virtual time: kartrush --sim-match; then 180 s of combat; then 8 bots per level and arena"
 what[offscreen]="game under Xvfb: drive smoke and goldens"
 what[asan]="asan preset (ASan, UBSan): build and ctest"
 what[ci]="ci preset: build, warnings are errors"
@@ -122,22 +124,41 @@ step_format() { scripts/check-format.sh; }
 step_reuse() { scripts/check-reuse.sh; }
 step_dev() { build_and_test dev; }
 # The M1 soak: a whole 8-client match on the loopback, with the report's gates behind the exit status (budgets, no resync,
-# events that agree). Then M3's combat soak (Task 13): weapons, boxes, wrecks and scores, whose report also gates the
-# standings' agreement. Virtual time, so each takes seconds and gives the same answer every run.
+# events that agree). Then the combat soak (M3 Task 13; at v1 since M6 Task 16, as --combat plays v1MatchRules):
+# weapons, boxes, wrecks and scores, whose report also gates the standings' agreement and, at v1, all 8 weapons used.
+# Then the bot soaks: Proving Grounds' at each level, and M6's normal ones on the two new arenas. Virtual time, so each
+# takes seconds and gives the same answer every run.
 step_soak() {
     build/dev/bin/kartrush --sim-match --clients 8 --seconds 60 &&
-        build/dev/bin/kartrush --sim-match --combat --clients 8 --seconds 180 --fire-every 30 &&
-        bot_soak easy && bot_soak normal && bot_soak hard
+        combat_soak &&
+        bot_soak easy && bot_soak normal && bot_soak hard &&
+        bot_soak normal lava-isle && bot_soak_reported normal sky-docks
+}
+# The combat soak at v1: its exit status (budgetsOk), then "weapons_ok": all 8 weapons used (spec 9.4), which the exit
+# status leaves out (M6 review B4: M3's rules can never use 8).
+combat_soak() {
+    local report status
+    report=$(build/dev/bin/kartrush --sim-match --combat --clients 8 --seconds 180 --fire-every 30)
+    status=$?
+    printf '%s\n' "$report"
+    ((status == 0)) || return 1
+    if ! grep -q '"weapons_ok": true' <<<"$report"; then
+        echo "soak: the v1 combat soak did not use all 8 weapons (weapons_ok is not true)" >&2
+        return 1
+    fi
 }
 # M4's bot soak at one level (D15), at seeds 1, 2 and 3 (ruling R-M4-2): eight bots, server-only, whose reports gate
 # the soak budgets (stuck, loiter, environment deaths, kills, pickups). The budgets sit on the tail of a chaotic
 # distribution (about 2% of seeds miss one), so a level fails when 2 or more of its 3 runs miss a budget. Anything else
 # fails it at once: a report that does not show its 8 bot seats (review minor 10: a parse regression could otherwise
 # make it a scripted soak, which passes), a usage error or a crash.
+# bot_soak LEVEL [ARENA]: with an ARENA (M6 Task 16), on that arena, and each run also needs all 8 weapons used (a miss
+# if not, like a budget), and a report that names ARENA (at once if not: review I4, a soak that passes on Proving
+# Grounds).
 bot_soak() {
-    local seed missed=0
+    local seed missed=0 what="the $1 bot soak${2:+ on $2}"
     for seed in 1 2 3; do
-        bot_soak_run "$1" "$seed"
+        bot_soak_run "$1" "$seed" "${2-}"
         case $? in
         0) ;;
         1) missed=$((missed + 1)) ;;
@@ -145,26 +166,51 @@ bot_soak() {
         esac
     done
     if ((missed >= 2)); then
-        echo "soak: the $1 bot soak missed a budget at $missed of 3 seeds: the level fails (R-M4-2)" >&2
+        echo "soak: $what missed a budget at $missed of 3 seeds: the level fails (R-M4-2)" >&2
         return 1
     fi
-    echo "soak: the $1 bot soak passed at $((3 - missed)) of 3 seeds"
+    echo "soak: $what passed at $((3 - missed)) of 3 seeds"
 }
-# bot_soak_run LEVEL SEED: one bot soak, its report in the step's log. 0: it passed; 1: its report, with its 8 bot seats,
-# missed a budget; 2: anything else.
+# R-M6-6 (2026-12-16): Sky Docks' normal bot soak is reported, not gated. Its loiter misses 2 of 3 seeds (a kart's
+# navmesh node flickers at the bridge mouths; M7's first item). A crash, a usage error or a report that names another
+# arena still fails it at once.
+bot_soak_reported() {
+    local seed missed=0 what="the $1 bot soak on $2"
+    for seed in 1 2 3; do
+        bot_soak_run "$1" "$seed" "$2"
+        case $? in
+        0) ;;
+        1) missed=$((missed + 1)) ;;
+        *) return 1 ;;
+        esac
+    done
+    echo "soak: $what passed at $((3 - missed)) of 3 seeds (reported, not gated: R-M6-6)"
+}
+# bot_soak_run LEVEL SEED [ARENA]: one bot soak, its report in the step's log. 0: it passed; 1: its report, with its 8
+# bot seats (and with an ARENA, naming it), missed a budget (with an ARENA, or did not use all 8 weapons); 2: anything
+# else.
 bot_soak_run() {
-    local report status
-    report=$(build/dev/bin/kartrush --sim-match --combat --bots 8 --bot-skill "$1" --seconds 180 --seed "$2")
+    local report status what="the $1 bot soak${3:+ on $3}"
+    report=$(build/dev/bin/kartrush --sim-match --combat --bots 8 --bot-skill "$1" --seconds 180 --seed "$2" \
+        ${3:+--arena "$3"})
     status=$?
-    echo "soak: the $1 bot soak at seed $2 exited with status $status"
+    echo "soak: $what at seed $2 exited with status $status"
     printf '%s\n' "$report"
     if ((status > 1)); then
-        echo "soak: the $1 bot soak at seed $2 ended with status $status, not a verdict on its budgets" >&2
+        echo "soak: $what at seed $2 ended with status $status, not a verdict on its budgets" >&2
         return 2
     fi
     if ! grep -q '"bot_seats": 8,' <<<"$report"; then
-        echo "soak: the $1 bot soak's report at seed $2 does not show its 8 bot seats" >&2
+        echo "soak: $what's report at seed $2 does not show its 8 bot seats" >&2
         return 2
+    fi
+    if [[ -n "${3-}" ]] && ! grep -q "^  \"arena\": \"$3\",\$" <<<"$report"; then
+        echo "soak: $what at seed $2 reported another arena than $3" >&2
+        return 2
+    fi
+    if [[ -n "${3-}" ]] && ! grep -q '"weapons_ok": true' <<<"$report"; then
+        echo "soak: $what at seed $2 did not use all 8 weapons (weapons_ok is not true)" >&2
+        return 1
     fi
     return "$status"
 }

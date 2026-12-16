@@ -25,13 +25,14 @@ constexpr int64_t kUsPerSecond = 1'000'000;
 constexpr uint16_t kArmedFireTicks = 90;     // D14: --armed-karts
 constexpr uint16_t kAutodriveFireTicks = 60; // --autodrive's own taps
 
-// The rules both ends run (D1, D3): the server's and the client's simulations must agree on them.
+// The rules both ends run (D1, D3): the server's and the client's simulations must agree on them. They are the online
+// rules' (v1's loot, M6 D16), so practice and online play the same game (review I6).
 [[nodiscard]] sim::MatchRules rulesFor(const LocalMatchConfig& cfg)
 {
-    sim::MatchRules rules;
-    rules.combat = cfg.combat;
-    rules.matchTicks = static_cast<uint32_t>(std::max(cfg.matchSeconds, 0)) * sim::kTickHz;
-    return rules;
+    net::StartMatch start;
+    start.combat = cfg.combat;
+    start.matchTicks = static_cast<uint32_t>(std::max(cfg.matchSeconds, 0)) * sim::kTickHz;
+    return net::onlineRules(start);
 }
 
 // The server's half: every seat offered, and the clock starting once the player and the opponents are all in.
@@ -39,6 +40,8 @@ constexpr uint16_t kAutodriveFireTicks = 60; // --autodrive's own taps
 {
     net::MatchConfig server;
     server.rules = rulesFor(cfg);
+    server.arena = sim::arenaDef(cfg.arena);
+    server.arenaId = static_cast<uint8_t>(cfg.arena); // with the client's below, or Welcome refuses practice
     server.matchSeed = cfg.matchSeed;
     server.maxSeats = sim::kMaxKarts;
     server.expectedSeats = static_cast<uint8_t>(cfg.karts);
@@ -103,7 +106,25 @@ LocalMatchConfig matchConfigFrom(const LaunchOptions& o, uint64_t matchNumber)
     cfg.armedKarts = o.armedKarts;
     cfg.scriptedKarts = o.scriptedKarts;
     cfg.botLevel = o.botLevel;
+    cfg.arena = o.arena.value_or(sim::ArenaId::ProvingGrounds);
     return cfg;
+}
+
+LocalMatchConfig matchConfigFrom(const LaunchOptions& o, const PracticeSetup& setup, KartLook ownLook)
+{
+    LocalMatchConfig cfg = matchConfigFrom(o);
+    cfg.arena = setup.arena;
+    cfg.karts = setup.karts;
+    cfg.botLevel = setup.level;
+    cfg.matchSeconds = setup.matchSeconds;
+    cfg.looks[0] = ownLook;
+    return cfg;
+}
+
+sim::ArenaDef arenaOf(const LocalMatchConfig& cfg)
+{
+    // StartMatch's decoder takes only ids in ArenaIds, so the arena is there.
+    return cfg.online != nullptr ? net::arenaForId(cfg.start.arenaId).value() : sim::arenaDef(cfg.arena);
 }
 
 LocalMatch::LocalMatch(LocalMatchConfig cfg)
@@ -117,10 +138,10 @@ LocalMatch::LocalMatch(LocalMatchConfig cfg)
     // This thread runs netcode: the client always, and the server too in virtual time (ADR-002 rule 4).
     const core::ScopedSimFpState fpState;
     net::ClientConfig clientConfig;
-    if (cfg_.online != nullptr) { // the room's server is elsewhere (M5 D21)
-        // StartMatch's decoder takes only ids in ArenaIds, so the arena is there.
-        clientConfig.arena = net::arenaForId(cfg_.start.arenaId).value();
-        clientConfig.arenaId = cfg_.start.arenaId;
+    clientConfig.arena = arenaOf(cfg_);
+    clientConfig.arenaId = cfg_.online != nullptr ? cfg_.start.arenaId : static_cast<uint8_t>(cfg_.arena);
+    if (cfg_.online != nullptr) {
+        // The room's server is elsewhere (M5 D21).
     } else if (cfg_.virtualTime) {
         server_ = std::make_unique<net::MatchServer>(serverConfig(cfg_), *serverEnd_, clock_);
         addOpponents(*server_, cfg_);

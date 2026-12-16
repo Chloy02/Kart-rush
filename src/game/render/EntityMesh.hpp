@@ -11,7 +11,9 @@
 namespace kr::game {
 
 // Entity space: origin at the sim's entity position, +Z forward, +Y up. A projectile kind is a rocket along +Z; a trap
-// or deployable kind is a mine resting with its base at y = -radius (kindDef). None and unknown kinds: an empty mesh.
+// or deployable kind is a mine resting with its base at y = -radius (kindDef). M6's own looks: the Shell an iron ball
+// with a fuse, the FrostShot an ice bolt along +Z, and the Sentry a turret standing on its base at y = -radius. None
+// and unknown kinds: an empty mesh.
 [[nodiscard]] MeshData buildEntityMesh(sim::EntityKind kind);
 
 // The supply crystal: an amber octahedron with no mark, centred on its origin, about 1.1 m tall.

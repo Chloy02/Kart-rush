@@ -36,7 +36,8 @@ inline constexpr int kArenaCount = 3;
 //   - each of the 8 spawns and every loot point has floor within 2.5 m under it (a PhysicsWorld cast from 2 m up hits
 //     a surface facing up), and neither it nor a kart's centre on it (+ rideHeight) is inside any feature box;
 //   - every loot point is at least 3 m from every spawn;
-//   - no teleporter's exit, nor a kart's centre on it, is inside any teleporter box;
+//   - every teleporter's exit stands as a spawn does: floor under it, and neither it nor a kart's centre on it is
+//     inside any feature box (so none is inside a teleporter box);
 //   - every prop stands inside the arena's footprint (the x-z bounds of its parts).
 // Builds a PhysicsWorld of the arena. Holds a ScopedSimFpState.
 [[nodiscard]] std::string validateArena(const ArenaDef& a, const HandlingDef& h);

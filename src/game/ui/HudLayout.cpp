@@ -133,6 +133,14 @@ std::string statusText(int fps, int pingMs)
     return formatFps(fps) + " · " + formatPing(pingMs);
 }
 
+std::string hudTitle(sim::ArenaId arena)
+{
+    std::string title(sim::arenaTitle(arena));
+    std::transform(title.begin(), title.end(), title.begin(),
+                   [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; });
+    return "PRACTICE · " + title;
+}
+
 UiRect within(const UiRect& outer, float dx, float dy, float w, float h, float scale)
 {
     return {outer.x + scale * dx, outer.y + scale * dy, scale * w, scale * h};
@@ -221,6 +229,8 @@ std::string rankText(std::span<const sim::StandingRow> standings, uint8_t ownSea
 std::string weaponText(sim::WeaponKind kind, int ammo, int cooldownTicks)
 {
     const std::string left = " · " + std::to_string(ammo);
+    const std::string running =
+        " · " + std::to_string(secondsUp(static_cast<uint32_t>(std::max(cooldownTicks, 0)))) + "s"; // pressed, on
     switch (kind) {
     case sim::WeaponKind::Stinger:
         return "STINGER" + left;
@@ -229,21 +239,31 @@ std::string weaponText(sim::WeaponKind kind, int ammo, int cooldownTicks)
     case sim::WeaponKind::PocketMines:
         return "POCKET MINES" + left;
     case sim::WeaponKind::SpikeRing:
-        return ammo > 0 ? std::string("SPIKE RING")
-                        : "SPIKE RING · " +
-                              std::to_string(secondsUp(static_cast<uint32_t>(std::max(cooldownTicks, 0)))) + "s";
-    case sim::WeaponKind::Boomer: // M6: plain text until M6 Task 19
+        return ammo > 0 ? std::string("SPIKE RING") : "SPIKE RING" + running;
+    case sim::WeaponKind::Boomer:
         return "BOOMER" + left;
     case sim::WeaponKind::FrostBlaster:
         return "FROST BLASTER" + left;
     case sim::WeaponKind::Overdrive:
-        return "OVERDRIVE";
+        return ammo > 0 ? std::string("OVERDRIVE") : "OVERDRIVE" + running;
     case sim::WeaponKind::Sentry:
         return "SENTRY";
     case sim::WeaponKind::None:
         break;
     }
     return {}; // None, and any value no weapon has
+}
+
+UiRect chargeBar(int screenW, int screenH)
+{
+    return within(hudPanel(HudPanel::Weapon, screenW, screenH), 12, kWeaponH - 9, kWeaponW - 24, 5,
+                  uiScale(screenW, screenH));
+}
+
+float chargeFraction(uint32_t ticksHeld)
+{
+    const float full = sim::weaponDef(sim::WeaponKind::Boomer).fullChargeTicks;
+    return std::min(static_cast<float>(ticksHeld) / full, 1.0f);
 }
 
 std::string wreckedText(std::optional<uint8_t> killer, uint8_t ownSeat)

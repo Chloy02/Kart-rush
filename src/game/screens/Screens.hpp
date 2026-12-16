@@ -14,15 +14,20 @@
 namespace kr::game {
 
 class App;
+struct LaunchOptions;
 
 // Practice from App's options alone (--karts, --bot-skill, ...).
 [[nodiscard]] std::unique_ptr<Screen> makePracticeScreen(App& app);
 // M6 D24: practice as the setup page chose it, App's options giving the rest (--fixed-step, --autodrive, ...). Task 19
 // fills it; until then it is makePracticeScreen(app), the setup ignored.
 [[nodiscard]] std::unique_ptr<Screen> makePracticeScreen(App& app, const PracticeSetup& setup);
-// M6 D24: the title and the menus under it (MenuFlow). Task 18 defines it; App opens it unless --practice, --host or
-// --join is given.
+// M6 D24: the title and every menu under it (MenuFlow's pages: practice setup, settings, garage, credits), in
+// TitleScreen.cpp. App opens it unless --practice, --host or --join is given.
 [[nodiscard]] std::unique_ptr<Screen> makeTitleScreen(App& app);
+// Whether Q at the results or the pause, or in the online screens, goes back to the title rather than quitting: only in
+// a run that began at the title. --practice, --host and --join skip it, and a --script or --autodrive run's scripts end
+// with Q, so those quit.
+[[nodiscard]] bool quitsToTitle(const LaunchOptions& o);
 
 // What opens an online screen: --host or --join, or the title's Host and Join.
 struct OnlineChoice {

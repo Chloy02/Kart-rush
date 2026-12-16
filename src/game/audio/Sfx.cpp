@@ -17,7 +17,8 @@ namespace kr::game {
 namespace {
 
 constexpr float kSilentBeyondM = 80.0f;
-constexpr auto kStingerVoiceGap = std::chrono::milliseconds(50); // 3 ticks at 60 Hz
+constexpr auto kStingerVoiceGap = std::chrono::milliseconds(50); // 3 ticks at 60 Hz; the Sentry's rounds the same
+constexpr long long kMusicBudgetMs = 300;                        // D19: the three tracks' synthesis at start-up
 // raylib scales a centred stream by its pan law's 0.6875 per channel (raudio.c's MixAudioFrames); the stream's volume
 // undoes that, so the Mixer's output, levels and limiter included, reaches the device as it is.
 constexpr float kStreamVolume = 1.0f / 0.6875f;
@@ -42,7 +43,7 @@ void fillStream(void* buffer, unsigned int frames)
 struct SfxBank::Impl {
     Mixer mixer;
     ::AudioStream stream{};
-    std::chrono::steady_clock::time_point nextStinger{};
+    std::chrono::steady_clock::time_point nextStinger{}, nextSentry{};
     bool ready = false;
 };
 
@@ -80,8 +81,21 @@ bool SfxBank::init()
         sfx.push_back(synth(static_cast<SfxId>(i), kMixRate));
     }
     std::vector<MusicBuffer> music;
+    const auto musicStart = std::chrono::steady_clock::now();
     for (int t = 0; t < static_cast<int>(MusicTrack::Count); ++t) {
+        const auto trackStart = std::chrono::steady_clock::now();
         music.push_back(composeTrack(static_cast<MusicTrack>(t), kMixRate));
+        KR_LOG_INFO("music: track %d composed in %lld ms", t,
+                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                               std::chrono::steady_clock::now() - trackStart)
+                                               .count()));
+    }
+    const long long musicMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - musicStart).count();
+    if (musicMs > kMusicBudgetMs) {
+        KR_LOG_WARN("music: composed in %lld ms, over D19's %lld ms budget", musicMs, kMusicBudgetMs);
+    } else {
+        KR_LOG_INFO("music: composed in %lld ms (D19's budget: %lld ms)", musicMs, kMusicBudgetMs);
     }
     impl_->mixer.load(std::move(sfx), synthEngineLoop(kMixRate), std::move(music));
     const auto synthMs =
@@ -120,12 +134,13 @@ void SfxBank::play(SfxId id, float pan, float volume)
     if (!impl_->ready || static_cast<size_t>(id) >= kSfxCount || !(volume > 0.0f)) {
         return;
     }
-    if (id == SfxId::StingerRound) {
+    if (id == SfxId::StingerRound || id == SfxId::SentryRound) { // rapid fire: at most one voice per 50 ms each
+        auto& next = id == SfxId::StingerRound ? impl_->nextStinger : impl_->nextSentry;
         const auto now = std::chrono::steady_clock::now();
-        if (now < impl_->nextStinger) {
+        if (now < next) {
             return;
         }
-        impl_->nextStinger = now + kStingerVoiceGap;
+        next = now + kStingerVoiceGap;
     }
     impl_->mixer.play(id, pan, std::min(volume, 1.0f)); // the Mixer centres a NaN pan
 }
@@ -148,6 +163,13 @@ void SfxBank::setBus(MixBus b)
 {
     if (impl_->ready) {
         impl_->mixer.setBus(b);
+    }
+}
+
+void SfxBank::update()
+{
+    if (impl_->ready) {
+        impl_->mixer.retryPending();
     }
 }
 

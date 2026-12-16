@@ -1,0 +1,17 @@
+# The arena smokes (M6 Task 19; Task 18 runs them in scripts/test-offscreen.sh): --practice --fixed-step --arena A
+# --karts 8 --frames 900. Wait until synced, look at the spawn, then drive with W for 6 s, steering right for 1 s of it,
+# with a fire tap on the way, and look again. The two screenshots are for the review: the arena's look, props and
+# hazards, and the bots on it.
+wait-synced 300
+screenshot arena-spawn
+press w
+wait 120
+tap space 2
+wait 60
+press d
+wait 60
+release d
+wait 120
+screenshot arena-drive
+wait 120
+quit

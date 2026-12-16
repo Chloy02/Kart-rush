@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Sky Docks (M6 D8), drawn for this project, traced from nothing: a railed 30 m hub with a block in its middle, and
-// four 20 x 24 m docks with open edges, each joined to the hub by a railed 6 m bridge, all at y 0 over a void. Two
-// pads throw a kart from the north dock to the east one and from the south dock to the west one; a teleporter at the
-// far end of the west dock exits on the east dock, and the other way round. Everything is a box: the decks, the rails,
-// and the plinths and cargo blocks that the deck props stand on (D9). Two-fold symmetric about the vertical through
-// the origin; 34 bodies.
+// four 20 x 24 m docks with open edges, each joined to the hub by a railed 10 m bridge (M6 FX4: 6 m before), all at y
+// 0 over a void. Two pads throw a kart from the north dock to the east one and from the south dock to the west one; a
+// teleporter at the far end of the west dock exits on the east dock, and the other way round. Everything is a box: the
+// decks, the rails, and the plinths and cargo blocks that the deck props stand on (D9). Two-fold symmetric about the
+// vertical through the origin; 34 bodies.
 #include "sim/world/SkyDocks.hpp"
 
 #include "core/FpEnv.hpp"
@@ -48,18 +48,23 @@ struct Corners {
             {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}};
 }
 
-// The cargo block's side of a dock's axis: west on N and S, east on E and W, so it is never under a pad's flight.
+// The cargo block's side of a dock's axis: west on N and S, east on E and W, so it is never under a pad's flight. It
+// stands in that corner of the dock's near end, flush with both open edges (M6 FX3): 2 m off them, it left a pocket
+// between itself and the void too narrow for a kart to turn in, where bots were stranded and fell.
 [[nodiscard]] float cargoX(Dock d)
 {
-    return d == Dock::North || d == Dock::South ? -7.0f : 7.0f;
+    return d == Dock::North || d == Dock::South ? -9.0f : 9.0f;
 }
+constexpr float kCargoZ = 26.5f; // the block's middle along the dock: from its near end, 3 m deep
 
 // In the north dock's frame. A spawn faces the bridge's mouth (0, 25): from (5, 42), -(pi - atan(5 / 17)).
 constexpr Vec3 kSpawnLocal{5.0f, 0.0f, 42.0f};
 constexpr float kSpawnYawLocal = -2.855541212f;
-constexpr Vec3 kPadLo{5.0f, 0.0f, 28.0f}, kPadHi{9.0f, 2.0f, 32.0f}; // the north dock's east side, by the bridge
+// The north dock's east side, by the bridge: M6 FX6, 3 m wide and 1.5 m clear of the 10 m bridge's mouth (x 5), so a
+// kart leaving the bridge along its rail does not roll onto it.
+constexpr Vec3 kPadLo{6.5f, 0.0f, 28.0f}, kPadHi{9.5f, 2.0f, 32.0f};
 // 1.8 s of flight to the east dock's middle without drag; the kart's drag makes it about 1.7 s and 31 m east, still
-// 5 m inside that dock's edges.
+// 4 m inside that dock's edges.
 constexpr Vec3 kPadLaunch{16.5f, 15.5f, -17.0f};
 constexpr Vec3 kGateLo{-2.0f, 0.0f, 44.0f}, kGateHi{2.0f, 3.0f, 48.0f}; // a teleporter, at the dock's far end
 constexpr Vec3 kGateExit{0.0f, 0.0f, 39.0f};                            // 5 m short of the gate, facing the hub
@@ -88,8 +93,8 @@ void addParts(ArenaDef& a)
             a.parts.emplace_back(
                 boxOn(d, {side * hubRailMid, railY, kHubHalf - halfRail}, {hubRailHalf, railY, halfRail}));
         }
-        a.parts.emplace_back(boxOn(d, {13.75f, plinthY, 13.75f}, {0.75f, plinthY, 0.75f})); // a hub corner's lamp
-        a.parts.emplace_back(boxOn(d, {cargoX(d), plinthY, 29.0f}, {1.0f, plinthY, 1.5f})); // the dock's cargo
+        a.parts.emplace_back(boxOn(d, {13.75f, plinthY, 13.75f}, {0.75f, plinthY, 0.75f}));   // a hub corner's lamp
+        a.parts.emplace_back(boxOn(d, {cargoX(d), plinthY, kCargoZ}, {1.0f, plinthY, 1.5f})); // the dock's cargo
     }
 }
 
@@ -140,8 +145,8 @@ void addProps(ArenaDef& a)
     for (const Dock d : kDocks) {
         const float yaw = dockYaw(d);
         a.props.push_back({PropKind::Lamp, onDock(d, {13.75f, kPlinth, 13.75f}), yaw - 0.75f * core::kPi, 1.0f});
-        a.props.push_back({PropKind::Crate, onDock(d, {cargoX(d), kPlinth, 28.25f}), yaw + 0.3f, 1.0f});
-        a.props.push_back({PropKind::Barrel, onDock(d, {cargoX(d), kPlinth, 29.75f}), yaw, 1.0f});
+        a.props.push_back({PropKind::Crate, onDock(d, {cargoX(d), kPlinth, kCargoZ - 0.75f}), yaw + 0.3f, 1.0f});
+        a.props.push_back({PropKind::Barrel, onDock(d, {cargoX(d), kPlinth, kCargoZ + 0.75f}), yaw, 1.0f});
         a.props.push_back({PropKind::Rock, onDock(d, {0.0f, -7.0f, 37.0f}), yaw + 0.5f, 4.0f});
         a.props.push_back({PropKind::Buoy, onDock(d, {-13.0f, -1.5f, 37.0f}), yaw, 1.0f});
         a.props.push_back({PropKind::Buoy, onDock(d, {13.0f, -1.5f, 37.0f}), yaw, 1.0f});

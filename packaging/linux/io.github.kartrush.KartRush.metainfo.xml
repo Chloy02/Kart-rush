@@ -19,8 +19,11 @@ SPDX-License-Identifier: CC0-1.0
       come back a few seconds after you are wrecked yourself.
     </p>
     <ul>
-      <li>Four weapons: the Stinger, Tri-Rockets, Pocket Mines and the Spike Ring</li>
+      <li>Eight weapons, from homing rounds and lobbed shells to a freeze ray and a turret</li>
+      <li>Three arenas: Proving Grounds, Lava Isle and Sky Docks</li>
       <li>Bots at three difficulty levels: easy, normal and hard</li>
+      <li>Online play on a LAN, hosted by a friend or on a dedicated server</li>
+      <li>Cosmetics for your kart, unlocked as you level up</li>
       <li>Physics-based karts that drift, jump and tumble</li>
       <li>Keyboard and gamepad controls</li>
     </ul>
@@ -40,6 +43,11 @@ SPDX-License-Identifier: CC0-1.0
     <binary>kartrush-server</binary>
   </provides>
   <releases>
+    <release version="0.7.0" date="2026-12-16">
+      <description>
+        <p>All of v1's content: two new arenas, four new weapons, music and a new mixer, menus, settings with key rebinding, and a garage with levels.</p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-16">
       <description>
         <p>Online play: host a match, join one by address or from the LAN, or run the dedicated server.</p>

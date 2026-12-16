@@ -216,9 +216,8 @@ TEST_CASE("the bridges are the ground route: every spawn and loot point is on a 
         const Drive across = driveFrom(d, {0.0f, 0.0f, 33.0f}, kPi, 240);
         CHECK(across.reachedHub);
         CHECK(across.lowestY > ride() - 0.3f);
-        // 4.5 m to the side, clear of the bridge (3 m half width) and its rails: off the dock's near end, into the
-        // void.
-        const Drive beside = driveFrom(d, {-4.5f, 0.0f, 33.0f}, kPi, 240);
+        // 1.5 m to the side of the bridge (FX4: 5 m half width) and its rails: off the dock's near end, into the void.
+        const Drive beside = driveFrom(d, {-(sky::kBridgeHalfWidth + 1.5f), 0.0f, 33.0f}, kPi, 240);
         CHECK_FALSE(beside.reachedHub);
         CHECK(beside.lowestY <= -5.0f);
     }
@@ -265,7 +264,11 @@ TEST_CASE("each pad's launch, from the pad's centre at rest, lands on the next d
         CHECK(landed);
         CHECK(dockRect(to).holds(k.position, 2.0f));
     }
-    // N to E and S to W (D8).
+    // N to E and S to W (D8). FX6: each pad 1.5 m clear of its dock's bridge mouth (x within +-kBridgeHalfWidth).
+    for (const JumpPad& pad : a.features.pads) {
+        CHECK(pad.min.x * pad.max.x > 0.0f);
+        CHECK(std::min(std::fabs(pad.min.x), std::fabs(pad.max.x)) >= sky::kBridgeHalfWidth + 1.5f);
+    }
     CHECK(dockAt(a.features.pads[0].min + Vec3{0.1f, 0.0f, 0.1f}) == sky::Dock::North);
     CHECK(dockAt(a.features.pads[1].min + Vec3{0.1f, 0.0f, 0.1f}) == sky::Dock::South);
 }

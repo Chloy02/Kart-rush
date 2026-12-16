@@ -15,9 +15,14 @@ Accepted on 2026-12-14, when R1's real-GPU run passed (results below).
   - **The interim sound path** (D18): the effects are synthesised at start-up and played through raylib's `Sound`, with a pool of 4 aliases per effect, panned and attenuated by distance from the camera. **Our own mixer** ("Audio" below) arrives with M6's 8 engine voices and music. ADR-005's rule P9 keeps agent and off-screen runs silent.
   - **The HUD font** (D19): Lilita One (OFL-1.1, from HillRush), embedded in the binary and loaded through raylib's font support, with raylib's default font as the fallback if it fails to load (ADR-007).
   - **M3's exit numbers** (the frame budget with combat) go in the same table.
+- **Amended on 2026-12-16** (M6 close). D9 and D18 are decisions of the [M6 plan](../superpowers/plans/2026-12-15-m6-content.md):
+  - **Our own instanced draw path (component 4) is built** for the arenas' props (D9). See "M6 as built" under the render layer.
+  - **Our own mixer is built** (D18) and replaces M3's interim sound path. See "Audio: our own mixer".
+  - **Rule P3, amended** (D18): the game's only other threads are `MatchServerThread`'s and the audio device's. The audio device's thread runs only `Mixer::render`, through raylib's stream callback, and reaches the main thread only through `Mixer`'s single-producer, single-consumer command queue. `check-boundaries.sh`'s no-thread gate is unchanged, because raylib, not our code, creates that thread.
+  - Since the owner's decision of 2026-12-16, M2's and M3's exit checks (the table under "R1 results so far") are replaced by one combined hands-on check after M6; the frame budget on a real GPU in the busiest arena stays M7's release gate (ADR-005's render benchmark).
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26 and 2026-12-08)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26, 2026-12-08 and 2026-12-16)
 
 ## Context
 
@@ -54,6 +59,8 @@ raylib (the same pin as HillRush) provides the window, input, OpenGL 3.3 renderi
 2. **Vertex-coloured low-poly materials:** Lambert lighting plus a hemisphere ambient term plus fog.
 3. **Static arena geometry merged per material.** Each merged mesh is **split below 65,536 vertices**, because raylib's `Mesh.indices` are 16-bit for every mesh, not only glTF imports.
 4. **Our own instanced draw path.** Instance buffers persist across frames; raylib's `DrawMeshInstanced` creates and deletes a vertex buffer on every call.
+   - **As built in M6 (D9):** an arena's props (`ArenaDef::props`: rocks, pillars, barrels, crates, buoys and lamps, procedural and vertex-coloured) are visual only; the simulation and the navmesh never see them. Each kind is one mesh with a persistent instance buffer (`gl::InstanceBuffer` in `Gl.cpp`), uploaded once at `init`: per instance, a position and scale and the yaw's sine and cosine. Each kind is one instanced draw per pass (the shadow map's and the scene's, through `depth_instanced.vert` and `lit_instanced.vert`), so at most 6 kinds give at most 12 extra draws. Each arena has at most 400 instances, which its tests check. Proving Grounds has no props, so its goldens hold.
+   - **Light and sky per arena (D10):** a `SceneLook` (the sun's direction and colour, the sky light, the fog's colour and range, the sky's top) chosen by the arena's name. Proving Grounds keeps M2's constants; Lava Isle has a low warm sun in a dusky orange sky with a shorter fog, and Sky Docks a high white sun and a long pale haze, which is what the void shows below.
 5. **Billboard and mesh particles.** M3 draws its particles as one CPU-built billboard batch (see Status, D17).
 6. **Post-processing:**
    - Through a render texture.
@@ -76,7 +83,16 @@ Two related rules:
 - One raylib audio stream; we mix inside its callback.
 - It handles eight positional engine voices (distance attenuation and stereo pan) plus one-shot effects.
 - Why our own: raylib's `AudioCallback` has no user-data pointer, and miniaudio is built without its engine, so there is no ready-made mixer to use.
-- **Until M6,** M3's one-shot effects play through raylib's `Sound` with a small alias pool instead (see Status, D18).
+- **From M3 to M5,** the one-shot effects played through raylib's `Sound` with a small alias pool instead (see Status, D18).
+
+**As built in M6 (D18, D19).** `Mixer` (`src/game/audio/`) is plain code with no raylib (P6); `SfxBank` keeps its API and is the facade that owns the stream.
+- **The stream:** one `AudioStream` at 44.1 kHz, stereo float, filled in raylib's callback. A static pointer stands in for the missing user data: one `SfxBank` at a time, set before the stream plays and cleared after it is unloaded.
+- **The voices:** 8 engine voices, one per seat, each the same synthesised 0.5 s mono loop resampled linearly at the seat's rate, with gain and pan ramped across each buffer; 24 one-shot voices, the oldest stolen when all are busy; and one music voice, with a 0.5 s crossfade between tracks.
+- **The buses:** master × effects, and master × music, from the settings' volumes. Then a **soft limiter:** unchanged below 0.75 of full scale, a tanh curve above it that never reaches full scale.
+- **Levels:** the pan law is raylib's own (1 on its side, 0 on the other, 0.6875 each at the centre), so every effect keeps the level M3 gave it. raylib applies the same law to a centred stream, so the stream's volume is 1 / 0.6875 and the mix reaches the device as it is.
+- **Threads:** the main thread only posts commands (play, set an engine, set the music, set the buses) to a 256-slot single-producer, single-consumer queue; a full queue drops the command and counts it. `render` drains the queue, mixes and limits; it neither allocates nor locks, and the sound and music buffers it reads are loaded before the device starts and never change. Rule P3 as amended (see Status) covers this thread. A test drives the queue from two threads; ThreadSanitizer found no race in it (Task 7, in a scratch build).
+- **Music (D19):** three original tracks from a small in-code sequencer (note tables and instruments written for Kart Rush), each rendered once at start-up into a loop of 16 or 24 bars, stereo int16. The synthesis is timed and logged against a 300 ms budget. The title, the practice setup and the results play the menu's track; Proving Grounds and Lava Isle play Arena 1's, and Sky Docks Arena 2's.
+- **Never heard by an agent** (ADR-005's rule P9): agent and off-screen runs open no device. Tests check peaks, lengths, loop seams, the limiter and the mix as sample buffers, and `KR_DUMP_AUDIO=DIR` makes `game/MusicTest` write every effect, the engine loop and the tracks as WAV files, for listening off-line.
 
 ### Layers
 
@@ -171,8 +187,8 @@ Every build and correctness item passed. Evidence: `spikes/r1/logs/`.
 | Run | Result |
 |---|---|
 | R1's real-GPU run (the spike) | **PASSED 2026-12-14** on the Iris Xe (Mesa 25.2.8), at 1920 × 1080 with render scale 1.0, on AC. Medians of three runs: XWayland 4.39 ms frame p95 and 3.75 ms GPU p95; native Wayland 3.33 and 3.26 ms. None was refresh-limited, every run had 0 GL errors, and `gpu_ms.ui` was about 0.04 ms (a real reading). Caveat: the power profile was `performance`, not D21's `balanced`. With about 3× headroom the verdict stands. D12's default scale stays 1.0. The results are in `~/.cache/kartrush-sdd/r1/real-20261214-155918`. |
-| M2's exit check (the game: `kartrush --fullscreen --no-vsync --autodrive --seconds 25 --render-scale S --frame-report FILE`, three runs; pass: the medians of the frame p95 and the GPU p95 are both ≤ 13 ms) | ⟨M2 exit⟩ |
-| M3's exit check (the same command with `--armed-karts`, so the frames include combat; three runs, the same pass rule) | ⟨M3 exit⟩ |
+| M2's exit check (the game: `kartrush --fullscreen --no-vsync --autodrive --seconds 25 --render-scale S --frame-report FILE`, three runs; pass: the medians of the frame p95 and the GPU p95 are both ≤ 13 ms) | Replaced by one combined hands-on check after M6, by the owner's decision (2026-12-16) |
+| M3's exit check (the same command with `--armed-karts`, so the frames include combat; three runs, the same pass rule) | Replaced by one combined hands-on check after M6, by the owner's decision (2026-12-16) |
 
 - The game's defaults are a render scale of 1.0 and a 2048² shadow map with 4-tap PCF (D12).
 - If a run misses the budget, the fallbacks below apply in order: first a default scale of 0.75, then a 1024² shadow map.

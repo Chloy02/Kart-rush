@@ -3,9 +3,11 @@
 #include "net/tools/SimMatch.hpp"
 
 #include "core/Log.hpp"
+#include "net/model/ArenaIds.hpp"
 #include "net/tools/MatchAudit.hpp"
 #include "net/tools/MatchHarness.hpp"
 #include "sim/SimTypes.hpp"
+#include "sim/match/MatchRules.hpp"
 #include "sim/tools/BotHook.hpp"
 
 #include <charconv>
@@ -33,12 +35,14 @@ constexpr std::string_view kUsage =
     "  --loss-pct N     packet loss each way, in percent (2)\n"
     "  --fire-every N   each seat taps fire every N ticks (120; 0 never; 15 is the sustained gate's cadence)\n"
     "  --realtime       the server on its own thread and the wall clock, not virtual time\n"
-    "  --combat         M3's match: weapons, loot boxes, wrecks and scores; virtual time only. The match ends 3 s\n"
-    "                   before the run: the clock starts once all are seated, and the standings are judged 2 s\n"
-    "                   after the end\n"
+    "  --combat         v1's match: all 8 weapons from the loot boxes, wrecks and scores; virtual time only. The\n"
+    "                   match ends 3 s before the run: the clock starts once all are seated, and the standings are\n"
+    "                   judged 2 s after the end. The report's weapons_ok says whether all 8 were used\n"
     "  --seed N         the match and link seed (1)\n"
     "  --bot-skill L    the --bots seats are bots of level L, easy, normal or hard (M4), not scripted ones; needs\n"
-    "                   --bots N >= 1, and not --realtime. --combat --bots 8 --bot-skill L is the bot soak\n";
+    "                   --bots N >= 1, and not --realtime. --combat --bots 8 --bot-skill L is the bot soak\n"
+    "  --arena NAME     the arena: proving-grounds (the default), lava-isle or sky-docks. The scripted seats know\n"
+    "                   Proving Grounds only, so on another arena use bots: --bots 8 --bot-skill L\n";
 
 // A whole number, all of the text: no sign other than the integer type allows, no trailing characters.
 template <typename T> [[nodiscard]] bool parseInteger(std::string_view text, T& out)
@@ -93,6 +97,7 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
     uint64_t seed = 1;
     bool realtime = false, combat = false;
     std::optional<sim::BotLevel> botLevel;
+    uint8_t arenaId = 0;
 
     const auto fail = [&error](const std::string& message) -> std::optional<MatchRunOptions> {
         error = message;
@@ -116,7 +121,7 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
         }
         const bool known = name == "--seconds" || name == "--bots" || name == "--clients" || name == "--rtt-ms" ||
                            name == "--jitter-ms" || name == "--loss-pct" || name == "--fire-every" ||
-                           name == "--seed" || name == "--bot-skill";
+                           name == "--seed" || name == "--bot-skill" || name == "--arena";
         if (!known) {
             return fail("unknown option '" + std::string(args[i]) + "'");
         }
@@ -131,6 +136,14 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
             if (!botLevel) {
                 return fail("--bot-skill is easy, normal or hard, not '" + std::string(value) + "'");
             }
+            continue;
+        }
+        if (name == "--arena") {
+            const std::optional<uint8_t> id = arenaIdForName(value);
+            if (!id) {
+                return fail("--arena is proving-grounds, lava-isle or sky-docks, not '" + std::string(value) + "'");
+            }
+            arenaId = *id;
             continue;
         }
         bool parsed = false;
@@ -206,8 +219,9 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
     o.firePressEveryTicks = static_cast<uint16_t>(fireEvery);
     o.seed = seed;
     o.botLevel = botLevel;
+    o.arenaId = arenaId;
     if (combat) {
-        o.rules.combat = true;
+        o.rules = sim::v1MatchRules(); // M6 Task 16: all 8 weapons; the match's length is the run's, below
         o.rules.matchTicks = static_cast<uint32_t>((seconds - kCombatMarginSeconds) * sim::kTickHz + 0.5);
     }
     return o;
