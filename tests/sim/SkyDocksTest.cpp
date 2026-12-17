@@ -4,7 +4,8 @@
 // M6 Task 5: Sky Docks (D8). It passes validateArena; it is two-fold symmetric; the bridges are the only ground route
 // from a dock to the hub; each pad's launch lands on its target dock (a ballistic check, as the plan asks); each
 // teleporter exits on the far dock, clear of its partner's box; the void box lies under everything at y < -12, so a
-// bump-off is credited; and the prop rules and the body count hold.
+// bump-off is credited; and the prop rules and the body count hold. v1.1 Task 4 (P1-1 to P1-5): the figure-eight's
+// railed wharves, the re-aimed pads, no cargo blocks, the hub's mound, safe spawns and 16 loot points in two tiers.
 #include "sim/world/SkyDocks.hpp"
 
 #include "core/FpEnv.hpp"
@@ -30,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -122,41 +124,150 @@ constexpr XzRect kHub{-sky::kHubHalf, -sky::kHubHalf, sky::kHubHalf, sky::kHubHa
     return std::sqrt(dx * dx + dz * dz);
 }
 
-// A kart alone on the docks, at `local` on dock d, facing localYaw there, driven with full throttle and no steer for
-// up to `ticks`, or until it stands on the hub's floor (grounded at ride height, inside the hub's rails) or falls 5 m
-// (before the void re-places it at its spawn). Returns which, and the lowest its centre went.
-struct Drive {
-    bool reachedHub = false;
-    float lowestY = 0.0f;
+// The wharves' arms (v1.1): the north-east one's along x off the north dock, then along z into the east dock, and the
+// south-west wharf's, turned. `alongX` is the arm's direction.
+struct Arm {
+    XzRect rect;
+    bool alongX;
 };
-[[nodiscard]] Drive driveFrom(sky::Dock d, Vec3 local, float localYaw, int ticks)
+[[nodiscard]] std::array<Arm, 4> wharfArms()
+{
+    using namespace sky;
+    const XzRect a{kDockHalfWidth, kWharfInner, kWharfInner, kDockFar},
+        b{kWharfInner, kDockHalfWidth, kDockFar, kDockFar};
+    return {{{a, true}, {b, false}, {{-a.x1, -a.z1, -a.x0, -a.z0}, true}, {{-b.x1, -b.z1, -b.x0, -b.z0}, false}}};
+}
+
+// Which wharf p is on: 0 the north-east one, 1 the south-west one.
+[[nodiscard]] std::optional<int> wharfAt(Vec3 p)
+{
+    const std::array<Arm, 4> arms = wharfArms();
+    for (std::size_t i = 0; i < arms.size(); ++i) {
+        if (arms[i].rect.holds(p)) {
+            return static_cast<int>(i / 2);
+        }
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] bool onDeck(Vec3 p)
+{
+    return kHub.holds(p) || dockAt(p).has_value() || wharfAt(p).has_value();
+}
+
+// p in dock d's own frame: onDock's inverse (East and West undo each other).
+[[nodiscard]] Vec3 toLocal(sky::Dock d, Vec3 p)
+{
+    return sky::onDock(static_cast<sky::Dock>((4 - static_cast<int>(d)) % 4), p);
+}
+
+// The height of the highest floor (a surface facing up) under p, from 3 m above it down to 1.5 m below.
+[[nodiscard]] std::optional<float> floorAt(Vec3 p)
+{
+    const kr::core::ScopedSimFpState fpState; // castSphere asserts the sim's FP state (caught under ASan)
+    HitList hits;
+    docksWorld()->castSphere(0.05f, {p.x, 3.0f, p.z}, {0.0f, -4.5f, 0.0f}, hits);
+    for (int i = 0; i < hits.count; ++i) {
+        if (hits.hits[static_cast<std::size_t>(i)].normal.y > 0.5f) {
+            return hits.hits[static_cast<std::size_t>(i)].point.y;
+        }
+    }
+    return std::nullopt;
+}
+
+// How far from p (on a deck) the nearest open edge is, up to `reach`: the nearest point, sampled every 0.2 m out along
+// 72 bearings, with no floor under it and no rail (or anything else solid) in the way from p at 0.4 m up.
+[[nodiscard]] float openEdgeDistance(Vec3 p, float reach)
+{
+    const kr::core::ScopedSimFpState fpState;
+    const Vec3 from{p.x, 0.4f, p.z};
+    float nearest = reach;
+    for (int bearing = 0; bearing < 72; ++bearing) {
+        const float a = kTwoPi * static_cast<float>(bearing) / 72.0f;
+        for (float r = 0.2f; r < nearest + 1e-3f; r += 0.2f) {
+            const Vec3 out{r * std::sin(a), 0.0f, r * std::cos(a)};
+            if (floorAt(p + out)) {
+                continue;
+            }
+            HitList hits;
+            docksWorld()->castSphere(0.05f, from, out, hits);
+            if (hits.count == 0) {
+                nearest = r;
+            }
+            break; // past a rail, or past the edge
+        }
+    }
+    return nearest;
+}
+
+// Where a pad's launch, from the pad's centre at rest, comes back to ride height over a deck at y 0 (ballistic: the
+// handling's gravity, no drag), and after how long.
+struct Landing {
+    Vec3 at;
+    float seconds = 0.0f;
+};
+[[nodiscard]] Landing padLanding(const JumpPad& pad)
+{
+    const Vec3 start{0.5f * (pad.min.x + pad.max.x), ride(), 0.5f * (pad.min.z + pad.max.z)};
+    const float t = 2.0f * pad.launch.y / HandlingDef{}.gravity;
+    return {start + Vec3{pad.launch.x * t, 0.0f, pad.launch.z * t}, t};
+}
+
+[[nodiscard]] float xzLength(Vec3 v)
+{
+    return std::sqrt(v.x * v.x + v.z * v.z);
+}
+
+// A kart alone on the docks at `ground`, facing yawRad, driven with full throttle and no steer for up to `ticks`, or
+// until `arrived(kart)` or it falls 5 m (before the void re-places it at its spawn). Returns which, where it ended and
+// the lowest its centre went.
+struct Drive {
+    bool arrived = false;
+    float lowestY = 0.0f;
+    Vec3 end;
+};
+template <typename Arrived> [[nodiscard]] Drive driveUntil(Vec3 ground, float yawRad, int ticks, Arrived arrived)
 {
     Simulation sim(docksWorld(), HandlingDef{}, 1);
     KartState& k = sim.state().karts[0];
-    placeKart(k, sim.handling(), sky::onDock(d, local + Vec3{0.0f, ride(), 0.0f}), yawOnDock(d, localYaw), 0.0f);
+    placeKart(k, sim.handling(), ground + Vec3{0.0f, ride(), 0.0f}, yawRad, 0.0f);
     Inputs inputs{};
     inputs[0].throttle = 127;
     EventBuffer events;
-    Drive result{false, k.position.y};
-    for (int t = 0; t < ticks && !result.reachedHub && result.lowestY > -5.0f; ++t) {
+    Drive result{false, k.position.y, k.position};
+    for (int t = 0; t < ticks && !result.arrived && result.lowestY > -5.0f; ++t) {
         events.clear();
         sim.step(inputs, events);
         result.lowestY = std::min(result.lowestY, k.position.y);
-        result.reachedHub =
-            kHub.holds(k.position, 2.0f) && (k.flags & kGrounded) != 0 && std::fabs(k.position.y - ride()) < 0.1f;
+        result.arrived = arrived(k);
     }
+    result.end = k.position;
     return result;
+}
+
+// driveUntil from `local` on dock d, facing localYaw there, until it stands on the hub's floor (grounded at ride
+// height, inside the hub's rails and off its mound).
+[[nodiscard]] Drive driveFrom(sky::Dock d, Vec3 local, float localYaw, int ticks)
+{
+    return driveUntil(sky::onDock(d, local), yawOnDock(d, localYaw), ticks, [](const KartState& k) {
+        return kHub.holds(k.position, 2.0f) && (k.flags & kGrounded) != 0 && std::fabs(k.position.y - ride()) < 0.1f;
+    });
+}
+
+[[nodiscard]] bool never(const KartState&)
+{
+    return false;
 }
 
 } // namespace
 
 TEST_SUITE("sim/sky-docks") {
-TEST_CASE("Sky Docks passes validateArena, with 8 spawns, 12 loot points and at most 400 bodies")
+TEST_CASE("Sky Docks passes validateArena, with 8 spawns, 16 loot points and at most 400 bodies")
 {
     const ArenaDef a = skyDocks();
     CHECK(a.name == "sky-docks");
     CHECK(validateArena(a, HandlingDef{}) == "");
-    CHECK(a.lootPoints.size() == 12);
+    CHECK(a.lootPoints.size() == 16);
     CHECK(docksWorld()->bodyCount() <= 400);
     CHECK(a.features.pads.size() == 2);
     CHECK(a.features.teleporters.size() == 2);
@@ -169,10 +280,17 @@ TEST_CASE("Sky Docks is two-fold symmetric: spawns, loot points, parts, features
         return near(t.ground, turned(s.ground)) && yawTurned(s.yawRad, t.yawRad);
     }));
     CHECK(halfTurnSymmetric<Vec3>(a.lootPoints, [](Vec3 p, Vec3 q) { return near(q, turned(p)); }));
-    // Every part is a box (Sky Docks has no ramps), and boxes turn into boxes of the same size.
-    CHECK(std::all_of(a.parts.begin(), a.parts.end(),
-                      [](const ArenaPart& p) { return std::holds_alternative<BoxPart>(p); }));
+    // Every part is a box but the hub's mound (v1.1), one mesh: boxes turn into boxes of the same size, and each of the
+    // mound's grids into another of its grids.
+    CHECK(std::count_if(a.parts.begin(), a.parts.end(), [](const ArenaPart& p) {
+              return std::holds_alternative<BoxPart>(p);
+          }) == static_cast<std::ptrdiff_t>(a.parts.size()) - 1);
     CHECK(halfTurnSymmetric<ArenaPart>(a.parts, [](const ArenaPart& p, const ArenaPart& q) {
+        if (const auto* m = std::get_if<MeshPart>(&p)) {
+            return halfTurnSymmetric<Grid>(m->grids, [](const Grid& g, const Grid& h) {
+                return near(h.origin, turned(g.origin)) && near(h.du, turned(g.du)) && near(h.dv, turned(g.dv));
+            });
+        }
         const auto* b = std::get_if<BoxPart>(&p);
         const auto* c = std::get_if<BoxPart>(&q);
         return b != nullptr && c != nullptr && near(c->center, turned(b->center)) &&
@@ -198,37 +316,36 @@ TEST_CASE("Sky Docks is two-fold symmetric: spawns, loot points, parts, features
     }));
 }
 
-TEST_CASE("the bridges are the ground route: every spawn and loot point is on a deck, a kart driven from each dock "
-          "across its bridge reaches the hub, and one driven beside the bridge stops at the dock's rail (M7)")
+TEST_CASE("the bridges are the route to the hub: every spawn and loot point is on a deck, a kart driven from each "
+          "dock across its bridge reaches the hub, and one driven beside the bridge stops at the dock's rail (M7)")
 {
     const ArenaDef a = skyDocks();
     for (const SpawnPoint& s : a.spawns) {
         CAPTURE(s.ground);
-        CHECK((kHub.holds(s.ground) || dockAt(s.ground).has_value()));
+        CHECK(onDeck(s.ground));
     }
     for (const Vec3 p : a.lootPoints) {
         CAPTURE(p);
-        CHECK((kHub.holds(p) || dockAt(p).has_value()));
+        CHECK(onDeck(p));
     }
     for (const sky::Dock d : sky::kDocks) {
         CAPTURE(static_cast<int>(d));
         // From the dock's middle, down its axis to the bridge (local yaw pi faces the hub).
         const Drive across = driveFrom(d, {0.0f, 0.0f, 33.0f}, kPi, 240);
-        CHECK(across.reachedHub);
+        CHECK(across.arrived);
         CHECK(across.lowestY > ride() - 0.3f);
-        // 1.5 m to the side of the bridge (FX4: 5 m half width) and its rails: the rail on the dock's near end (M7)
-        // stops it, on the dock.
-        const Drive beside = driveFrom(d, {-(sky::kBridgeHalfWidth + 1.5f), 0.0f, 33.0f}, kPi, 240);
-        CHECK_FALSE(beside.reachedHub);
+        // 1.5 m to the side of the bridge (FX4: 5 m half width) and its rails, on the side away from the pads (v1.1):
+        // the rail on the dock's near end (M7) stops it, on the dock.
+        const Drive beside = driveFrom(d, {sky::kBridgeHalfWidth + 1.5f, 0.0f, 33.0f}, kPi, 240);
+        CHECK_FALSE(beside.arrived);
         CHECK(beside.lowestY > ride() - 0.3f);
     }
 }
 
-TEST_CASE("each pad's launch, from the pad's centre at rest, lands on the next dock clockwise within 2.5 s "
-          "(ballistic: the handling's gravity, no drag)")
+TEST_CASE("pads go N -> W and S -> E across the loops (v1.1): each launch, from the pad's centre at rest, lands at "
+          "least 4 m inside the dock within 2.5 s (ballistic: the handling's gravity, no drag), and in the sim too")
 {
     const ArenaDef a = skyDocks();
-    const float g = HandlingDef{}.gravity;
     REQUIRE(a.features.pads.size() == 2);
     for (const JumpPad& pad : a.features.pads) {
         const Vec3 start{0.5f * (pad.min.x + pad.max.x), ride(), 0.5f * (pad.min.z + pad.max.z)};
@@ -237,13 +354,12 @@ TEST_CASE("each pad's launch, from the pad's centre at rest, lands on the next d
         CHECK(pad.max.y > ride());
         const std::optional<sky::Dock> from = dockAt(start);
         REQUIRE(from.has_value());
-        const auto to = static_cast<sky::Dock>((static_cast<int>(*from) + 1) % 4); // north to east, south to west
+        const auto to = static_cast<sky::Dock>((static_cast<int>(*from) + 3) % 4); // north to west, south to east
         REQUIRE(pad.launch.y > 0.0f);
-        const float t = 2.0f * pad.launch.y / g; // back at ride height over a deck at y 0
-        const Vec3 landing = start + Vec3{pad.launch.x * t, 0.0f, pad.launch.z * t};
-        CAPTURE(landing);
-        CHECK(t <= 2.5f);
-        CHECK(dockRect(to).holds(landing, 2.0f));
+        const Landing landing = padLanding(pad);
+        CAPTURE(landing.at);
+        CHECK(landing.seconds <= 2.5f);
+        CHECK(dockRect(to).holds(landing.at, 4.0f));
 
         // And in the sim, drag and all: a kart on the pad's centre, heading along the launch, given the launch (what
         // the pad does, D5), touches down on that dock too.
@@ -263,9 +379,10 @@ TEST_CASE("each pad's launch, from the pad's centre at rest, lands on the next d
         }
         CAPTURE(k.position);
         CHECK(landed);
-        CHECK(dockRect(to).holds(k.position, 2.0f));
+        CHECK(dockRect(to).holds(k.position, 4.0f));
     }
-    // N to E and S to W (D8). FX6: each pad 1.5 m clear of its dock's bridge mouth (x within +-kBridgeHalfWidth).
+    // N to W and S to E (v1.1; D8's went N to E and S to W). FX6: each pad 1.5 m clear of its dock's bridge mouth (x
+    // within +-kBridgeHalfWidth).
     for (const JumpPad& pad : a.features.pads) {
         CHECK(pad.min.x * pad.max.x > 0.0f);
         CHECK(std::min(std::fabs(pad.min.x), std::fabs(pad.max.x)) >= sky::kBridgeHalfWidth + 1.5f);
@@ -299,6 +416,7 @@ TEST_CASE("the teleporters stand at the far ends of the west and east docks; eac
                           [](const auto& h) { return h.normal.y > 0.5f; }));
         CHECK(dockAt(t.exitGround) == (*from == sky::Dock::West ? sky::Dock::East : sky::Dock::West));
         CHECK(xzDistance(t.exitGround, partner.min, partner.max) >= 4.0f);
+        CHECK(std::fabs(std::fabs(t.exitGround.x) - 30.0f) < 1.0f); // pulled in to local z 30 (v1.1; 39 before)
         // Facing the hub: its forward (sin yaw, cos yaw) points back towards the origin.
         CHECK(std::sin(t.exitYawRad) * -t.exitGround.x + std::cos(t.exitYawRad) * -t.exitGround.z > 0.0f);
     }
@@ -313,15 +431,26 @@ TEST_CASE("the void: one box under the whole layout, from the kill height up to 
     CHECK(v.max.y <= sky::kVoidTop);
     CHECK(sky::kVoidTop == -12.0f);
     CHECK(v.min.y <= kEntityKillHeight);
-    // Wider than every part by 20 m, and below every part.
+    // Wider than every part by 20 m, and below every part (the mound's grids by their corners).
+    const auto inside = [&](Vec3 p) {
+        CHECK(p.x >= v.min.x + 20.0f);
+        CHECK(p.x <= v.max.x - 20.0f);
+        CHECK(p.z >= v.min.z + 20.0f);
+        CHECK(p.z <= v.max.z - 20.0f);
+        CHECK(p.y > v.max.y);
+    };
     for (const ArenaPart& part : a.parts) {
-        const auto* b = std::get_if<BoxPart>(&part);
-        REQUIRE(b != nullptr);
-        CHECK(b->center.x - b->halfExtents.x >= v.min.x + 20.0f);
-        CHECK(b->center.x + b->halfExtents.x <= v.max.x - 20.0f);
-        CHECK(b->center.z - b->halfExtents.z >= v.min.z + 20.0f);
-        CHECK(b->center.z + b->halfExtents.z <= v.max.z - 20.0f);
-        CHECK(b->center.y - b->halfExtents.y > v.max.y);
+        if (const auto* b = std::get_if<BoxPart>(&part)) {
+            inside(b->center - b->halfExtents);
+            inside(b->center + b->halfExtents);
+        } else {
+            for (const Grid& g : std::get<MeshPart>(part).grids) {
+                const Vec3 u = g.du * static_cast<float>(g.nu), w = g.dv * static_cast<float>(g.nv);
+                for (const Vec3 corner : {g.origin, g.origin + u, g.origin + w, g.origin + u + w}) {
+                    inside(corner);
+                }
+            }
+        }
     }
 }
 
@@ -333,11 +462,11 @@ TEST_CASE("a kart bumped off an open dock edge is wrecked by the void, credited 
     const ArenaDef a = skyDocks();
     placeKart(sim.state().karts[1], sim.handling(), a.spawns[1].ground + Vec3{0.0f, ride(), 0.0f}, a.spawns[1].yawRad,
               0.0f);
-    // Seat 0, 1.5 m from the north dock's east edge, rolling at 4 m/s towards it with no throttle, just bumped by seat
-    // 1 (as a bump's entry leaves it).
+    // Seat 0, 1.5 m from the north dock's west edge (its east one joins the wharf, v1.1), rolling at 4 m/s towards it
+    // with no throttle, just bumped by seat 1 (as a bump's entry leaves it).
     KartState& k = sim.state().karts[0];
-    placeKart(k, sim.handling(), sky::onDock(sky::Dock::North, {sky::kDockHalfWidth - 1.5f, ride(), 40.0f}), kHalfPi,
-              4.0f);
+    placeKart(k, sim.handling(), sky::onDock(sky::Dock::North, {-(sky::kDockHalfWidth - 1.5f), ride(), 40.0f}),
+              -kHalfPi, 4.0f);
     k.lastAttacker = 1;
     k.lastAttackTick = sim.state().tick;
     const Tick bumped = sim.state().tick;
@@ -391,6 +520,137 @@ TEST_CASE("props: at most 400 and 6 kinds, none within 1.5 m of a spawn or a loo
                            .holds(prop.ground);
             }));
         }
+    }
+}
+
+TEST_CASE("two railed 12 m-wide wharves join N <-> E and S <-> W (v1.1 P1-1): a kart drives off each dock along the "
+          "wharf, round its corner and onto the other dock, and one driven at either rail stops there")
+{
+    using sky::kDockFar, sky::kWharfInner;
+    const float mid = kDockFar - 0.5f * sky::kWharfWidth; // the wharf's middle line: z 43, then x 43
+    const auto onFloor = [](const KartState& k) { return (k.flags & kGrounded) != 0; };
+    for (const bool south : {false, true}) {
+        CAPTURE(south);
+        const auto at = [&](Vec3 p) { return south ? turned(p) : p; };
+        const float turn = south ? kPi : 0.0f;
+        // Off the north dock (the south one) along the first arm, to the outer rail beyond the corner.
+        const Drive first = driveUntil(at({4.0f, 0.0f, mid}), kHalfPi + turn, 300, never);
+        CHECK(std::fabs(first.end.x) > kWharfInner + 3.0f);
+        CHECK(std::fabs(first.end.x) < kDockFar);
+        CHECK(first.lowestY > ride() - 0.3f);
+        // From the corner along the second arm onto the east dock (the west one).
+        const sky::Dock other = south ? sky::Dock::West : sky::Dock::East;
+        const Drive second = driveUntil(at({mid, 0.0f, kDockFar - 3.0f}), kPi + turn, 300, [&](const KartState& k) {
+            return onFloor(k) && dockRect(other).holds(k.position, 2.0f);
+        });
+        CHECK(second.arrived);
+        CHECK(second.lowestY > ride() - 0.3f);
+        // At each rail, outer and inner, from the middle of each arm, across it: it stops on the wharf.
+        for (const auto& [start, yaw] :
+             {std::pair{Vec3{24.0f, 0.0f, mid}, 0.0f}, std::pair{Vec3{24.0f, 0.0f, mid}, kPi},
+              std::pair{Vec3{mid, 0.0f, 24.0f}, kHalfPi}, std::pair{Vec3{mid, 0.0f, 24.0f}, -kHalfPi}}) {
+            CAPTURE(start);
+            CAPTURE(yaw);
+            const Drive d = driveUntil(at(start), yaw + turn, 180, never);
+            CHECK(wharfAt(d.end).has_value());
+            CHECK(d.lowestY > ride() - 0.3f);
+        }
+    }
+    // 12 m wide: floor across the first arm's middle from z 37 to 49, none just past either side.
+    for (const float z : {kWharfInner + 0.1f, mid, kDockFar - 0.1f}) {
+        CHECK(floorAt({24.0f, 0.0f, z}).has_value());
+    }
+    CHECK_FALSE(floorAt({24.0f, 0.0f, kWharfInner - 0.2f}).has_value());
+    CHECK_FALSE(floorAt({24.0f, 0.0f, kDockFar + 0.2f}).has_value());
+}
+
+TEST_CASE("no cargo blocks (v1.1 P1-2): everything that stands up from a deck is a rail or a hub corner's lamp plinth")
+{
+    for (const ArenaPart& part : skyDocks().parts) {
+        const auto* b = std::get_if<BoxPart>(&part);
+        if (b == nullptr || b->center.y + b->halfExtents.y < 0.05f) {
+            continue;
+        }
+        CAPTURE(b->center);
+        const bool rail = std::min(b->halfExtents.x, b->halfExtents.z) <= 0.5f * sky::kRailThick + 1e-4f;
+        CHECK((rail || (kHub.holds(b->center) && std::fabs(b->center.x) > 12.0f && std::fabs(b->center.z) > 12.0f)));
+    }
+}
+
+TEST_CASE("the hub's centre is a drivable mound 12 x 12 x 1 m (v1.1 P1-3): its floor rises to 1 m at the middle, and "
+          "a kart driven over it from the side and from the corner goes over")
+{
+    using sky::kMoundHalf, sky::kMoundHeight;
+    CHECK(floorAt({0.0f, 0.0f, 0.0f}).value_or(-1.0f) == doctest::Approx(kMoundHeight).epsilon(0.05));
+    for (const Vec3 p : {Vec3{3.0f, 0.0f, 0.0f}, Vec3{0.0f, 0.0f, -3.0f}, Vec3{-3.0f, 0.0f, 2.0f}}) {
+        CAPTURE(p);
+        CHECK(floorAt(p).value_or(-1.0f) == doctest::Approx(0.5f * kMoundHeight).epsilon(0.05));
+    }
+    for (const Vec3 p : {Vec3{kMoundHalf + 0.5f, 0.0f, 0.0f}, Vec3{-kMoundHalf - 0.5f, 0.0f, kMoundHalf + 0.5f}}) {
+        CAPTURE(p);
+        CHECK(std::fabs(floorAt(p).value_or(-1.0f)) < 0.06f); // the deck: the sphere's 5 cm and a little
+    }
+    const auto past = [](Vec3 target) {
+        return [target](const KartState& k) { return kr::core::dot(k.position - target, target) > 0.0f; };
+    };
+    const Drive side = driveUntil({0.0f, 0.0f, -12.0f}, 0.0f, 240, past({0.0f, 0.0f, 10.0f}));
+    CHECK(side.arrived);
+    CHECK(side.lowestY > ride() - 0.3f);
+    const Drive corner = driveUntil({-11.0f, 0.0f, -11.0f}, 0.25f * kPi, 240, past({8.0f, 0.0f, 8.0f}));
+    CHECK(corner.arrived);
+    CHECK(corner.lowestY > ride() - 0.3f);
+}
+
+TEST_CASE("every spawn is at least 6.2 m from an open edge and 12 m from pad landings and teleporter exits; 4 spawns "
+          "are on the wharves, facing along them (v1.1 P1-4)")
+{
+    const ArenaDef a = skyDocks();
+    const std::array<Arm, 4> arms = wharfArms();
+    int onWharves = 0;
+    for (const SpawnPoint& s : a.spawns) {
+        CAPTURE(s.ground);
+        CHECK(openEdgeDistance(s.ground, 6.2f) >= 6.2f - 1e-3f);
+        for (const JumpPad& pad : a.features.pads) {
+            CHECK(xzLength(s.ground - padLanding(pad).at) >= 12.0f);
+        }
+        for (const Teleporter& t : a.features.teleporters) {
+            CHECK(xzLength(s.ground - t.exitGround) >= 12.0f);
+        }
+        for (const Arm& arm : arms) {
+            if (arm.rect.holds(s.ground)) {
+                ++onWharves;
+                CHECK(std::fabs(arm.alongX ? std::sin(s.yawRad) : std::cos(s.yawRad)) > 0.999f);
+            }
+        }
+    }
+    CHECK(onWharves == 4);
+}
+
+TEST_CASE("16 loot points in two tiers (v1.1 P1-5): 4 on the hub, a safe box and a tip box on each dock, 2 on each "
+          "wharf")
+{
+    const ArenaDef a = skyDocks();
+    REQUIRE(a.lootPoints.size() == 16);
+    CHECK(std::count_if(a.lootPoints.begin(), a.lootPoints.end(), [](Vec3 p) { return kHub.holds(p); }) == 4);
+    for (const sky::Dock d : sky::kDocks) {
+        CAPTURE(static_cast<int>(d));
+        int safe = 0, tip = 0, on = 0;
+        for (const Vec3 p : a.lootPoints) {
+            if (dockAt(p) != d) {
+                continue;
+            }
+            ++on;
+            safe += openEdgeDistance(p, 6.2f) >= 6.2f - 1e-3f ? 1 : 0;
+            tip += sky::kDockFar - toLocal(d, p).z <= 4.0f ? 1 : 0;
+        }
+        CHECK(on == 2);
+        CHECK(safe == 1);
+        CHECK(tip == 1);
+    }
+    for (const int wharf : {0, 1}) {
+        CAPTURE(wharf);
+        CHECK(std::count_if(a.lootPoints.begin(), a.lootPoints.end(), [&](Vec3 p) { return wharfAt(p) == wharf; }) ==
+              2);
     }
 }
 } // TEST_SUITE("sim/sky-docks")

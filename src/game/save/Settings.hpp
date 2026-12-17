@@ -34,7 +34,8 @@ struct Bindings {
 
 struct Settings {
     bool fullscreen = false, vsync = true;
-    float renderScale = 1.0f;                                     // 0.5 to 1.0, in steps of 0.05
+    float renderScale = 1.0f;   // 0.5 to 1.0, in steps of 0.05
+    bool reducedMotion = false; // v1.1: no menu slides, breathing or camera orbit; plain fades instead
     int volumeMaster = 80, volumeEffects = 100, volumeMusic = 70; // 0 to 100
     std::string name = "Player";                                  // sanitizeName's
     Bindings bindings = defaultBindings();

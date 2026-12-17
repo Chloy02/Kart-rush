@@ -16,6 +16,9 @@ inline constexpr float kRimTop = 1.2f, kRimBottom = -2.0f; // the rim wall reach
 inline constexpr float kPitHalf = 9.0f; // the pit: an 18 m square hole in the floor
 inline constexpr float kPitFloor = -4.0f;
 inline constexpr float kLavaTop = -1.5f; // the pit's lava and the sea's
+// v1.1 P1-6: a solid basalt spire, a 4 m square from the pit's floor to +8 m, the landmark that blocks the line across
+// the pit. It stands in the lava, out of a kart's reach.
+inline constexpr float kSpireHalf = 2.0f, kSpireTop = 8.0f;
 
 // The four corner plateaus: |x| and |z| from kPlateauNear to kPlateauFar, kPlateauTop high. The north-east one is
 // climbed by two ramps that meet at its inner corner: one on its west face, rising east, and one on its south face,

@@ -531,10 +531,16 @@ TEST_CASE("combat, virtual time: a 20 s match with armed karts ends with matchOv
     CHECK(confirmed.respawns >= 1);
 }
 
-TEST_CASE("M6: --arena reaches the match's config (Proving Grounds without it); the title's setup gives the arena, "
-          "opponents, level, length and your look, over the launch options")
+TEST_CASE("M6: --arena reaches the match's config (v1.1 P0-4: Lava Isle without it, and --arena proving-grounds "
+          "still picks the handling field); the title's setup gives the arena, opponents, level, length and your look, "
+          "over the launch options")
 {
     kr::game::LaunchOptions options;
+    CHECK(kr::game::matchConfigFrom(options).arena == kr::sim::ArenaId::LavaIsle);
+    CHECK(kr::game::PracticeSetup{}.arena == kr::sim::ArenaId::LavaIsle); // the title's default too
+    std::string error;
+    const std::array<std::string_view, 3> args{"--practice", "--arena", "proving-grounds"};
+    REQUIRE(kr::game::parseLaunchOptions(args, options, error) == kr::game::ParseStatus::Run);
     CHECK(kr::game::matchConfigFrom(options).arena == kr::sim::ArenaId::ProvingGrounds);
     options.arena = kr::sim::ArenaId::SkyDocks;
     CHECK(kr::game::matchConfigFrom(options).arena == kr::sim::ArenaId::SkyDocks);
@@ -926,6 +932,38 @@ TEST_CASE("the match's phases (D13): play until matchTicks, then the winner for 
     kr::sim::MatchRules off = rules;
     off.combat = false;
     CHECK(kr::game::matchPhase(w, off) == MatchPhase::Playing);
+}
+
+TEST_CASE("v1.1 P0-3: the arena's own music until 60 s are left, then the final minute's, through the winner's banner; "
+          "the menu's at the results; with combat off, the arena's always")
+{
+    using kr::game::MusicTrack;
+    using kr::sim::ArenaId;
+    constexpr uint32_t ticks = 180 * kr::sim::kTickHz;
+    const kr::sim::MatchRules rules = combatRules(ticks);
+    WorldState w = kr::sim::emptyWorld(1);
+    const std::vector<std::pair<kr::sim::Tick, MusicTrack>> cases{
+        {0, MusicTrack::Arena3},
+        {ticks - 60 * kr::sim::kTickHz - 1, MusicTrack::Arena3},
+        {ticks - 60 * kr::sim::kTickHz, MusicTrack::FinalMinute}, // 1:00 on the clock
+        {ticks - 1, MusicTrack::FinalMinute},
+        {ticks + kr::game::kWinnerTicks - 1, MusicTrack::FinalMinute},
+        {ticks + kr::game::kWinnerTicks, MusicTrack::Menu},
+    };
+    for (const auto& [tick, music] : cases) {
+        CAPTURE(tick);
+        w.tick = tick;
+        CHECK(kr::game::matchMusic(ArenaId::LavaIsle, w, rules) == music);
+    }
+    w.tick = 0;
+    CHECK(kr::game::matchMusic(ArenaId::ProvingGrounds, w, rules) == MusicTrack::Arena1);
+    CHECK(kr::game::matchMusic(ArenaId::SkyDocks, w, rules) == MusicTrack::Arena2);
+    CHECK(kr::game::matchMusic(ArenaId::SkyDocks, w, combatRules(30 * kr::sim::kTickHz)) ==
+          MusicTrack::FinalMinute); // a match of a minute or less is all final minute
+    kr::sim::MatchRules off = rules;
+    off.combat = false;
+    w.tick = ticks - 10;
+    CHECK(kr::game::matchMusic(ArenaId::LavaIsle, w, off) == MusicTrack::Arena3);
 }
 
 TEST_CASE("each cue's particles and sound")

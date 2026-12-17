@@ -53,6 +53,12 @@ enum class MatchPhase : uint8_t { Playing, Ended, Results };
 inline constexpr sim::Tick kWinnerTicks = 3 * sim::kTickHz;
 [[nodiscard]] MatchPhase matchPhase(const sim::WorldState& predicted, const sim::MatchRules& rules);
 
+// D19 and v1.1 P0-3: the arena's own track (arenaTrack) while the match runs, the final minute's from 60 s left on the
+// clock (all of a match that short) through the winner's banner, and the menu's at the results. With combat off, the
+// arena's always.
+inline constexpr sim::Tick kFinalMinuteTicks = 60 * sim::kTickHz;
+[[nodiscard]] MusicTrack matchMusic(sim::ArenaId arena, const sim::WorldState& predicted, const sim::MatchRules& rules);
+
 // What a cue shows and plays: its particle burst and its sound, either of them possibly none. A Tracer is drawn as a
 // tracer, not as particles; a Fade has neither, and fades the bursts made with its event's seed.
 struct CueEffect {
@@ -127,12 +133,11 @@ class PracticeScreen final : public Screen {
     void present(float dtSeconds); // between pumps: the feed, the effects, the camera, the render list and the HUD
 
     App& app_;
-    LocalMatchConfig config_; // the first match's: play again repeats it with the next seed
-    bool online_;             // no play again
-    uint8_t ownSeat_;         // 0 in practice (LocalMatch); online, StartMatch's
-    std::string arenaName_;   // the arena's kebab name
-    sim::ArenaId arena_{};    // for the title panel with combat off
-    MusicTrack arenaMusic_ = MusicTrack::Arena1;
+    LocalMatchConfig config_;         // the first match's: play again repeats it with the next seed
+    bool online_;                     // no play again
+    uint8_t ownSeat_;                 // 0 in practice (LocalMatch); online, StartMatch's
+    std::string arenaName_;           // the arena's kebab name
+    sim::ArenaId arena_{};            // for the title panel with combat off, and the music
     std::optional<MusicTrack> music_; // what the mixer was last told to play
     float topSpeed_ = 0.0f;           // the handling's, for the engine voices
     float engineSeconds_ = 0.0f;      // since the engine voices were last posted

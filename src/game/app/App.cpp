@@ -345,6 +345,7 @@ void App::frameStep()
     automation_->afterFrame(*screen_);
     if (nextScreen_ != nullptr) {
         screen_ = std::move(nextScreen_);
+        input_.swallowHeldFire(); // v1.1: the Space or pad A that started a match must not fire in it
     }
 }
 

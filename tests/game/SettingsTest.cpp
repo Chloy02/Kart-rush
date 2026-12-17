@@ -71,6 +71,7 @@ void checkSame(const Settings& a, const Settings& b)
     CHECK(a.fullscreen == b.fullscreen);
     CHECK(a.vsync == b.vsync);
     CHECK(a.renderScale == b.renderScale);
+    CHECK(a.reducedMotion == b.reducedMotion);
     CHECK(a.volumeMaster == b.volumeMaster);
     CHECK(a.volumeEffects == b.volumeEffects);
     CHECK(a.volumeMusic == b.volumeMusic);
@@ -84,6 +85,7 @@ Settings changed()
     s.fullscreen = true;
     s.vsync = false;
     s.renderScale = 0.55f;
+    s.reducedMotion = true;
     s.volumeMaster = 0;
     s.volumeEffects = 35;
     s.volumeMusic = 100;
@@ -103,6 +105,7 @@ TEST_CASE("the defaults' text is D20's key = value format")
                                            "fullscreen = false\n"
                                            "vsync = true\n"
                                            "render_scale = 1.00\n"
+                                           "reduced_motion = false\n"
                                            "volume_master = 80\n"
                                            "volume_effects = 100\n"
                                            "volume_music = 70\n"
@@ -122,6 +125,20 @@ TEST_CASE("settings round-trip through their text, with no problems")
     CHECK(problems.empty());
     checkSame(parseSettings(serializeSettings(Settings{}), &problems), Settings{});
     CHECK(problems.empty());
+}
+
+TEST_CASE("reduced_motion round-trips and defaults to false")
+{
+    CHECK_FALSE(Settings{}.reducedMotion);
+    CHECK_FALSE(parseSettings("version = 1\n").reducedMotion);
+    CHECK(parseSettings("reduced_motion = true\n").reducedMotion);
+    Settings on;
+    on.reducedMotion = true;
+    std::vector<std::string> problems;
+    CHECK(parseSettings(serializeSettings(on), &problems).reducedMotion);
+    CHECK(problems.empty());
+    CHECK_FALSE(parseSettings("reduced_motion = yes\n", &problems).reducedMotion);
+    CHECK(problems.size() == 1);
 }
 
 TEST_CASE("an unknown key is ignored, and a bad value keeps its default with one problem")

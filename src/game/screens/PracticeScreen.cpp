@@ -90,6 +90,15 @@ MatchPhase matchPhase(const sim::WorldState& predicted, const sim::MatchRules& r
     return predicted.tick - rules.matchTicks < kWinnerTicks ? MatchPhase::Ended : MatchPhase::Results;
 }
 
+MusicTrack matchMusic(sim::ArenaId arena, const sim::WorldState& predicted, const sim::MatchRules& rules)
+{
+    if (matchPhase(predicted, rules) == MatchPhase::Results) {
+        return MusicTrack::Menu;
+    }
+    const bool finalMinute = rules.combat && predicted.tick + kFinalMinuteTicks >= rules.matchTicks;
+    return finalMinute ? MusicTrack::FinalMinute : arenaTrack(arena);
+}
+
 CueEffect cueEffect(CueKind kind)
 {
     switch (kind) {
@@ -266,7 +275,6 @@ PracticeScreen::PracticeScreen(App& app, LocalMatchConfig first)
     const auto arenaId = online_ ? static_cast<sim::ArenaId>(first.start.arenaId) : first.arena;
     arenaName_ = arena.name;
     arena_ = arenaId;
-    arenaMusic_ = arenaId == sim::ArenaId::SkyDocks ? MusicTrack::Arena2 : MusicTrack::Arena1; // D19's mapping
     features_ = arena.features;
     round_ = std::make_unique<Round>(first, features_);
     spawns_ = arena.spawns;
@@ -391,8 +399,7 @@ void PracticeScreen::present(float dtSeconds)
             sfx->play(SfxId::MatchEnd, 0.5f, 1.0f);
         }
     }
-    // D19: the arena's music while the match runs, the menu's at the results.
-    const MusicTrack music = phase == MatchPhase::Results ? MusicTrack::Menu : arenaMusic_;
+    const MusicTrack music = matchMusic(arena_, world, rules);
     if (sfx != nullptr && music_ != music) {
         sfx->setMusic(music);
         music_ = music;

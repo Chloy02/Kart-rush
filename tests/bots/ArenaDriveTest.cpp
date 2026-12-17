@@ -60,7 +60,7 @@ TEST_CASE("Lava Isle's ground map: the pit is lethal, its rim 3 m off is near it
 {
     const auto lava = bots::sharedNavGraph(sim::lavaIsle(), sim::HandlingDef{});
     REQUIRE(lava->hasGround());
-    CHECK(lava->lethalDistance({0.0f, 0.0f, 0.0f}) == 0.0f);                               // over the pit's lava
+    CHECK(lava->lethalDistance({5.0f, 0.0f, 0.0f}) == 0.0f); // over the pit's lava (v1.1: the spire stands at 0, 0)
     CHECK(lava->lethalDistance({12.0f, 0.0f, 0.0f}) == doctest::Approx(3.3).epsilon(0.1)); // 3 m from its edge
     CHECK(lava->lethalDistance({45.0f, 0.0f, 0.0f}) > 20.0f);  // by the rim wall: the lava sea is behind it
     CHECK(lava->lethalDistance({32.0f, 3.0f, 32.0f}) > 20.0f); // a plateau: its drop is not lethal

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Lava Isle (M6 D8), drawn for this project. A 96 m square island at y 0 in a lava sea, inside a 1.2 m rim wall:
-//   - in the middle, an 18 m square pit (a hole in the floor) with lava from -4 m to -1.5 m;
+//   - in the middle, an 18 m square pit (a hole in the floor) with lava from -4 m to -1.5 m, and a 4 m square basalt
+//     spire rising from its floor to +8 m (v1.1 P1-6);
 //   - in each corner, a 14 m square plateau, 3 m high, with a parapet on its two outer edges; two 15 degree ramps, 9 m
 //     wide (M6 FX4: 6 m before), meet at its inner corner, each a grid whose du runs up the slope, closed at its sides;
 //   - 8 spawns, two per side, each facing out to the rim;
@@ -215,7 +216,7 @@ ArenaDef lavaIsle()
     a.lootPoints.assign(kLootPoints.begin(), kLootPoints.end());
     a.features.hazards.assign(kHazards.begin(), kHazards.end());
     a.props.assign(kProps.begin(), kProps.end());
-    a.parts.reserve(1 + 4 * (kQuarterBoxes.size() + 2));
+    a.parts.reserve(2 + 4 * (kQuarterBoxes.size() + 2));
     a.parts.emplace_back(floorAndPit());
     const MeshPart east = eastRamp(), north = northRamp();
     for (int q = 0; q < 4; ++q) {
@@ -225,6 +226,8 @@ ArenaDef lavaIsle()
         a.parts.emplace_back(turnMesh(east, q));
         a.parts.emplace_back(turnMesh(north, q));
     }
+    // The spire comes last, so every other body keeps its id.
+    a.parts.emplace_back(box({-kSpireHalf, kPitFloor, -kSpireHalf}, {kSpireHalf, kSpireTop, kSpireHalf}));
     return a;
 }
 

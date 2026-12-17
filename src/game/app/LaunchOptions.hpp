@@ -47,7 +47,7 @@ struct LaunchOptions {
     // M6 D24 (Task 17 parses them; Tasks 18 and 19 act on them): --practice skips the title, as --host and --join do;
     // --arena NAME is practice's arena, by sim::parseArenaName's kebab name (the lobby's arena table spells the same).
     bool practice = false;             // --practice
-    std::optional<sim::ArenaId> arena; // --arena proving-grounds|lava-isle|sky-docks; none: the setup's, else PG
+    std::optional<sim::ArenaId> arena; // --arena proving-grounds|lava-isle|sky-docks; none: the setup's, else Lava Isle
 };
 
 enum class ParseStatus : uint8_t { Run, Help, Error };

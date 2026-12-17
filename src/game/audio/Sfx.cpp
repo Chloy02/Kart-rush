@@ -18,7 +18,7 @@ namespace {
 
 constexpr float kSilentBeyondM = 80.0f;
 constexpr auto kStingerVoiceGap = std::chrono::milliseconds(50); // 3 ticks at 60 Hz; the Sentry's rounds the same
-constexpr long long kMusicBudgetMs = 300;                        // D19: the three tracks' synthesis at start-up
+constexpr long long kMusicBudgetMs = 300;                        // D19: every track's synthesis at start-up
 // raylib scales a centred stream by its pan law's 0.6875 per channel (raudio.c's MixAudioFrames); the stream's volume
 // undoes that, so the Mixer's output, levels and limiter included, reaches the device as it is.
 constexpr float kStreamVolume = 1.0f / 0.6875f;

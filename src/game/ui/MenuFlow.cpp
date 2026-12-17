@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "game/ui/MenuFlow.hpp"
 
+#include "game/save/KeyValueText.hpp" // kv::trim
 #include "game/save/Progression.hpp"
 #include "game/ui/KeyNames.hpp"
 #include "sim/world/Arenas.hpp"
@@ -9,7 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <raylib.h> // KEY_ESCAPE, KEY_BACKSPACE
+#include <raylib.h> // KEY_ESCAPE, KEY_BACKSPACE, KEY_SPACE
 #include <utility>
 #include <vector>
 
@@ -18,20 +19,28 @@ namespace kr::game {
 namespace {
 
 // Each page's items, in order; every page but the title ends with Back.
-enum TitleItem : int { kPractice, kHost, kJoin, kGarage, kSettings, kCredits, kQuit };
+enum TitleItem : int { kPlay, kOnline, kGarage, kSettings, kCredits, kQuit };
 enum PracticeItem : int { kArena, kOpponents, kDifficulty, kLength, kStart };
+enum OnlineItem : int { kHost, kJoin, kLan };
 enum SettingsItem : int { kVideo, kAudio, kControls, kName };
-enum VideoItem : int { kFullscreen, kRenderScale, kVsync };
+enum VideoItem : int { kFullscreen, kRenderScale, kVsync, kReducedMotion };
 enum AudioItem : int { kMaster, kEffects, kMusic };
 
 constexpr std::array<int, 3> kLengths{120, 180, 300}; // seconds: 2, 3 or 5 minutes (D24)
 constexpr std::array<const char*, static_cast<size_t>(Bindable::Count)> kActions{"Throttle",    "Brake", "Steer left",
                                                                                  "Steer right", "Fire",  "Pause"};
-constexpr size_t kNameMax = 16; // D25
+constexpr size_t kNameMax = 16;    // D25
+constexpr size_t kAddressMax = 64; // a host name or an IP address
+constexpr const char* kNoAddress = "type an address";
 
 MenuItem plain(std::string label, bool enabled = true)
 {
     return {std::move(label), {}, 0, enabled};
+}
+
+MenuItem primary(std::string label)
+{
+    return {std::move(label), {}, 0, true, ItemStyle::Primary};
 }
 
 MenuItem choice(std::string label, std::vector<std::string> choices, int at)
@@ -88,25 +97,35 @@ MenuFlow::MenuFlow(Settings settings, const Profile& profile)
 {
     look_ = clampLook(profile.look, level_);
 
-    at(MenuPage::Title) = {"KART RUSH",
-                           {plain("Practice"), plain("Host"), plain("Join"), plain("Garage"), plain("Settings"),
-                            plain("Credits"), plain("Quit")}};
+    at(MenuPage::Title) = {
+        "KART RUSH",
+        {primary("PLAY"), plain("ONLINE"), plain("GARAGE"), plain("SETTINGS"), plain("CREDITS"), plain("QUIT")},
+        kPlay,
+        true};
 
+    // PLAY: the arenas as cards, the rest of the setup under them; Start has the focus, so Select twice from the title
+    // starts a match with the defaults.
     const PracticeSetup d;
     const auto length = std::ranges::find(kLengths, d.matchSeconds) - kLengths.begin();
-    at(MenuPage::Practice) = {"PRACTICE",
-                              {choice("Arena", arenaTitles(), static_cast<int>(d.arena)),
-                               choice("Opponents", {"0", "1", "2", "3", "4", "5", "6", "7"}, d.karts - 1),
+    MenuItem arenas = choice("Arena", arenaTitles(), static_cast<int>(d.arena));
+    arenas.style = ItemStyle::Cards;
+    at(MenuPage::Practice) = {"PLAY",
+                              {arenas, choice("Opponents", {"0", "1", "2", "3", "4", "5", "6", "7"}, d.karts - 1),
                                choice("Difficulty", {"Easy", "Normal", "Hard"}, static_cast<int>(d.level)),
-                               choice("Length", {"2 min", "3 min", "5 min"}, static_cast<int>(length)), plain("Start"),
-                               plain("Back")}};
+                               choice("Length", {"2 min", "3 min", "5 min"}, static_cast<int>(length)),
+                               primary("START"), plain("Back")},
+                              kStart};
+
+    at(MenuPage::Online) = {"ONLINE",
+                            {plain("Host"), choice("Join", {kNoAddress}, 0), plain("LAN list"), plain("Back")}};
 
     at(MenuPage::Settings) = {
         "SETTINGS", {plain("Video"), plain("Audio"), plain("Controls"), choice("Name", {""}, 0), plain("Back")}};
     at(MenuPage::Video) = {"VIDEO",
                            {choice("Fullscreen", {"Off", "On"}, settings_.fullscreen ? 1 : 0),
                             choice("Render scale", percents(50, 5), nearest(settings_.renderScale, 0.5f, 0.05f, 11)),
-                            choice("Vsync", {"Off", "On"}, settings_.vsync ? 1 : 0), plain("Back")}};
+                            choice("Vsync", {"Off", "On"}, settings_.vsync ? 1 : 0),
+                            choice("Reduced motion", {"Off", "On"}, settings_.reducedMotion ? 1 : 0), plain("Back")}};
     const auto volume = [](int v) { return nearest(static_cast<float>(v), 0.0f, 10.0f, 11); };
     at(MenuPage::Audio) = {"AUDIO",
                            {choice("Master", percents(0, 10), volume(settings_.volumeMaster)),
@@ -172,10 +191,24 @@ MenuStep MenuFlow::update(MenuNav nav, KeyCode pressed, std::string_view typed)
     if (captureAction_ >= 0) {
         return captureKey(pressed, nav);
     }
-    if (nameEdit_) {
-        return editName(pressed, nav, typed);
+    if (edit_) {
+        return editText(pressed, nav, typed);
     }
-    switch (navigate(at(page_), nav)) {
+    return step(navigate(at(page_), nav));
+}
+
+MenuStep MenuFlow::pointer(const MenuLayout& layout, const Pointer& p)
+{
+    if (capturing()) { // the field or the binding has the input; a press made now acts on nothing when released
+        pointer_ = {.item = -1, .part = -1, .wasDown = p.down};
+        return {};
+    }
+    return step(point(at(page_), layout, p, pointer_));
+}
+
+MenuStep MenuFlow::step(MenuOutcome outcome)
+{
+    switch (outcome) {
     case MenuOutcome::Moved:
         return {{}, SfxId::UiMove};
     case MenuOutcome::Changed:
@@ -199,6 +232,7 @@ MenuStep MenuFlow::changed()
         settings_.fullscreen = pick(kFullscreen) == 1;
         settings_.renderScale = 0.5f + 0.05f * static_cast<float>(pick(kRenderScale));
         settings_.vsync = pick(kVsync) == 1;
+        settings_.reducedMotion = pick(kReducedMotion) == 1;
         return {ApplySettings{settings_}, SfxId::UiMove};
     case MenuPage::Audio:
         settings_.volumeMaster = 10 * pick(kMaster);
@@ -231,13 +265,12 @@ MenuStep MenuFlow::select()
     switch (page_) {
     case MenuPage::Title:
         switch (focus) {
-        case kPractice:
+        case kPlay:
             go(MenuPage::Practice);
             break;
-        case kHost:
-            return {OpenHost{}, SfxId::UiSelect};
-        case kJoin:
-            return {OpenJoin{}, SfxId::UiSelect};
+        case kOnline:
+            go(MenuPage::Online);
+            break;
         case kGarage:
             go(MenuPage::Garage);
             break;
@@ -263,9 +296,19 @@ MenuStep MenuFlow::select()
         setup.matchSeconds = kLengths[static_cast<size_t>(m.items[kLength].choice)];
         return {StartPractice{setup}, SfxId::UiSelect};
     }
+    case MenuPage::Online:
+        if (focus == kHost) {
+            return {OpenHost{}, SfxId::UiSelect};
+        }
+        if (focus == kLan) {
+            return {OpenJoin{}, SfxId::UiSelect};
+        }
+        edit_ = address_;
+        refresh();
+        return {{}, SfxId::UiSelect};
     case MenuPage::Settings:
         if (focus == kName) {
-            nameEdit_ = settings_.name;
+            edit_ = settings_.name;
             refresh();
         } else {
             go(focus == kVideo ? MenuPage::Video : focus == kAudio ? MenuPage::Audio : MenuPage::Controls);
@@ -339,31 +382,43 @@ MenuStep MenuFlow::captureKey(KeyCode pressed, MenuNav nav)
     return {ApplySettings{settings_}, SfxId::UiSelect};
 }
 
-MenuStep MenuFlow::editName(KeyCode pressed, MenuNav nav, std::string_view typed)
+MenuStep MenuFlow::editText(KeyCode pressed, MenuNav nav, std::string_view typed)
 {
-    if (nav == MenuNav::Select) {
-        settings_.name = sanitizeName(*nameEdit_);
-        nameEdit_.reset();
+    // Space and Backspace are Select and Back in the menus; in a field they type and delete.
+    const bool name = page_ == MenuPage::Settings;
+    if (nav == MenuNav::Select && pressed != KEY_SPACE) {
+        const std::string text = *edit_;
+        edit_.reset();
+        if (name) {
+            settings_.name = sanitizeName(text);
+            refresh();
+            return {ApplySettings{settings_}, SfxId::UiSelect};
+        }
+        address_ = std::string(kv::trim(text));
         refresh();
-        return {ApplySettings{settings_}, SfxId::UiSelect};
+        if (address_.empty()) {
+            return {{}, SfxId::UiBack};
+        }
+        return {OpenJoin{address_}, SfxId::UiSelect};
     }
-    if (nav == MenuNav::Back) {
-        nameEdit_.reset();
+    if (nav == MenuNav::Back && pressed != KEY_BACKSPACE) {
+        edit_.reset();
         refresh();
         return {{}, SfxId::UiBack};
     }
-    std::string& name = *nameEdit_;
-    const std::string before = name;
-    if (pressed == KEY_BACKSPACE && !name.empty()) {
-        name.pop_back();
+    std::string& text = *edit_;
+    const std::string before = text;
+    if (pressed == KEY_BACKSPACE && !text.empty()) {
+        text.pop_back();
     }
+    const size_t most = name ? kNameMax : kAddressMax;
     for (const char c : typed) {
         // The HUD font's set (D25): printable ASCII but '|'. Bytes of other UTF-8 characters are >= 0x80.
-        if (c >= 0x20 && c <= 0x7E && c != '|' && name.size() < kNameMax) {
-            name.push_back(c);
+        if (c >= 0x20 && c <= 0x7E && c != '|' && (name || c != ' ') && text.size() < most) {
+            text.push_back(c);
         }
     }
-    if (name == before) {
+    if (text == before) {
         return {};
     }
     refresh();
@@ -373,6 +428,7 @@ MenuStep MenuFlow::editName(KeyCode pressed, MenuNav nav, std::string_view typed
 void MenuFlow::go(MenuPage p)
 {
     page_ = p;
+    pointer_.item = -1; // a press made on the page before acts on nothing here
     refresh();
 }
 
@@ -395,7 +451,11 @@ void MenuFlow::refresh()
             item.choices[picked] = text;
         }
     }
-    at(MenuPage::Settings).items[kName].choices = {nameEdit_ ? *nameEdit_ + "_" : settings_.name};
+    const bool editing = edit_.has_value();
+    at(MenuPage::Settings).items[kName].choices = {editing && page_ == MenuPage::Settings ? *edit_ + "_"
+                                                                                          : settings_.name};
+    const std::string address = editing && page_ == MenuPage::Online ? *edit_ + "_" : address_;
+    at(MenuPage::Online).items[kJoin].choices = {address.empty() ? kNoAddress : address};
 }
 
 } // namespace kr::game

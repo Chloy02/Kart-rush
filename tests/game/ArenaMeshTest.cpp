@@ -10,12 +10,15 @@
 #include "core/Hash.hpp"
 #include "core/Vec3.hpp"
 #include "game/render/MeshData.hpp"
+#include "game/render/Palette.hpp"
 #include "game/render/PropMesh.hpp"
 #include "sim/kart/HandlingDef.hpp"
 #include "sim/world/ArenaDef.hpp"
 #include "sim/world/Arenas.hpp"
+#include "sim/world/LavaIsle.hpp"
 #include "sim/world/PhysicsWorld.hpp"
 #include "sim/world/ProvingGrounds.hpp"
+#include "sim/world/SkyDocks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,8 +28,10 @@
 #include <cstring>
 #include <doctest/doctest.h>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -38,8 +43,10 @@ using kr::game::buildArenaVisual;
 using kr::game::kMaxMeshVertices;
 using kr::game::MeshData;
 using kr::game::PropBatch;
+using kr::game::Rgba8;
 using kr::game::SceneLook;
 using namespace kr::sim;
+namespace pal = kr::game::pal;
 
 namespace {
 
@@ -179,6 +186,78 @@ std::vector<kr::game::Vertex> allVertices(const ArenaVisual& visual)
     std::vector<kr::game::Vertex> out;
     for (const ArenaChunk& chunk : visual.chunks) {
         out.insert(out.end(), chunk.mesh.vertices.begin(), chunk.mesh.vertices.end());
+    }
+    return out;
+}
+
+// The colour of the first drawn triangle along the unit `dir` from `origin` (its first corner's), if there is one.
+std::optional<Rgba8> drawnColor(const ArenaVisual& visual, Vec3 origin, Vec3 dir)
+{
+    double best = std::numeric_limits<double>::infinity();
+    std::optional<Rgba8> color;
+    for (const ArenaChunk& chunk : visual.chunks) {
+        const auto& v = chunk.mesh.vertices;
+        const auto& idx = chunk.mesh.indices;
+        for (size_t t = 0; t + 2 < idx.size(); t += 3) {
+            const double d = rayTriangle(widen(origin), widen(dir), widen(v[idx[t]].position),
+                                         widen(v[idx[t + 1]].position), widen(v[idx[t + 2]].position));
+            if (d < best) {
+                best = d;
+                color = v[idx[t]].color;
+            }
+        }
+    }
+    return color;
+}
+
+bool same(Rgba8 a, Rgba8 b)
+{
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+
+// One of the reserved hazard colours (v1.1 P0-1).
+bool isHazard(Rgba8 c)
+{
+    return same(c, pal::kHazardHot) || same(c, pal::kHazardGlow) || same(c, pal::kHazardDark);
+}
+bool isHazard(std::optional<Rgba8> c)
+{
+    return c.has_value() && isHazard(*c);
+}
+
+// Red, orange or yellow: a colour saturated enough to read as one (at least 30%), with a hue from 0 to 70 degrees or
+// from 330 up. Greys, browns as dull as basalt, and pastels are not.
+bool warm(Rgba8 c)
+{
+    const int hi = std::max({c.r, c.g, c.b}), lo = std::min({c.r, c.g, c.b});
+    if (hi == 0 || static_cast<double>(hi - lo) < 0.3 * hi) {
+        return false;
+    }
+    const double d = hi - lo;
+    double hue = hi == c.r   ? 60.0 * std::fmod((c.g - c.b) / d + 6.0, 6.0)
+                 : hi == c.g ? 60.0 * ((c.b - c.r) / d + 2.0)
+                             : 60.0 * ((c.r - c.g) / d + 4.0);
+    return hue < 70.0 || hue >= 330.0;
+}
+
+float area(const MeshData& mesh)
+{
+    float sum = 0.0f;
+    for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        const Vec3 a = mesh.vertices[mesh.indices[t]].position;
+        const Vec3 b = mesh.vertices[mesh.indices[t + 1]].position;
+        const Vec3 c = mesh.vertices[mesh.indices[t + 2]].position;
+        sum += 0.5f * kr::core::length(kr::core::cross(b - a, c - a));
+    }
+    return sum;
+}
+
+// Every arena but Proving Grounds, which keeps its look (D7): the M6 arenas and any added since.
+std::vector<ArenaDef> paintedArenas()
+{
+    std::vector<ArenaDef> out;
+    for (int id = 1; id < kArenaCount; ++id) {
+        out.push_back(arenaDef(static_cast<ArenaId>(id)));
     }
     return out;
 }
@@ -432,6 +511,152 @@ TEST_CASE("Lava Isle has a low warm sun and a short fog, Sky Docks a high white 
     }
 }
 
+TEST_CASE("v1.1 P0-1, P0-2: each arena paints with a palette of its own; Proving Grounds keeps today's, and Lava "
+          "Isle's floor is dark basalt, not the green checker")
+{
+    const auto paintBytes = [](std::string_view name) {
+        const kr::game::ArenaPalette p = kr::game::sceneLookFor(name).paint;
+        std::array<uint8_t, sizeof(p)> bytes{};
+        std::memcpy(bytes.data(), &p, sizeof(p));
+        return bytes;
+    };
+    std::vector<std::string_view> names{"proving-grounds"};
+    for (const ArenaDef& arena : paintedArenas()) {
+        names.push_back(arena.name);
+    }
+    for (size_t i = 0; i < names.size(); ++i) {
+        for (size_t j = i + 1; j < names.size(); ++j) {
+            CAPTURE(names[i]);
+            CAPTURE(names[j]);
+            CHECK(paintBytes(names[i]) != paintBytes(names[j]));
+        }
+    }
+    CHECK(paintBytes("no-such-arena") == paintBytes("proving-grounds"));
+
+    const ArenaVisual isle = buildArenaVisual(lavaIsle());
+    for (const auto& [x, z] : {std::pair{20.5f, 4.5f}, std::pair{-4.5f, -20.5f}, std::pair{1.5f, 43.5f}}) {
+        CAPTURE(x);
+        CAPTURE(z);
+        const std::optional<Rgba8> floor = drawnColor(isle, {x, kStart, z}, {0, -1, 0});
+        REQUIRE(floor.has_value());
+        CHECK(std::max({floor->r, floor->g, floor->b}) <= 100); // dark
+        CHECK(!same(*floor, pal::kFloorA));
+        CHECK(!same(*floor, pal::kFloorB));
+        CHECK(floor->g <= floor->r + 4); // not green
+    }
+}
+
+TEST_CASE("v1.1 P0-1: the hazard stripe is kept for lethal surfaces: lava's top and the band along every edge that "
+          "drops into lava or the void; nothing else wears it, and Proving Grounds has none")
+{
+    for (const auto& v : allVertices(buildArenaVisual(provingGrounds()))) {
+        CHECK(!isHazard(v.color));
+    }
+    for (const ArenaDef& arena : paintedArenas()) {
+        CAPTURE(arena.name);
+        const ArenaVisual visual = buildArenaVisual(arena);
+        // A probe beside a band finds a drop: nothing below, or a surface at least 1 m lower (the pit's lava).
+        const auto dropAt = [&visual](float x, float y, float z) {
+            const double hit = drawnHit(visual, {x, y + 20.0f, z}, {0, -1, 0});
+            return std::isinf(hit) || 20.0 - hit < -1.0;
+        };
+        size_t lavaTriangles = 0, bandTriangles = 0;
+        for (const ArenaChunk& chunk : visual.chunks) {
+            const auto& v = chunk.mesh.vertices;
+            const auto& idx = chunk.mesh.indices;
+            for (size_t t = 0; t + 2 < idx.size(); t += 3) {
+                const auto& a = v[idx[t]];
+                const auto& b = v[idx[t + 1]];
+                const auto& c = v[idx[t + 2]];
+                const int hazard =
+                    (isHazard(a.color) ? 1 : 0) + (isHazard(b.color) ? 1 : 0) + (isHazard(c.color) ? 1 : 0);
+                if (hazard == 0) {
+                    continue;
+                }
+                REQUIRE(hazard == 3); // a face is all hazard or none
+                const Vec3 mid = (a.position + b.position + c.position) * (1.0f / 3.0f);
+                CAPTURE(mid.x);
+                CAPTURE(mid.y);
+                CAPTURE(mid.z);
+                const bool onLava = std::ranges::any_of(arena.features.hazards, [&mid](const HazardBox& h) {
+                    return h.kind == HazardKind::Lava && std::fabs(mid.y - h.max.y) < 1.0e-4f && mid.x >= h.min.x &&
+                           mid.x <= h.max.x && mid.z >= h.min.z && mid.z <= h.max.z;
+                });
+                if (onLava) {
+                    ++lavaTriangles;
+                    continue;
+                }
+                ++bandTriangles;
+                CHECK((dropAt(mid.x + 1.3f, mid.y, mid.z) || dropAt(mid.x - 1.3f, mid.y, mid.z) ||
+                       dropAt(mid.x, mid.y, mid.z + 1.3f) || dropAt(mid.x, mid.y, mid.z - 1.3f)));
+            }
+        }
+        const bool lava =
+            std::ranges::any_of(arena.features.hazards, [](const HazardBox& h) { return h.kind == HazardKind::Lava; });
+        CHECK((lavaTriangles > 0) == lava);
+        CHECK((bandTriangles > 0) == !arena.features.hazards.empty());
+    }
+
+    // And where the edges kill, the band is there: round the pit, and along the docks' open ends and sides.
+    const ArenaVisual isle = buildArenaVisual(lavaIsle());
+    const auto isleAt = [&isle](float x, float z) { return drawnColor(isle, {x, kStart, z}, {0, -1, 0}); };
+    CHECK(isHazard(isleAt(0.3f, lava::kPitHalf + 0.6f)));
+    CHECK(isHazard(isleAt(-0.3f, -lava::kPitHalf - 0.6f)));
+    CHECK(isHazard(isleAt(lava::kPitHalf + 0.6f, 4.3f)));
+    CHECK(isHazard(isleAt(-lava::kPitHalf - 0.6f, -4.3f)));
+    CHECK(isHazard(isleAt(2.3f, 2.3f)));                    // the lava itself
+    CHECK(!isHazard(isleAt(0.3f, lava::kPitHalf + 3.0f)));  // the floor past the band
+    CHECK(!isHazard(isleAt(0.3f, lava::kRimInner - 0.6f))); // the rim wall holds you in
+    const ArenaVisual docks = buildArenaVisual(skyDocks());
+    const auto docksAt = [&docks](float x, float z) { return drawnColor(docks, {x, kStart, z}, {0, -1, 0}); };
+    CHECK(isHazard(docksAt(6.3f, sky::kDockFar - 0.6f)));           // the north dock's far end
+    CHECK(isHazard(docksAt(-(sky::kDockHalfWidth - 0.6f), 37.3f))); // its west side (v1.1: the east side is railed)
+    CHECK(isHazard(
+        docksAt(-37.3f, sky::kDockHalfWidth - 0.6f)));     // the west dock's north side (v1.1: the south is railed)
+    CHECK(!isHazard(docksAt(8.3f, sky::kHubHalf - 0.6f))); // the hub's railed edge
+    CHECK(!isHazard(docksAt(0.3f, 0.5f * (sky::kHubHalf + sky::kDockNear)))); // the bridge's middle
+}
+
+TEST_CASE("v1.1 P0-1: rails and ramps are painted with no red, orange or yellow outside Proving Grounds")
+{
+    size_t rails = 0, ramps = 0;
+    for (const ArenaDef& arena : paintedArenas()) {
+        CAPTURE(arena.name);
+        for (const ArenaPart& part : arena.parts) {
+            bool check = std::holds_alternative<WedgePart>(part);
+            ramps += check ? 1 : 0;
+            if (const auto* box = std::get_if<BoxPart>(&part)) {
+                check = std::min({box->halfExtents.x, box->halfExtents.y, box->halfExtents.z}) < 0.15f;
+                rails += check ? 1 : 0;
+            } else if (const auto* mesh = std::get_if<MeshPart>(&part)) {
+                check = std::ranges::any_of(
+                    mesh->grids, [](const Grid& g) { return g.normal.y > 0.5f && (g.du.y != 0.0f || g.dv.y != 0.0f); });
+                ramps += check ? 1 : 0;
+            }
+            if (!check) {
+                continue;
+            }
+            ArenaDef alone; // the part by itself, under the arena's palette
+            alone.name = arena.name;
+            alone.parts.push_back(part);
+            for (const auto& v : allVertices(buildArenaVisual(alone))) {
+                CAPTURE(int{v.color.r});
+                CAPTURE(int{v.color.g});
+                CAPTURE(int{v.color.b});
+                CHECK(!warm(v.color));
+            }
+        }
+    }
+    CHECK(rails > 0); // Sky Docks' rails
+    CHECK(ramps > 0); // Lava Isle's ramps
+    // Today's Proving Grounds colours are warm, which is why it is left out: the rule's test of itself.
+    CHECK(warm(pal::kRailTop));
+    CHECK(warm(pal::kRampGentle));
+    CHECK(warm(pal::kRampSteep));
+    CHECK(!warm(pal::kRailSide));
+    CHECK(warm(pal::kHazardHot));
+}
+
 TEST_CASE("props become one batch per kind present, in kind order, each instance as placed (D9)")
 {
     ArenaDef arena;
@@ -479,29 +704,20 @@ TEST_CASE("Lava Isle and Sky Docks, as built, stay within D9's bounds: at most 6
     }
 }
 
-TEST_CASE("a lava box adds one chunk that casts no shadow: its top face, in bright lava colours; a void box adds none")
+TEST_CASE("a lava box adds one chunk that casts no shadow: its top face, in molten hazard stripes")
 {
     ArenaDef arena;
     arena.parts.emplace_back(BoxPart{{0.0f, -0.5f, 0.0f}, {30.0f, 0.5f, 30.0f}});
     const ArenaVisual plain = buildArenaVisual(arena);
-    arena.features.hazards.push_back({{-60.0f, -12.0f, -60.0f}, {60.0f, -10.0f, 60.0f}, HazardKind::Void});
-    CHECK(chunksDigest(buildArenaVisual(arena)) == chunksDigest(plain));
-
-    const Vec3 lo{40.0f, -4.0f, -9.0f}, hi{58.0f, -1.5f, 9.0f};
+    const Vec3 lo{40.0f, -4.0f, -9.0f}, hi{58.0f, -1.5f, 9.0f}; // 10 m off the deck: no edge of it drops in
     arena.features.hazards.push_back({lo, hi, HazardKind::Lava});
     const ArenaVisual visual = buildArenaVisual(arena);
     REQUIRE(visual.chunks.size() == plain.chunks.size() + 1);
     const ArenaChunk& lava = visual.chunks.back();
     CHECK(!lava.castsShadow);
     CHECK(problem(lava.mesh) == "");
-    float area = 0.0f;
-    for (size_t t = 0; t + 2 < lava.mesh.indices.size(); t += 3) {
-        const Vec3 a = lava.mesh.vertices[lava.mesh.indices[t]].position;
-        const Vec3 b = lava.mesh.vertices[lava.mesh.indices[t + 1]].position;
-        const Vec3 c = lava.mesh.vertices[lava.mesh.indices[t + 2]].position;
-        area += 0.5f * kr::core::length(kr::core::cross(b - a, c - a));
-    }
-    CHECK(area == doctest::Approx(18.0f * 18.0f).epsilon(1.0e-4)); // the whole top, once
+    CHECK(area(lava.mesh) == doctest::Approx(18.0f * 18.0f).epsilon(1.0e-4)); // the whole top, once
+    bool hot = false, glow = false;
     for (const auto& v : lava.mesh.vertices) {
         CHECK(v.position.y == hi.y);
         CHECK(v.position.x >= lo.x);
@@ -512,10 +728,71 @@ TEST_CASE("a lava box adds one chunk that casts no shadow: its top face, in brig
         CHECK(v.color.r >= 220); // bright, and red-orange
         CHECK(v.color.r > v.color.g);
         CHECK(v.color.g > v.color.b);
+        hot = hot || same(v.color, pal::kHazardHot);
+        glow = glow || same(v.color, pal::kHazardGlow);
     }
+    CHECK(hot); // striped: both molten tones
+    CHECK(glow);
     CHECK(visual.boundsMax.x == hi.x); // the bounds take it in
     // Seen from above, the lava is where the box is.
     CHECK(drawnPoint(visual, {50.0f, kStart, 0.0f}, {0, -1, 0}).y == doctest::Approx(hi.y));
+}
+
+TEST_CASE("v1.1 P0-1: a void draws nothing of its own, but every open edge that drops into it gets the hazard band, "
+          "hot and dark stripes 1.2 m wide on the deck; a rail along an edge takes the band away")
+{
+    ArenaDef arena;
+    arena.parts.emplace_back(BoxPart{{0.0f, -0.5f, 0.0f}, {30.0f, 0.5f, 30.0f}}); // a 60 m deck, its top at 0
+    const ArenaVisual plain = buildArenaVisual(arena);
+    arena.features.hazards.push_back({{-60.0f, -12.0f, -60.0f}, {60.0f, -10.0f, 60.0f}, HazardKind::Void});
+    const ArenaVisual open = buildArenaVisual(arena);
+    REQUIRE(open.chunks.size() == plain.chunks.size() + 1);
+    const ArenaChunk& band = open.chunks.back();
+    CHECK(!band.castsShadow);
+    CHECK(problem(band.mesh) == "");
+    CHECK(area(band.mesh) == doctest::Approx(4.0f * 60.0f * 1.2f).epsilon(1.0e-3)); // four edges, each 60 m long
+    bool hot = false, dark = false;
+    for (const auto& v : band.mesh.vertices) {
+        CHECK(v.position.y > 0.0f); // just above the deck
+        CHECK(v.position.y <= 0.05f);
+        CHECK(std::max(std::fabs(v.position.x), std::fabs(v.position.z)) >= 30.0f - 1.2f - 1.0e-4f);
+        CHECK(std::max(std::fabs(v.position.x), std::fabs(v.position.z)) <= 30.0f + 1.0e-4f);
+        hot = hot || same(v.color, pal::kHazardHot);
+        dark = dark || same(v.color, pal::kHazardDark);
+        CHECK((same(v.color, pal::kHazardHot) || same(v.color, pal::kHazardDark)));
+    }
+    CHECK(hot); // stripes, so it reads without colour too
+    CHECK(dark);
+
+    // A rail along the north edge (0.25 m thick, standing on the deck at its edge): that edge is safe, the rest not.
+    arena.parts.emplace_back(BoxPart{{0.0f, 0.4f, 29.875f}, {30.0f, 0.4f, 0.125f}});
+    const ArenaVisual railed = buildArenaVisual(arena);
+    CHECK(area(railed.chunks.back().mesh) == doctest::Approx(3.0f * 60.0f * 1.2f).epsilon(1.0e-3));
+    const auto colorAt = [&railed](float x, float z) { return drawnColor(railed, {x, kStart, z}, {0, -1, 0}); };
+    CHECK(isHazard(colorAt(0.3f, -29.5f))); // the south edge
+    CHECK(isHazard(colorAt(29.5f, 0.3f)));  // the east edge
+    CHECK(!isHazard(colorAt(0.3f, 29.0f))); // in front of the rail
+    CHECK(!isHazard(colorAt(0.3f, 0.3f)));  // the middle of the deck
+}
+
+TEST_CASE("v1.1 P0-1: an edge that drops onto more ground first, or meets a wall, is not lethal; nor is a narrow "
+          "block's")
+{
+    ArenaDef arena;
+    arena.parts.emplace_back(BoxPart{{0.0f, -0.5f, 0.0f}, {30.0f, 0.5f, 30.0f}});  // the deck
+    arena.parts.emplace_back(BoxPart{{0.0f, 1.5f, 0.0f}, {8.0f, 1.5f, 8.0f}});     // a plateau on it, 3 m high
+    arena.parts.emplace_back(BoxPart{{20.0f, 0.5f, 20.0f}, {1.0f, 0.5f, 1.5f}});   // a crate's plinth
+    arena.parts.emplace_back(BoxPart{{0.0f, 0.6f, -30.6f}, {30.0f, 1.6f, 0.6f}});  // a wall along the south edge
+    arena.parts.emplace_back(BoxPart{{45.0f, -0.5f, 0.0f}, {15.0f, 0.5f, 30.0f}}); // a second deck joined on the east
+    arena.features.hazards.push_back({{-90.0f, -12.0f, -90.0f}, {90.0f, -10.0f, 90.0f}, HazardKind::Void});
+    const ArenaVisual visual = buildArenaVisual(arena);
+    const auto colorAt = [&visual](float x, float z) { return drawnColor(visual, {x, kStart, z}, {0, -1, 0}); };
+    CHECK(!isHazard(colorAt(7.5f, 0.3f)));   // the plateau's edge: the deck catches you
+    CHECK(!isHazard(colorAt(20.5f, 20.3f))); // the plinth's top: too narrow to drive on
+    CHECK(!isHazard(colorAt(0.3f, -29.5f))); // the south edge, walled
+    CHECK(!isHazard(colorAt(29.5f, 0.3f)));  // the join to the second deck
+    CHECK(isHazard(colorAt(0.3f, 29.5f)));   // the north edge, open
+    CHECK(isHazard(colorAt(59.5f, 0.3f)));   // the second deck's far edge, open
 }
 
 TEST_CASE("a jump pad and a teleporter are drawn inside their boxes, standing on the box's floor")

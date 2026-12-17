@@ -132,7 +132,7 @@ step_soak() {
     build/dev/bin/kartrush --sim-match --clients 8 --seconds 60 &&
         combat_soak &&
         bot_soak easy && bot_soak normal && bot_soak hard &&
-        bot_soak normal lava-isle && bot_soak_reported normal sky-docks
+        bot_soak normal lava-isle && bot_soak normal sky-docks
 }
 # The combat soak at v1: its exit status (budgetsOk), then "weapons_ok": all 8 weapons used (spec 9.4), which the exit
 # status leaves out (M6 review B4: M3's rules can never use 8).
@@ -170,21 +170,6 @@ bot_soak() {
         return 1
     fi
     echo "soak: $what passed at $((3 - missed)) of 3 seeds"
-}
-# R-M6-6 (2026-12-16): Sky Docks' normal bot soak is reported, not gated. Its loiter misses 2 of 3 seeds (a kart's
-# navmesh node flickers at the bridge mouths; M7's first item). A crash, a usage error or a report that names another
-# arena still fails it at once.
-bot_soak_reported() {
-    local seed missed=0 what="the $1 bot soak on $2"
-    for seed in 1 2 3; do
-        bot_soak_run "$1" "$seed" "$2"
-        case $? in
-        0) ;;
-        1) missed=$((missed + 1)) ;;
-        *) return 1 ;;
-        esac
-    done
-    echo "soak: $what passed at $((3 - missed)) of 3 seeds (reported, not gated: R-M6-6)"
 }
 # bot_soak_run LEVEL SEED [ARENA]: one bot soak, its report in the step's log. 0: it passed; 1: its report, with its 8
 # bot seats (and with an ARENA, naming it), missed a budget (with an ARENA, or did not use all 8 weapons); 2: anything

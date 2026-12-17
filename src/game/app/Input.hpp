@@ -21,7 +21,8 @@ class Input {
   public:
     void update(); // reads the devices once per frame and merges the virtual keys
     [[nodiscard]] const DeviceState& state() const;
-    [[nodiscard]] sim::InputCmd drive() const;  // mapDrive(state(), the bindings)
+    // mapDrive(state(), the bindings) as of the last update, with a fire held since swallowHeldFire() cleared.
+    [[nodiscard]] sim::InputCmd drive() const;
     [[nodiscard]] bool pressed(Action a) const; // held this frame and not in the previous one; Pause on its binding
     void setVirtualKey(Key k, bool down);       // automation: it goes through the same mapping as a real key
     void setExclusiveVirtual(bool on);          // automation: the real devices are ignored
@@ -32,6 +33,10 @@ class Input {
     [[nodiscard]] KeyCode keyPressed() const { return keyPressed_; }
     // M6 D25: the text typed this frame (GetCharPressed), its ASCII characters only; empty in exclusive mode.
     [[nodiscard]] const std::string& typed() const { return typed_; }
+    // v1.1: App calls it when the screen changes, so the press that started a match does not fire (swallowFire).
+    void swallowHeldFire() { swallowFire_ = true; }
+    // v1.1: the keyboard (and mouse) or the pad, whichever was used last (deviceUsed); the keyboard until one is.
+    [[nodiscard]] Device lastDevice() const { return lastDevice_; }
 
   private:
     static constexpr size_t kActions = static_cast<size_t>(Action::Count);
@@ -42,7 +47,9 @@ class Input {
     std::array<bool, kActions> held_{}, heldBefore_{};
     KeyCode keyPressed_ = 0;
     std::string typed_;
-    bool exclusive_ = false;
+    sim::InputCmd drive_{};
+    Device lastDevice_ = Device::Keyboard;
+    bool exclusive_ = false, swallowFire_ = false, mouseRead_ = false;
 };
 
 } // namespace kr::game

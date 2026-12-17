@@ -54,6 +54,9 @@ struct LocalMatchConfig {
     bool scriptedKarts = false;
     sim::BotLevel botLevel = sim::BotLevel::Normal;
     sim::BotFactory botFactory; // empty: bots::botFactory(); a test may wrap it to see the requests (M4 FX1)
+    // v1.1, the title's attract match: seat 0 is a bot at botLevel too, made here and run by the client, and
+    // setLocalInput is ignored. Not with scripted karts, autodrive or online.
+    bool botSeat0 = false;
 
     // M5 D21, online: no server here. The client is built on *online (the LobbyClient's matchTransport()) and
     // *onlineClock, with StartMatch's arena, its id (the Welcome check, D5) and onlineRules(start) (review I1); the
@@ -72,7 +75,7 @@ struct LocalMatchConfig {
 
 // matchNumber: 1 for the game's first match, then 2, 3, ... for each play again (D13). It is the match's seed, so each
 // new match draws its loot rolls and ties afresh while the first keeps seed 1, which the goldens and smokes record.
-// M6: --arena sets the arena (Proving Grounds without it).
+// M6: --arena sets the arena (v1.1 P0-4: Lava Isle without it; Proving Grounds before).
 [[nodiscard]] LocalMatchConfig matchConfigFrom(const LaunchOptions& o, uint64_t matchNumber = 1);
 // M6: the title's practice: the setup's arena, kart count, bot level and length over the launch options, and ownLook
 // (the profile's, clamped by the caller) in seat 0; the bots keep the default look (D23).
@@ -111,7 +114,8 @@ class LocalMatch {
     std::unique_ptr<net::MatchServerThread> serverThread_; // real time
     std::unique_ptr<net::MatchServer> server_;             // virtual time; on the heap, as it is about 253 KB
     sim::InputCmd localInput_{};
-    FireEdges fire_; // this match's: a new LocalMatch starts with fire up
+    FireEdges fire_;           // this match's: a new LocalMatch starts with fire up
+    sim::SeatDriver seat0Bot_; // botSeat0's
     bool firePressLatched_ = false;
     std::unique_ptr<net::PredictedClient> client_;
     int64_t frames_ = 0; // virtual time: the frames pumped

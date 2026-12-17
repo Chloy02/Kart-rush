@@ -97,7 +97,9 @@
 #          XDG_RUNTIME_DIR, so the X11-only GLFW reaches no display, and a broken guard
 #          shows as exit 4, never as a window.
 # Every run but menu, host and guard passes --practice, which skips the title (M6 D24), so each
-# keeps the meaning it had before the title existed. Before every run but save's second, the
+# keeps the meaning it had before the title existed; and each but the arena smokes passes
+# --arena proving-grounds, since practice's default became Lava Isle (v1.1 P0-4), so that
+# Proving Grounds' goldens and smokes stay as they were (D7). Before every run but save's second, the
 # game's settings and profile under offscreen.sh's private HOME are wiped (rule P12), so each
 # starts from the defaults.
 # Earlier runs' files are deleted first, so that none of them can pass this run. A run
@@ -186,7 +188,7 @@ offscreen() {
 # --- boot -------------------------------------------------------------------------------------
 
 if want boot; then
-    offscreen "$out/boot.log" --size 1280x720 "$kartrush" --practice --fixed-step --size 1280x720 --frames 120 \
+    offscreen "$out/boot.log" --size 1280x720 "$kartrush" --practice --arena proving-grounds --fixed-step --size 1280x720 --frames 120 \
         --script tests/fixtures/game/boot.txt --telemetry "$out/boot.jsonl" --screenshot-dir "$out/shots"
     ((status == 0)) || problems+=("boot: exit status $status, wanted 0 (see $out/boot.log)")
     # P9: App itself must refuse audio here (AudioGuardTest covers only the pure audioRefusal).
@@ -234,7 +236,7 @@ smoke() {
     local name=$1 mode=$2 why
     shift 2
     want "$name" || return 0
-    offscreen "$out/$name.log" --size 640x360 "$kartrush" --practice "$@" --karts 8 --size 640x360 --frames 900 \
+    offscreen "$out/$name.log" --size 640x360 "$kartrush" --practice --arena proving-grounds "$@" --karts 8 --size 640x360 --frames 900 \
         --script tests/fixtures/game/drive-smoke.txt --telemetry "$out/$name.jsonl"
     ((status == 0)) || problems+=("$name: exit status $status, wanted 0 (see $out/$name.log)")
     if [[ ! -f "$out/$name.jsonl" ]]; then
@@ -331,7 +333,7 @@ match() {
     local name=$1 why
     shift
     want "$name" || return 0
-    offscreen "$out/$name.log" --size 640x360 "$kartrush" --practice --fixed-step --autodrive "$@" \
+    offscreen "$out/$name.log" --size 640x360 "$kartrush" --practice --arena proving-grounds --fixed-step --autodrive "$@" \
         --match-seconds 30 --karts 8 --size 640x360 --frames 2400 --script "tests/fixtures/game/$name-smoke.txt" \
         --telemetry "$out/$name.jsonl" --screenshot-dir "$out/shots/$name"
     ((status == 0)) || problems+=("$name: exit status $status, wanted 0 (see $out/$name.log)")
@@ -394,7 +396,7 @@ match bots                 # M4 D13: the default opponents, 7 normal bots
 # --- again ------------------------------------------------------------------------------------
 
 if want again; then
-    offscreen "$out/again.log" --size 640x360 "$kartrush" --practice --fixed-step --karts 2 --match-seconds 10 \
+    offscreen "$out/again.log" --size 640x360 "$kartrush" --practice --arena proving-grounds --fixed-step --karts 2 --match-seconds 10 \
         --size 640x360 --frames 1200 --script tests/fixtures/game/play-again.txt --telemetry "$out/again.jsonl"
     ((status == 0)) || problems+=("again: exit status $status, wanted 0 (see $out/again.log)")
     grep -q 'fullscreen on' "$out/again.log" ||
@@ -513,12 +515,12 @@ fi
 # --- save -------------------------------------------------------------------------------------
 
 if want save; then
-    offscreen "$out/save1.log" --size 640x360 "$kartrush" --practice --fixed-step --karts 2 --match-seconds 10 \
+    offscreen "$out/save1.log" --size 640x360 "$kartrush" --practice --arena proving-grounds --fixed-step --karts 2 --match-seconds 10 \
         --size 640x360 --frames 1300 --script tests/fixtures/game/save-smoke.txt --telemetry "$out/save1.jsonl" \
         --screenshot-dir "$out/shots/save"
     ((status == 0)) || problems+=("save 1: exit status $status, wanted 0 (see $out/save1.log)")
     keep_player_files=1 # run 2 must read what run 1 saved
-    offscreen "$out/save2.log" --size 640x360 "$kartrush" --practice --fixed-step --size 640x360 --frames 30 \
+    offscreen "$out/save2.log" --size 640x360 "$kartrush" --practice --arena proving-grounds --fixed-step --size 640x360 --frames 30 \
         --telemetry "$out/save2.jsonl"
     keep_player_files=0
     ((status == 0)) || problems+=("save 2: exit status $status, wanted 0 (see $out/save2.log)")
@@ -706,7 +708,7 @@ golden() {
     local name=$1 scale=$2 why
     panel="" renderer=""
     want golden || return 0
-    offscreen "$out/$name.log" --size 640x360 "$kartrush" --practice --fixed-step --scripted-karts --karts 8 \
+    offscreen "$out/$name.log" --size 640x360 "$kartrush" --practice --arena proving-grounds --fixed-step --scripted-karts --karts 8 \
         --size 640x360 \
         --render-scale "$scale" --script tests/fixtures/game/golden.txt --telemetry "$out/$name.jsonl" \
         --screenshot-dir "$out/shots/$name"
@@ -815,7 +817,7 @@ fi
 if want fullscreen; then
     printf '%s\n' 'wait-synced 300' 'tap f11' 'wait 5' 'screenshot full' 'quit' >"$out/fullscreen.txt" ||
         die "cannot write $out/fullscreen.txt"
-    offscreen "$out/fullscreen.log" --size 1600x900 "$kartrush" --practice --fixed-step --size 1280x720 \
+    offscreen "$out/fullscreen.log" --size 1600x900 "$kartrush" --practice --arena proving-grounds --fixed-step --size 1280x720 \
         --script "$out/fullscreen.txt" --telemetry "$out/fullscreen.jsonl" --frame-report "$out/fullscreen.json" \
         --screenshot-dir "$out/shots/fullscreen"
     ((status == 0)) || problems+=("fullscreen: exit status $status, wanted 0 (see $out/fullscreen.log)")

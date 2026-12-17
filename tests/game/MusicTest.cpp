@@ -7,6 +7,7 @@
 #include "game/audio/Music.hpp"
 
 #include "game/audio/Synth.hpp"
+#include "sim/world/Arenas.hpp"
 
 #include <algorithm>
 #include <array>
@@ -26,14 +27,20 @@ using kr::game::MusicTrack;
 namespace {
 
 constexpr int kRate = 44100;
-constexpr std::array<MusicTrack, 3> kTracks{MusicTrack::Menu, MusicTrack::Arena1, MusicTrack::Arena2};
+constexpr std::array<MusicTrack, 5> kTracks{MusicTrack::Menu, MusicTrack::Arena1, MusicTrack::Arena2,
+                                            MusicTrack::Arena3, MusicTrack::FinalMinute};
+static_assert(kTracks.size() == static_cast<size_t>(MusicTrack::Count));
 
 // Composed once per run at the mixer's rate: the property cases share them.
 const MusicBuffer& track(MusicTrack t)
 {
-    static const std::array<MusicBuffer, 3> all{composeTrack(MusicTrack::Menu, kRate),
-                                                composeTrack(MusicTrack::Arena1, kRate),
-                                                composeTrack(MusicTrack::Arena2, kRate)};
+    static const std::array<MusicBuffer, kTracks.size()> all = [] {
+        std::array<MusicBuffer, kTracks.size()> tracks;
+        for (const MusicTrack each : kTracks) {
+            tracks[static_cast<size_t>(each)] = composeTrack(each, kRate);
+        }
+        return tracks;
+    }();
     return all[static_cast<size_t>(t)];
 }
 
@@ -106,7 +113,7 @@ TEST_CASE("each track is a loop of 16 to 32 whole bars of 4/4 at its tempo")
     }
 }
 
-TEST_CASE("each track sounds in both channels with a stereo image, peaks at most at 90%, and the three sit at a like "
+TEST_CASE("each track sounds in both channels with a stereo image, peaks at most at 90%, and all sit at a like "
           "loudness")
 {
     double quietest = 1.0, loudest = 0.0;
@@ -163,12 +170,42 @@ TEST_CASE("composeTrack is pure, and the rate sets the length but never the temp
     CHECK(composeTrack(MusicTrack::Menu, 0).stereo.empty());
 }
 
-TEST_CASE("the menu is calmer than the arenas, and the three tracks differ")
+TEST_CASE("the menu is calmer than the arenas, and the tracks all differ")
 {
-    CHECK(track(MusicTrack::Menu).bpm < track(MusicTrack::Arena1).bpm);
-    CHECK(track(MusicTrack::Menu).bpm < track(MusicTrack::Arena2).bpm);
-    CHECK(track(MusicTrack::Arena1).stereo != track(MusicTrack::Arena2).stereo);
-    CHECK(track(MusicTrack::Menu).stereo != track(MusicTrack::Arena1).stereo);
+    for (const MusicTrack t : kTracks) {
+        CAPTURE(static_cast<int>(t));
+        if (t != MusicTrack::Menu) {
+            CHECK(track(MusicTrack::Menu).bpm < track(t).bpm);
+        }
+        for (const MusicTrack u : kTracks) {
+            if (u != t) {
+                CHECK(track(t).stereo != track(u).stereo);
+            }
+        }
+    }
+}
+
+TEST_CASE("v1.1 P0-2: each arena's own track; Lava Isle's is its own, in a tempo of its own, not Proving Grounds'")
+{
+    using kr::sim::ArenaId;
+    CHECK(kr::game::arenaTrack(ArenaId::ProvingGrounds) == MusicTrack::Arena1); // D7: as before
+    CHECK(kr::game::arenaTrack(ArenaId::SkyDocks) == MusicTrack::Arena2);
+    CHECK(kr::game::arenaTrack(ArenaId::LavaIsle) == MusicTrack::Arena3);
+    const MusicBuffer& isle = track(kr::game::arenaTrack(ArenaId::LavaIsle));
+    for (const ArenaId other : {ArenaId::ProvingGrounds, ArenaId::SkyDocks}) {
+        CAPTURE(static_cast<int>(other));
+        CHECK(isle.stereo != track(kr::game::arenaTrack(other)).stereo);
+        CHECK(isle.bpm != track(kr::game::arenaTrack(other)).bpm);
+    }
+    CHECK(kr::game::arenaTrack(static_cast<ArenaId>(200)) == MusicTrack::Arena1); // any other arena
+}
+
+TEST_CASE("v1.1 P0-3: the final minute's track is faster than every arena's, so the change is heard")
+{
+    for (int id = 0; id < kr::sim::kArenaCount; ++id) {
+        CAPTURE(id);
+        CHECK(track(MusicTrack::FinalMinute).bpm > track(kr::game::arenaTrack(static_cast<kr::sim::ArenaId>(id))).bpm);
+    }
 }
 
 TEST_CASE("with KR_DUMP_AUDIO=DIR set, every effect, the engine loop and every track are written to DIR as WAV files")
@@ -195,7 +232,8 @@ TEST_CASE("with KR_DUMP_AUDIO=DIR set, every effect, the engine loop and every t
         engine.insert(engine.end(), loop.begin(), loop.end());
     }
     CHECK(writeWav(out / "engine-loop-x8.wav", engine, 1, kRate));
-    const std::array<const char*, 3> names{"music-menu.wav", "music-arena1.wav", "music-arena2.wav"};
+    const std::array<const char*, kTracks.size()> names{"music-menu.wav", "music-arena1.wav", "music-arena2.wav",
+                                                        "music-arena3-lava-isle.wav", "music-final-minute.wav"};
     for (size_t i = 0; i < kTracks.size(); ++i) {
         CHECK(writeWav(out / names[i], track(kTracks[i]).stereo, 2, kRate));
     }

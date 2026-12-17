@@ -1,16 +1,12 @@
-# The menu run of scripts/test-offscreen.sh (no --practice, so the title opens; --fixed-step): Title, then Practice
-# (the title's first item), then Start on the setup page, reached by Up twice from Arena (the focus wraps past Back),
-# then 120 frames of the match with the setup's defaults.
+# The menu run of scripts/test-offscreen.sh (no --practice, so the title opens; --fixed-step): PLAY (the title's
+# first item, focused), then Start on the PLAY page, which opens with Start focused, pressed with Space (v1.1: Space
+# selects, and its press is swallowed in the match), then 120 frames of the match with the setup's defaults.
 wait 30
 screenshot title
 tap enter
-wait 10
-tap up
-wait 5
-tap up
-wait 5
+wait 20
 screenshot setup
-tap enter
+tap space
 wait 120
 screenshot match
 quit

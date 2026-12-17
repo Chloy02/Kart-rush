@@ -294,20 +294,30 @@ TEST_CASE("M6 D20: Pause follows its binding, the pad's Start still pauses, and 
     CHECK_FALSE(actionHeld(DeviceState{}, Action::Pause, b));
 }
 
-TEST_CASE("M6 D24: the menus' actions: the arrows, Enter and Esc; the pad's d-pad or stick, A and B")
+TEST_CASE("menu select is Enter, keypad Enter, Space or pad A; back is Esc, Backspace, right-click or pad B; move is "
+          "arrows, WASD, d-pad or stick")
 {
     using kr::game::actionHeld;
-    CHECK(actionHeld(holding({Key::Up}), Action::MenuUp));
-    CHECK(actionHeld(holding({Key::Down}), Action::MenuDown));
-    CHECK(actionHeld(holding({Key::Left}), Action::MenuLeft));
-    CHECK(actionHeld(holding({Key::Right}), Action::MenuRight));
-    CHECK(actionHeld(holding({Key::Enter}), Action::MenuSelect));
-    CHECK_FALSE(actionHeld(holding({Key::LeftAlt, Key::Enter}), Action::MenuSelect)); // Alt + Enter is fullscreen
-    CHECK(actionHeld(holding({Key::Escape}), Action::MenuBack));
-    // Letters are typed into the name, never menu moves.
+    const std::pair<Key, Action> keys[] = {
+        {Key::Up, Action::MenuUp},          {Key::W, Action::MenuUp},         {Key::Down, Action::MenuDown},
+        {Key::S, Action::MenuDown},         {Key::Left, Action::MenuLeft},    {Key::A, Action::MenuLeft},
+        {Key::Right, Action::MenuRight},    {Key::D, Action::MenuRight},      {Key::Enter, Action::MenuSelect},
+        {Key::KpEnter, Action::MenuSelect}, {Key::Space, Action::MenuSelect}, {Key::Escape, Action::MenuBack},
+        {Key::Backspace, Action::MenuBack},
+    };
+    for (const auto& [key, action] : keys) {
+        CAPTURE(static_cast<int>(key));
+        CHECK(actionHeld(holding({key}), action));
+    }
+    // Alt + Enter is fullscreen, on either Enter.
+    CHECK_FALSE(actionHeld(holding({Key::LeftAlt, Key::Enter}), Action::MenuSelect));
+    CHECK_FALSE(actionHeld(holding({Key::RightAlt, Key::KpEnter}), Action::MenuSelect));
+    DeviceState right;
+    right.mouseRight = true;
+    CHECK(actionHeld(right, Action::MenuBack));
     for (const Action a : {Action::MenuUp, Action::MenuDown, Action::MenuLeft, Action::MenuRight, Action::MenuSelect,
                            Action::MenuBack}) {
-        CHECK_FALSE(actionHeld(holding({Key::W, Key::A, Key::S, Key::D, Key::P, Key::Q}), a));
+        CHECK_FALSE(actionHeld(holding({Key::P, Key::Q, Key::F12}), a));
         CHECK_FALSE(actionHeld(DeviceState{}, a));
     }
 
@@ -330,6 +340,42 @@ TEST_CASE("M6 D24: the menus' actions: the arrows, Enter and Esc; the pad's d-pa
     CHECK(actionHeld(up, Action::MenuDown));
     up.padConnected = false;
     CHECK_FALSE(actionHeld(up, Action::MenuDown));
+}
+
+TEST_CASE("after a screen change a held fire is swallowed until it is released; the next press fires")
+{
+    using kr::game::swallowFire;
+    using kr::sim::kFireHeld;
+    const InputCmd held{0, 127, kFireHeld, 0}, up{0, 127, 0, 0};
+    bool swallowing = true; // the screen just changed, Space still down from the menu's Start
+    CHECK(swallowFire(held, swallowing) == up);
+    CHECK(swallowing);
+    CHECK(swallowFire(held, swallowing) == up); // held through the transition: still nothing
+    CHECK(swallowFire(up, swallowing) == up);   // released
+    CHECK_FALSE(swallowing);
+    CHECK(swallowFire(held, swallowing) == held); // a fresh press fires
+    CHECK(swallowFire(held, swallowing) == held); // and holds, as before
+}
+
+TEST_CASE("the last device used: a key, a mouse move or click is the keyboard; a pad button or the stick is the pad")
+{
+    using kr::game::Device;
+    using kr::game::deviceUsed;
+    const DeviceState none;
+    CHECK_FALSE(deviceUsed(none, none).has_value());
+    CHECK(deviceUsed(none, holding({Key::Down})) == Device::Keyboard);
+    CHECK_FALSE(deviceUsed(holding({Key::Down}), holding({Key::Down})).has_value()); // held, not pressed
+    DeviceState moved;
+    moved.mouseMoved = true;
+    CHECK(deviceUsed(none, moved) == Device::Keyboard);
+    DeviceState click;
+    click.mouseLeft = true;
+    CHECK(deviceUsed(none, click) == Device::Keyboard);
+    CHECK(deviceUsed(none, padButton(PadButton::FaceDown)) == Device::Gamepad);
+    CHECK_FALSE(deviceUsed(none, padButton(PadButton::FaceDown, false)).has_value());
+    CHECK(deviceUsed(pad(0.0f), pad(0.9f)) == Device::Gamepad);
+    CHECK_FALSE(deviceUsed(pad(0.9f), pad(0.9f)).has_value()); // the stick held over, not moved past the deadzone
+    CHECK_FALSE(deviceUsed(none, pad(0.2f)).has_value());      // a resting stick's drift is not a use
 }
 
 TEST_CASE("the steer's sign through the real simulation: D turns towards the camera's right (-x), A towards its left")

@@ -62,24 +62,28 @@ template <typename Server> void addScriptedKarts(Server& server, int karts, bool
     }
 }
 
-// Seats 1 .. karts - 1: a bot each (M4 D13), made here, on the thread that sets the match up and before the server's
-// first pump or its thread's start (D1). The first bot builds the arena's graph, which every later match reuses (D20).
-template <typename Server>
-void addBots(Server& server, const net::MatchConfig& cfg, int karts, sim::BotLevel level, sim::BotFactory factory)
+// Seat's bot (M4 D13), made on the thread that sets the match up and before the server's first pump or its thread's
+// start (D1). The first bot builds the arena's graph, which every later match reuses (D20).
+[[nodiscard]] sim::SeatDriver makeBot(const LocalMatchConfig& cfg, const net::MatchConfig& server, uint8_t seat)
 {
-    if (!factory) {
-        factory = bots::botFactory();
-    }
-    const auto botMask = static_cast<uint8_t>(((1u << karts) - 1u) & ~1u); // every seat but the player's
-    for (int seat = 1; seat < karts; ++seat) {
-        const auto s = static_cast<uint8_t>(seat);
-        server.setSeatBrain(s, factory({.arena = &cfg.arena,
-                                        .handling = cfg.handling,
-                                        .rules = cfg.rules,
-                                        .matchSeed = cfg.matchSeed,
-                                        .seat = s,
-                                        .botMask = botMask,
-                                        .level = level}));
+    const sim::BotFactory factory = cfg.botFactory ? cfg.botFactory : bots::botFactory();
+    // Every seat but the player's; with botSeat0 the player's too.
+    const auto botMask = static_cast<uint8_t>(((1u << cfg.karts) - 1u) & (cfg.botSeat0 ? ~0u : ~1u));
+    return factory({.arena = &server.arena,
+                    .handling = server.handling,
+                    .rules = server.rules,
+                    .matchSeed = server.matchSeed,
+                    .seat = seat,
+                    .botMask = botMask,
+                    .level = cfg.botLevel});
+}
+
+// Seats 1 .. karts - 1: a bot each.
+template <typename Server> void addBots(Server& server, const LocalMatchConfig& cfg)
+{
+    const net::MatchConfig match = serverConfig(cfg);
+    for (int seat = 1; seat < cfg.karts; ++seat) {
+        server.setSeatBrain(static_cast<uint8_t>(seat), makeBot(cfg, match, static_cast<uint8_t>(seat)));
     }
 }
 
@@ -89,7 +93,7 @@ template <typename Server> void addOpponents(Server& server, const LocalMatchCon
     if (cfg.scriptedKarts || cfg.armedKarts) {
         addScriptedKarts(server, cfg.karts, cfg.armedKarts);
     } else {
-        addBots(server, serverConfig(cfg), cfg.karts, cfg.botLevel, cfg.botFactory);
+        addBots(server, cfg);
     }
 }
 
@@ -106,7 +110,7 @@ LocalMatchConfig matchConfigFrom(const LaunchOptions& o, uint64_t matchNumber)
     cfg.armedKarts = o.armedKarts;
     cfg.scriptedKarts = o.scriptedKarts;
     cfg.botLevel = o.botLevel;
-    cfg.arena = o.arena.value_or(sim::ArenaId::ProvingGrounds);
+    cfg.arena = o.arena.value_or(sim::ArenaId::LavaIsle); // v1.1 P0-4; --arena proving-grounds for the handling field
     return cfg;
 }
 
@@ -151,6 +155,9 @@ LocalMatch::LocalMatch(LocalMatchConfig cfg)
         serverThread_->start();
     }
     clientConfig.rules = cfg_.online != nullptr ? net::onlineRules(cfg_.start) : rulesFor(cfg_); // review I1
+    if (cfg_.botSeat0 && cfg_.online == nullptr && !cfg_.scriptedKarts && !cfg_.armedKarts) {
+        seat0Bot_ = makeBot(cfg_, serverConfig(cfg_), 0);
+    }
     // Built here, on the thread that pumps it (M1's contract notes). In practice it takes seat 0, the lowest free one;
     // online the seat the room reserved. With autodrive its driver is made on the first call, as MatchHarness's
     // scriptedLocalInput does: empty here, so that a copy of the std::function never copies one that has run (a copy
@@ -160,6 +167,9 @@ LocalMatch::LocalMatch(LocalMatchConfig cfg)
         [this, driver = std::optional<sim::ScriptedDriver>{}](const sim::WorldState& w, uint8_t seat,
                                                               sim::Tick tick) mutable {
             assert(core::simFpStateActive()); // pump() holds the simulation's floating-point state
+            if (seat0Bot_) {
+                return seat0Bot_(w, seat, tick);
+            }
             if (!cfg_.autodrive) {
                 return fire_.next(localInput_, std::exchange(firePressLatched_, false)); // once per predicted tick
             }

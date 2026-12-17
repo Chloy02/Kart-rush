@@ -6,6 +6,7 @@
 //   fullscreen = false          true or false
 //   vsync = true
 //   render_scale = 1.00         0.5 to 1.0, snapped to steps of 0.05
+//   reduced_motion = false      true or false (v1.1)
 //   volume_master = 80          0 to 100, and volume_effects, volume_music
 //   name = Player               sanitizeName's
 //   bind_throttle = 87 265      two raylib key codes, 0 for none; and bind_brake, bind_steer_left, bind_steer_right,
@@ -98,6 +99,9 @@ bool apply(Settings& s, std::string_view key, std::string_view value)
     if (key == "render_scale") {
         return parseRenderScale(value, s.renderScale);
     }
+    if (key == "reduced_motion") {
+        return parseBool(value, s.reducedMotion);
+    }
     if (key == "volume_master") {
         return parseVolume(value, s.volumeMaster);
     }
@@ -150,6 +154,7 @@ std::string serializeSettings(const Settings& s)
     text += "fullscreen = " + flag(s.fullscreen);
     text += "vsync = " + flag(s.vsync);
     text += "render_scale = " + std::string(scale) + "\n";
+    text += "reduced_motion = " + flag(s.reducedMotion);
     text += "volume_master = " + std::to_string(s.volumeMaster) + "\n";
     text += "volume_effects = " + std::to_string(s.volumeEffects) + "\n";
     text += "volume_music = " + std::to_string(s.volumeMusic) + "\n";

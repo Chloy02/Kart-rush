@@ -43,6 +43,11 @@ SPDX-License-Identifier: CC0-1.0
     <binary>kartrush-server</binary>
   </provides>
   <releases>
+    <release version="1.1.0" date="2026-12-17">
+      <description>
+        <p>A live title screen with new menus you can drive with Space, Enter or the mouse, a reduced-motion setting, a look and music of its own for each arena, a figure-eight Sky Docks, and a landmark spire on Lava Isle, now the default arena.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-16">
       <description>
         <p>The first stable release: a dedicated server hardened for public play, steadier bots on Sky Docks, and a settings file the game cannot read is never written over.</p>

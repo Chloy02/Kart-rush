@@ -59,7 +59,7 @@
 
 namespace kr::net {
 
-inline constexpr uint16_t kProtocolVersion = 4; // M6 D17: u4 snapshot codes for 8 weapons, and the looks
+inline constexpr uint16_t kProtocolVersion = 5; // v1.1: Sky Docks and Lava Isle changed shape (M6 D17: 4)
 
 // A snapshot's lead when the server has no sample (contract item 9). Samples saturate to [−127, 127], so none is
 // ever mistaken for it.

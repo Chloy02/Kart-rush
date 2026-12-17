@@ -859,14 +859,6 @@ reports: $(grep -c '"bot_seats": 8,' "$case_dir/build/check/soak.log" 2>&1)"
         'soak: the normal bot soak on lava-isle at seed 2 did not use all 8 weapons' \
         'soak: the normal bot soak on lava-isle missed a budget at 3 of 3 seeds' \
         'check-all: FAIL: 1 of 12 steps failed \(soak\)'
-    # R-M6-6: Sky Docks' bot soak is reported, not gated; its misses stay in the step's log.
-    fresh all
-    touch "$case_dir/no-weapons-sky-docks"
-    run "$case_dir" ./scripts/check-all.sh --quick
-    ((status != 0)) || output="$(cat "$case_dir/build/check/soak.log" 2>&1)"
-    verdict "check-all: Sky Docks' bot soak missing at every seed leaves the soak step passing (R-M6-6)" 0 \
-        'soak: the normal bot soak on sky-docks at seed 2 did not use all 8 weapons' \
-        'soak: the normal bot soak on sky-docks passed at 0 of 3 seeds \(reported, not gated: R-M6-6\)'
     acase "an arena's bot soak whose report names another arena fails the soak step at once (review I4)" 1 \
         wrong-arena --quick ' 5  soak +FAIL' 'soak: the normal bot soak on lava-isle at seed 1 reported another arena' \
         '!on lava-isle at seed 2' 'check-all: FAIL: 1 of 12 steps failed \(soak\)'

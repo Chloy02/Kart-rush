@@ -228,7 +228,7 @@ std::string_view launchOptionsHelp()
            "  --bot-skill LEVEL     the opponents' level: easy, normal or hard (default normal)\n"
            "  --match-seconds N     the match's length in seconds, 10 to 600 (default 180)\n"
            "  --practice            start practice at once, without the title\n"
-           "  --arena NAME          practice on proving-grounds, lava-isle or sky-docks (default proving-grounds)\n"
+           "  --arena NAME          practice on proving-grounds, lava-isle or sky-docks (default lava-isle)\n"
            "  --no-audio            play without sound\n"
            "  --no-vsync            do not wait for the display's refresh, and set no frame-rate target\n"
            "  --gl-debug            log the OpenGL driver's debug messages\n"

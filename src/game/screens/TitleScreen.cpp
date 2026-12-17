@@ -1,31 +1,29 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The title and every menu under it (M6 D24): MenuFlow's pages (practice setup, settings, garage, credits) drawn over
-// a turntable, your kart turning at Proving Grounds' first spawn in its look, or in the garage's choice while on that
-// page. The screen acts on the flow's intents: practice and the online screens replace it, settings are applied, an
-// equipped look goes into the profile, and Quit quits. Settings and look are saved once their page is left, and when
-// the title goes (review M3: a save is 3 fsyncs, too many for every arrow press). The menu music plays, and the UI
-// sounds.
+// The title and every menu under it (M6 D24, v1.1): MenuFlow's pages drawn as a left column over a live scene
+// (AttractScene: a bots' match on another arena, your kart on a turntable right of the column, in its look, or in the
+// garage's choice while on that page), the PLAY page's arena cards showing ArenaPreviews' pictures. The keys, the pad
+// and the mouse drive the pages; the prompts follow the device used last. The screen acts on the flow's intents:
+// practice and the online screens replace it, settings are applied, an equipped look goes into the profile, and Quit
+// quits. Settings and look are saved once their page is left, and when the title goes (review M3: a save is 3 fsyncs,
+// too many for every arrow press). The menu music plays, and the UI sounds on every move and press.
 #include "game/app/App.hpp"
-#include "game/app/ChaseCamera.hpp"
 #include "game/app/Input.hpp"
 #include "game/app/LaunchOptions.hpp"
 #include "game/app/Screen.hpp"
 #include "game/audio/Sfx.hpp"
-#include "game/render/ArenaMesh.hpp"
-#include "game/render/KartMesh.hpp"
-#include "game/render/RenderList.hpp"
-#include "game/render/Renderer.hpp"
+#include "game/save/Progression.hpp"
+#include "game/screens/AttractScene.hpp"
 #include "game/screens/Screens.hpp"
 #include "game/ui/Menu.hpp"
 #include "game/ui/MenuFlow.hpp"
-#include "sim/kart/HandlingDef.hpp"
-#include "sim/kart/KartState.hpp"
-#include "sim/world/ProvingGrounds.hpp"
+#include "sim/world/Arenas.hpp"
 
 #include <array>
-#include <cmath>
+#include <chrono>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <raylib.h>
@@ -45,6 +43,8 @@ const char* pageName(MenuPage p)
         return "title";
     case MenuPage::Practice:
         return "practice";
+    case MenuPage::Online:
+        return "online";
     case MenuPage::Settings:
         return "settings";
     case MenuPage::Video:
@@ -80,15 +80,30 @@ MenuNav navFrom(const Input& in)
     return MenuNav::None;
 }
 
+// The scene's seed: fixed under --fixed-step, so that test runs and their screenshots repeat; else a new arena each
+// launch.
+uint64_t sceneSeed(const App& app)
+{
+    return app.options().fixedStep ? 1u
+                                   : static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+}
+
+// The arena cards' pictures, drawn on the first title's first frame and kept for the process's life, so that a title
+// after a match does not draw them again. Never freed: the GL context's end frees their textures, as the menu font's.
+// shortcut: one window per process, as App has; a second window would need them drawn again.
+const ArenaPreviews& arenaPreviews(App& app)
+{
+    static const ArenaPreviews* const previews = new ArenaPreviews(app);
+    return *previews;
+}
+
 class TitleScreen final : public Screen {
   public:
-    explicit TitleScreen(App& app)
-        : app_(app), flow_(app.settings(), app.profile()), spot_(sim::provingGrounds().spawns[0])
+    explicit TitleScreen(App& app) : app_(app), flow_(app.settings(), app.profile()), scene_(app, sceneSeed(app))
     {
         if (SfxBank* const sfx = app_.sfx(); sfx != nullptr) {
             sfx->setMusic(MusicTrack::Menu);
         }
-        showKart(flow_.look());
     }
     ~TitleScreen() override { saveLeft(true); } // leaving for a match, quitting, or the window closed
     TitleScreen(const TitleScreen&) = delete;
@@ -103,39 +118,42 @@ class TitleScreen final : public Screen {
         }
         const Input& in = app_.input();
         const bool capturing = flow_.capturing();
-        const MenuStep step = flow_.update(navFrom(in), capturing ? in.keyPressed() : KeyCode{0},
-                                           capturing ? std::string_view(in.typed()) : std::string_view{});
-        if (SfxBank* const sfx = app_.sfx(); sfx != nullptr && step.sound) {
-            sfx->play(*step.sound, 0.5f, 1.0f);
+        run(flow_.update(navFrom(in), capturing ? in.keyPressed() : KeyCode{0},
+                         capturing ? std::string_view(in.typed()) : std::string_view{}));
+        if (left_) {
+            return;
         }
-        std::visit([this](const auto& intent) { act(intent); }, step.intent);
+        const DeviceState& d = in.state();
+        run(flow_.pointer(layoutOf(flow_.menu()), {d.mouseX, d.mouseY, d.mouseMoved, d.mouseLeft}));
         if (left_) {
             return;
         }
         saveLeft(false);
-        const KartLook look = flow_.page() == MenuPage::Garage ? flow_.garageLook() : flow_.look();
-        if (look != shown_) {
-            showKart(look);
+        if (flow_.page() != page_) {
+            changePage(motion_, flow_.menu(page_), layoutOf(flow_.menu(page_)));
+            page_ = flow_.page();
         }
-        yawRad_ = std::fmod(yawRad_ + 0.6f * dtSeconds, 6.2831853f);
+        stepMotion(motion_, flow_.menu(), dtSeconds);
+        scene_.showLook(flow_.page() == MenuPage::Garage ? flow_.garageLook() : flow_.look());
+        scene_.update(dtSeconds);
     }
 
     void draw() override
     {
-        const int w = GetRenderWidth(), h = GetRenderHeight();
         if (left_) {
             // The next screen has initialised the renderer with its own arena: not drawn from here.
             ClearBackground(Color{18, 16, 30, 255});
         } else {
-            const bool hidden = IsWindowMinimized(); // as PracticeScreen: the renderer skips 0 x 0
-            const float aspect = h > 0 ? static_cast<float>(w) / static_cast<float>(h) : 16.0f / 9.0f;
-            const sim::HandlingDef handling{};
-            const core::Vec3 kart{spot_.ground.x, spot_.ground.y + sim::rideHeight(handling), spot_.ground.z};
-            RenderList list;
-            list.karts.push_back(KartDraw{{kart, sim::yawRotation(spot_.yawRad + yawRad_)}, 0});
-            app_.renderer().drawWorld(list, turntableView(kart, aspect), hidden ? 0 : w, hidden ? 0 : h);
+            // Here, not in the constructor, which a match's last update calls while the renderer is still its: drawing
+            // the previews initialises it with each arena in turn. Before the scene's draw, which initialises it again.
+            previews_ = &arenaPreviews(app_);
+            scene_.draw();
         }
-        drawMenu(flow_.menu(), GetScreenWidth(), GetScreenHeight());
+        drawMenu(flow_.menu(), layoutOf(flow_.menu()), motion_, chrome(),
+                 [this](int card, UiRect where, uint8_t alpha) {
+                     return previews_ != nullptr &&
+                            previews_->draw(static_cast<sim::ArenaId>(card), where, static_cast<float>(alpha) / 255.0f);
+                 });
     }
 
     // page: the menu page shown; capturing: a key or the name is being captured.
@@ -146,31 +164,43 @@ class TitleScreen final : public Screen {
     }
 
   private:
-    // In front of the spawn, looking back at the kart; the target is to its right, so that the kart stands left of
-    // the centred menu panel, at about -0.74 of the screen's half width whatever the aspect.
-    [[nodiscard]] CameraView turntableView(core::Vec3 kart, float aspect) const
+    [[nodiscard]] static MenuLayout layoutOf(const Menu& m)
     {
-        constexpr float kDistance = 7.0f, kFovy = 55.0f, kHalfFovyTan = 0.5206f; // tan(27.5 degrees)
-        const float s = std::sin(spot_.yawRad), c = std::cos(spot_.yawRad);
-        const core::Vec3 forward{s, 0.0f, c}, right{c, 0.0f, -s}; // the camera's right, looking back along -forward
-        const float offset = kDistance * 0.74f * kHalfFovyTan * aspect;
-        CameraView view;
-        view.eye = kart + forward * kDistance + core::Vec3{0.0f, 1.6f, 0.0f};
-        view.target = kart + right * offset + core::Vec3{0.0f, 0.3f, 0.0f};
-        view.fovyDegrees = kFovy;
-        return view;
+        const int w = GetScreenWidth(), h = GetScreenHeight();
+        return layoutMenu(m, w, h, menuScale(w, h));
     }
 
-    // The renderer with Proving Grounds and one kart, seat 0's, in `look` (D23: a new look is a new mesh).
-    void showKart(KartLook look)
+    // The profile chip (the level's XP from Progression's rule: level L at 50 L (L - 1)), the prompts' device and mode.
+    [[nodiscard]] MenuChrome chrome() const
     {
-        shown_ = look;
-        const std::array<MeshData, 1> karts{buildKartMesh(sim::HandlingDef{}, 0, look)};
-        std::string error;
-        if (!app_.renderer().init(renderSettingsFrom(app_.options()), buildArenaVisual(sim::provingGrounds()), karts,
-                                  error)) {
-            app_.fail("the renderer could not start: " + error); // logs it; run() shows it and exits 4
+        MenuChrome c;
+        c.player = flow_.settings().name;
+        const uint32_t xp = app_.profile().xp;
+        c.level = levelForXp(xp);
+        const auto start = [](int level) {
+            return 50u * static_cast<uint32_t>(level) * static_cast<uint32_t>(level - 1);
+        };
+        if (c.level == levelForXp(std::numeric_limits<uint32_t>::max())) {
+            c.xp = 1.0f;
+            c.xpText = "Top level";
+        } else {
+            const uint32_t into = xp - start(c.level), span = start(c.level + 1) - start(c.level);
+            c.xp = static_cast<float>(into) / static_cast<float>(span);
+            c.xpText = std::to_string(into) + " / " + std::to_string(span) + " XP";
         }
+        c.gamepad = app_.input().lastDevice() == Device::Gamepad;
+        c.typing = flow_.typing();
+        c.binding = flow_.capturing() && !flow_.typing();
+        c.reducedMotion = flow_.settings().reducedMotion;
+        return c;
+    }
+
+    void run(const MenuStep& step)
+    {
+        if (SfxBank* const sfx = app_.sfx(); sfx != nullptr && step.sound) {
+            sfx->play(*step.sound, 0.5f, 1.0f);
+        }
+        std::visit([this](const auto& intent) { act(intent); }, step.intent);
     }
 
     void act(std::monostate /*nothing*/) {}
@@ -182,9 +212,9 @@ class TitleScreen final : public Screen {
         leave(makeOnlineScreen(app_, OnlineChoice{true, {}, app_.options().name, flow_.look()}));
     }
 
-    void act(OpenJoin /*join*/) // the LAN's rooms
+    void act(const OpenJoin& join) // an address, or with none the LAN's rooms
     {
-        leave(makeOnlineScreen(app_, OnlineChoice{false, {}, app_.options().name, flow_.look()}));
+        leave(makeOnlineScreen(app_, OnlineChoice{false, join.address, app_.options().name, flow_.look()}));
     }
 
     void act(const ApplySettings& apply)
@@ -223,9 +253,10 @@ class TitleScreen final : public Screen {
 
     App& app_;
     MenuFlow flow_;
-    sim::SpawnPoint spot_;
-    KartLook shown_{};
-    float yawRad_ = 0.0f;
+    AttractScene scene_;
+    const ArenaPreviews* previews_ = nullptr; // arenaPreviews(), once this screen has drawn
+    MenuMotion motion_;
+    MenuPage page_ = MenuPage::Title; // the page motion_ is showing
     bool left_ = false;
     std::optional<MenuPage> settingsPage_, lookPage_; // where unsaved settings or an unsaved look were edited
 };

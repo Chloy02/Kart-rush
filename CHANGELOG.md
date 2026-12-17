@@ -10,6 +10,51 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-17
+
+v1.1, menus and arenas: a live title and new menus that answer Space and the mouse, then the arena research's changes: a look and music for each arena, Sky Docks as a figure-eight and a spire on Lava Isle.
+
+### Added
+
+- **A live title.** Behind the menu, a practice match that nobody plays: 8 bots fight on an arena other than Proving Grounds, a new one each launch, under a camera that circles the action once every 40 s. Your kart, in its garage look, turns on a gold-rimmed pedestal to the right of the menu. The match starts again on the next arena 30 s before its end, behind a 0.3 s fade, so it never reaches the results. It plays no sound but the menu's music, awards no XP, saves nothing and reads none of your input.
+- **New menus over it:**
+  - **The title:** PLAY (the biggest, in the accent colour, and focused), ONLINE, GARAGE, SETTINGS, CREDITS and QUIT, in a column of rounded glass panels on the left, over a darkened side and a vignette, so the text keeps its contrast over the scene. A profile chip at the top left shows your name, your level and your XP towards the next one.
+  - **PLAY:** the arenas as cards, each with a picture of the arena, then the opponents, their level, the length and START. START has the focus, so Select twice from the title starts a match with the defaults.
+  - **ONLINE:** Host, Join (type an address and press Enter) and the LAN list.
+  - **Motion:** a page slides and fades in over 250 ms, its items staggered, and the old one out over 180 ms; the focus eases over about 100 ms. The focused item is filled with the accent, outlined, larger and bolder, so the focus is never shown by colour alone. No animation holds input back.
+  - **The prompt bar** at the bottom left shows the keys, or the pad's buttons when the pad was used last.
+  - Text is at least 26 px at 1080p, and every size scales with the window.
+- **The mouse in the menus:** hovering an item focuses it, but only when the mouse moves, so a resting cursor never fights the keys. A click acts on release, over the item it went down on: a card picks its arena, the left or right half of a choice steps it back or on, and anywhere else selects. Right-click goes back.
+- **More keys in the menus:** Space and keypad Enter select, as Enter and the pad's A do; Backspace goes back, as Esc and the pad's B do; W, A, S and D move, as the arrows, the d-pad and the stick do. Lists wrap round.
+- **Reduced motion** (Settings > Video): no slides, no camera orbit and no turning kart, only fades and cuts. It is saved as `reduced_motion` in `settings.cfg`.
+- **A look for each arena:** its own palette. Lava and every edge that kills, and nothing else, wear one reserved hazard stripe; outside Proving Grounds, no rail or ramp is red, orange or yellow. Lava Isle has a basalt floor and a hazard band round its pit.
+- **Music:** Lava Isle's own track (E minor, 152 bpm), and a final-minute track (C minor, 168 bpm) that takes over on every arena when 60 s are left. All five tracks are composed in code and rendered at start-up.
+- **Lava Isle's spire:** a 4 m square basalt spire from the pit's floor to 8 m up, the arena's landmark. It blocks the straight line across the pit from spawn to spawn, so fights curve round the lava. It stands in the lava, out of every kart's reach, and the bots' routes do not change.
+- **Sky Docks as a figure-eight:**
+  - two railed L-shaped wharves, 12 m wide, join the north dock to the east one and the south dock to the west one, so every dock has a second way out by road;
+  - the jump pads are re-aimed across the loops: from the north dock to the west one, and from the south dock to the east one;
+  - the hub's centre block is now a drivable mound, 12 m square and 1 m high;
+  - the cargo blocks are gone, and their crates and barrels with them;
+  - every spawn is at least 6.2 m from an open edge and 12 m from a pad's landing or a teleporter's exit, and 4 of the 8 are on the wharves, facing along them; a teleporter now sets you down 14 m short of its gate;
+  - 16 loot crystals instead of 12: 4 on the hub round the mound, a safe one and a risky one at the open tip on each dock, and 2 on each wharf.
+- **Gates:** Sky Docks' bot soak is gated again (ruling R-M6-6 is lifted): at seeds 1–3 its longest stuck runs are 4.52/4.48/4.08 s, with no environment deaths. Over 10 seeds it passes at 6 of 10 (4 before), with no environment death on any. Lava Isle with its spire passes at 9 of 10 seeds, and at seeds 1–3 (stuck 3.9–4.1 s). The off-screen practice runs name `--arena proving-grounds`, now that the default has moved, so every golden holds.
+
+### Changed
+
+- **Protocol 5:** Sky Docks' and Lava Isle's geometry changed, and every client predicts on the server's simulation, so 1.1 and 1.0 don't play together. A 1.0 game is refused with a version mismatch, and a 1.0 server is not listed on the LAN.
+- **Lava Isle is the default practice arena,** on the PLAY page and for `--practice` (`--arena` defaults to `lava-isle`). Proving Grounds stays selectable as the handling field and is unchanged: its look, its goldens and its soaks are byte-identical.
+- **The title's items:** Practice is now PLAY, and Host and Join are under ONLINE.
+- **The Space or pad A press that starts a match** does not fire in it: fire waits until the button is let go and pressed again.
+- **In a text field,** Space types a space in your name (the address takes none), and Backspace deletes instead of going back.
+- **Sky Docks' navigation digest** is re-pinned for its new layout; Lava Isle's is unchanged by the spire.
+
+### Known issues
+
+- **On Sky Docks, bots sometimes hesitate at the wharves' corners,** where the two ways round are about as long, so its soak passes at 6 of 10 seeds against the 9 of 10 aimed for. Its gate seeds pass, and no bot drove off an edge in any seed. Steadier route choice at those corners is v1.2 work.
+- **Lava Isle's outer road has no loot crystals yet.** Four were planned at its corners, but they took its soak from 9 to 7 of 10 seeds: bots that took one turned round on the 8 m road, narrower than a kart's 13.2 m U-turn. They wait for bots that turn well in corridors (v1.2).
+- The camera still does not collide with the arena, so it can sit inside Proving Grounds' bridge deck when you drive under it.
+- Planned for v1.2: a hazard-free multi-level arena.
+
 ## [1.0.0] - 2026-12-16
 
 Milestone M7, release: v1.0, the first stable release. No new features: hardening for public servers, the release's evidence and the packages.

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The music (M6 D19): a small sequencer and three tracks composed for Kart Rush, here, in code. Every note, chord and
+// The music (M6 D19): a small sequencer and the tracks composed for Kart Rush, here, in code. Every note, chord and
 // drum pattern below is original to this project (ADR-007); nothing is transcribed from or styled on another work.
 //
 // How a track is written: each part (lead, arpeggio, pad, bass, drums) has patterns, written as text one step per
@@ -17,6 +17,7 @@
 #include "game/audio/Music.hpp"
 
 #include "core/Rng.hpp"
+#include "sim/world/Arenas.hpp"
 
 #include <algorithm>
 #include <array>
@@ -526,9 +527,9 @@ Score menuScore()
              .form = "CAADAAAB ..CDAAAB"}}};
 }
 
-// Arena 1 (Proving Grounds and Lava Isle): D minor with a bright A major for its dominant, 144 bpm, 24 bars, A A' B.
-// A: a saw-lead riff over Dm-Bb-C-A. A': the riff again, an arpeggio joining, and a higher ending. B: Gm-Bb-F-C with
-// long notes over a four-on-the-floor beat, climbing to a high D before A major turns the loop round.
+// Arena 1 (Proving Grounds; Lava Isle's too before v1.1): D minor with a bright A major for its dominant, 144 bpm, 24
+// bars, A A' B. A: a saw-lead riff over Dm-Bb-C-A. A': the riff again, an arpeggio joining, and a higher ending. B:
+// Gm-Bb-F-C with long notes over a four-on-the-floor beat, climbing to a high D before A major turns the loop round.
 Score arena1Score()
 {
     return {
@@ -651,6 +652,134 @@ Score arena2Score()
               .form = "CAAAAAAB EDDDDDDB CAAAAAAB"}}};
 }
 
+// Arena 3 (Lava Isle, v1.1 P0-2): E minor, darkened by a Phrygian F and turned round by B major, 152 bpm, 24 bars,
+// A B A'. A: a clipped saw riff over Em-F-Em, then a climb over C-D to B. B: Am-C-G-D and Am-C-Bsus4-B in long notes,
+// up to a high D#. A': the riff, and a higher climb that falls back to B for the loop. A syncopated bass, an arpeggio
+// from B on, and a beat whose kick pushes ahead of the snare.
+Score arena3Score()
+{
+    return {
+        .bpm = 152,
+        .bars = 24,
+        .echoFeedback = 0.3f,
+        .echoLevel = 0.3f,
+        .parts = {{.patch = kSawLead,
+                   .gain = 0.3f,
+                   .pan = 0.5f,
+                   .echo = 0.25f,
+                   .steps = 16,
+                   .patterns = {"E5 - . E5 . G5 - . F#5 - E5 - B4 - . . | E5 - . E5 . G5 - . A5 - G5 - F#5 - E5 - | "
+                                "F5 - . F5 . A5 - . G5 - F5 - E5 - . . | E5 - - - - - - - . . B4 - D5 - E5 -",
+                                "G5 - - E5 - - C5 - E5 - G5 - C6 - B5 - | A5 - - F#5 - - D5 - F#5 - A5 - D6 - C6 - | "
+                                "B5 - - - D#5 - - - F#5 - - - B5 - - - | A5 - G5 - F#5 - D#5 - B4 - - - . . . .",
+                                "C6 - - - - - - - B5 - - - A5 - - - | G5 - - - - - - - E5 - - - G5 - - - | "
+                                "B5 - - - - - - - D6 - - - B5 - - - | A5 - - - - - - - F#5 - - - D5 - - -",
+                                "C6 - - - - - - - E6 - - - C6 - - - | G5 - - - - - - - E5 - - - G5 - - - | "
+                                "E5 - - - - - - - F#5 - - - A5 - - - | B5 - - - - - - - D#6 - - - - - . .",
+                                "G5 - - E5 - - C5 - E5 - G5 - C6 - E6 - | D6 - - A5 - - F#5 - A5 - D6 - F#6 - E6 - | "
+                                "D#6 - - - B5 - - - F#5 - - - D#5 - - - | F#5 - - - - - - - D#5 - - - B4 - - -"},
+                   .form = "ABCDAE"},
+                  {.patch = kPluck,
+                   .gain = 0.17f,
+                   .pan = 0.62f,
+                   .echo = 0.2f,
+                   .steps = 16,
+                   .patterns = {"E3 B3 E4 G4 B4 G4 E4 B3 E3 B3 E4 G4 B4 G4 E4 B3",
+                                "F3 C4 F4 A4 C5 A4 F4 C4 F3 C4 F4 A4 C5 A4 F4 C4",
+                                "C3 G3 C4 E4 G4 E4 C4 G3 C3 G3 C4 E4 G4 E4 C4 G3",
+                                "D3 A3 D4 F#4 A4 F#4 D4 A3 D3 A3 D4 F#4 A4 F#4 D4 A3",
+                                "B2 F#3 B3 D#4 F#4 D#4 B3 F#3 B2 F#3 B3 D#4 F#4 D#4 B3 F#3",
+                                "A2 E3 A3 C4 E4 C4 A3 E3 A2 E3 A3 C4 E4 C4 A3 E3",
+                                "G2 D3 G3 B3 D4 B3 G3 D3 G2 D3 G3 B3 D4 B3 G3 D3"},
+                   .form = "........ FCGDFCEE AABACDEE"},
+                  {.patch = kPad,
+                   .gain = 0.12f,
+                   .pan = 0.5f,
+                   .echo = 0.1f,
+                   .steps = 2,
+                   .patterns = {"Em - Em - F - Em - C - D - B - B -", "Am - C - G - D - Am - C - Bs4 - B -"},
+                   .form = "ABA"},
+                  {.patch = kBass,
+                   .gain = 0.55f,
+                   .pan = 0.5f,
+                   .echo = 0.0f,
+                   .steps = 8,
+                   .patterns = {"E2 - E3 E2 - E2 D3 E2", "F2 - F3 F2 - F2 E3 F2", "C2 - C3 C2 - C2 G2 C2",
+                                "D2 - D3 D2 - D2 A2 D2", "B1 - B2 B1 - B1 F#2 B1", "B1 - B2 B1 D#2 - F#2 A2",
+                                "A1 - A2 A1 - A1 E2 A1", "G1 - G2 G1 - G1 D2 G1"},
+                   .form = "AABACDEF GCHDGCEF AABACDEF"},
+                  {.patch = kDrumKit,
+                   .gain = 0.7f,
+                   .pan = 0.5f,
+                   .echo = 0.0f,
+                   .steps = 16,
+                   .patterns = {"kh . h k sh . h . kh . h k sh . h h", "kh . h k sh . h . s . s s ks s s s",
+                                "ckh . h k sh . h . kh . h k sh . h h", "k . o . ks . o . k k o . ks . o o",
+                                "ck . o . ks . o . k k o . ks . o o"},
+                   .form = "CAAAAAAB EDDDDDDB CAAAAAAB"}}};
+}
+
+// The final minute (v1.1 P0-3), on every arena: C minor, 168 bpm, faster than any arena's, 16 bars, A B. A: a
+// repeated-note saw lead over Cm-Ab-Bb and Cm-Ab-G, sixteenth arpeggios and an octave bass under it, four on the floor
+// with sixteenth hats. B: Fm-Ab-Bb-Cm in long notes, then a run up through Fm, Ab and G that hands back to C.
+Score finalMinuteScore()
+{
+    return {
+        .bpm = 168,
+        .bars = 16,
+        .echoFeedback = 0.25f,
+        .echoLevel = 0.25f,
+        .parts = {
+            {.patch = kSawLead,
+             .gain = 0.28f,
+             .pan = 0.5f,
+             .echo = 0.2f,
+             .steps = 16,
+             .patterns = {"C5 . C5 . Eb5 . C5 . G5 - - - F5 - Eb5 - | D5 . D5 . Eb5 . F5 . G5 - - - . . . . | "
+                          "Ab5 . Ab5 . G5 . F5 . Eb5 - - - C5 - Eb5 - | F5 . F5 . G5 . F5 . D5 - - - Bb4 - - -",
+                          "C5 . C5 . Eb5 . C5 . G5 - - - Bb5 - G5 - | C6 - - - Bb5 - G5 - Eb5 - - - . . . . | "
+                          "Ab5 . Ab5 . C6 . Ab5 . Eb5 - - - F5 - G5 - | B5 - - - - - - - D6 - - - B5 - G5 -",
+                          "F5 - - - Ab5 - - - C6 - - - Ab5 - - - | Eb5 - - - Ab5 - - - C6 - - - Eb6 - - - | "
+                          "D6 - - - Bb5 - - - F5 - - - D6 - - - | C6 - - - G5 - - - Eb5 - - - G5 - - -",
+                          "F5 - Ab5 - C6 - F6 - Eb6 - C6 - Ab5 - F5 - | Ab5 - C6 - Eb6 - C6 - Ab5 - Eb5 - C5 - Eb5 - | "
+                          "G5 - B5 - D6 - F6 - D6 - B5 - G5 - D5 - | B4 - - - D5 - - - F5 - - - G5 - - -"},
+             .form = "ABCD"},
+            {.patch = kPluck,
+             .gain = 0.16f,
+             .pan = 0.38f,
+             .echo = 0.2f,
+             .steps = 16,
+             .patterns = {"C4 Eb4 G4 C5 G4 Eb4 C4 Eb4 G4 C5 G4 Eb4 C4 Eb4 G4 Eb4",
+                          "C4 Eb4 Ab4 C5 Ab4 Eb4 C4 Eb4 Ab4 C5 Ab4 Eb4 C4 Eb4 Ab4 Eb4",
+                          "D4 F4 Bb4 D5 Bb4 F4 D4 F4 Bb4 D5 Bb4 F4 D4 F4 Bb4 F4",
+                          "D4 G4 B4 D5 B4 G4 D4 G4 B4 D5 B4 G4 D4 G4 B4 G4",
+                          "C4 F4 Ab4 C5 Ab4 F4 C4 F4 Ab4 C5 Ab4 F4 C4 F4 Ab4 F4"},
+             .form = "AABCAABD EBCAEBDD"},
+            {.patch = kPad,
+             .gain = 0.12f,
+             .pan = 0.5f,
+             .echo = 0.0f,
+             .steps = 2,
+             .patterns = {"Cm - Cm - Ab - Bb - Cm - Cm - Ab - G -", "Fm - Ab - Bb - Cm - Fm - Ab - G - G -"},
+             .form = "AB"},
+            {.patch = kBass,
+             .gain = 0.55f,
+             .pan = 0.5f,
+             .echo = 0.0f,
+             .steps = 8,
+             .patterns = {"C2 C3 C2 C3 C2 C3 Bb2 G2", "Ab1 Ab2 Ab1 Ab2 Ab1 Ab2 Eb2 Ab1",
+                          "Bb1 Bb2 Bb1 Bb2 Bb1 Bb2 F2 Bb1", "G1 G2 G1 G2 G1 G2 B1 D2", "F1 F2 F1 F2 F1 F2 C2 F1"},
+             .form = "AABCAABD EBCAEBDD"},
+            {.patch = kDrumKit,
+             .gain = 0.7f,
+             .pan = 0.5f,
+             .echo = 0.0f,
+             .steps = 16,
+             .patterns = {"kh h h h ksh h h h kh h h h ksh h h h", "kh h h h ksh h h h s s s s ks s s s",
+                          "ckh h h h ksh h h h kh h h h ksh h h h", "kh h o h ksh h o h kh h o h ksh h o h"},
+             .form = "CAAAAAAB CDDDDDDB"}}};
+}
+
 } // namespace
 
 MusicBuffer composeTrack(MusicTrack t, int sampleRate)
@@ -665,10 +794,22 @@ MusicBuffer composeTrack(MusicTrack t, int sampleRate)
         return render(arena1Score(), sampleRate);
     case MusicTrack::Arena2:
         return render(arena2Score(), sampleRate);
+    case MusicTrack::Arena3:
+        return render(arena3Score(), sampleRate);
+    case MusicTrack::FinalMinute:
+        return render(finalMinuteScore(), sampleRate);
     case MusicTrack::Count:
         break;
     }
     return {};
+}
+
+MusicTrack arenaTrack(sim::ArenaId arena)
+{
+    if (arena == sim::ArenaId::SkyDocks) {
+        return MusicTrack::Arena2;
+    }
+    return arena == sim::ArenaId::LavaIsle ? MusicTrack::Arena3 : MusicTrack::Arena1;
 }
 
 } // namespace kr::game

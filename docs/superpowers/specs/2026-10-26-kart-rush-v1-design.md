@@ -75,11 +75,11 @@ Deferred to v1.1: nuke, sticky timed bomb, decoy box, bullet bursts.
 
 | Arena | Purpose and layout |
 |---|---|
-| **Proving Grounds** | Practice and test arena: S1's ramps, ledge, bridge and walls, dressed up. Used by tests and the handling tool. |
-| **Lava Isle** | Small symmetric island; central lava pit; ramps up to raised corners; for 4–8 players |
-| **Sky Docks** | Floating platforms with void edges, **jump pads** and one **teleporter pair**; for 4–8 players |
+| **Proving Grounds** | Practice and test arena: S1's ramps, ledge, bridge and walls, dressed up. Used by tests and the handling tool. Since v1.1 the handling field, kept byte-identical (D7), no longer the default |
+| **Lava Isle** | Small symmetric island; central lava pit; ramps up to raised corners; for 4–8 players. **v1.1:** the default practice arena, with a basalt floor, a hazard band round the pit, a 4 × 4 m basalt spire in the pit and its own music |
+| **Sky Docks** | Floating platforms with void edges, **jump pads** and one **teleporter pair**; for 4–8 players. **v1.1:** a figure-eight: two railed 12 m wharves join the north and east docks and the south and west ones, the pads cross the loops (north → west, south → east), a drivable 12 × 12 × 1 m mound replaces the hub's block, no cargo blocks, spawns ≥ 6.2 m from open edges, 16 boxes |
 
-Deferred to v1.1: a multi-level fort with a moat.
+v1.1 gives each arena its own palette, with one reserved hazard stripe for lava and lethal edges only. Deferred to v1.2: a hazard-free multi-level arena (v1.1's attempt, Lock Yard, was cut: its bots got stuck on every seed).
 
 ### Karts and controls
 
@@ -87,6 +87,7 @@ Deferred to v1.1: a multi-level fort with a moat.
 - **Keyboard:** W/↑ throttle, S/↓ brake then reverse, A/D or ←/→ steer, **Space** fire (hold to charge), Esc pause.
 - **Gamepad:** left stick steers, RT throttle, LT brake/reverse, A or RB fire, Start pause.
 - **Also (M2):** F11 or Alt + Enter toggles fullscreen, F12 takes a screenshot, and Q quits from the pause overlay. Fire is mapped since M3, and on the results screen Enter plays again and Q quits.
+- **Menus (v1.1):** Enter, keypad Enter, Space, a left click (on release) or A select; Esc, Backspace, a right-click or B go back; the arrows, W A S D, the d-pad or the stick move; the mouse focuses an item only when it moves; lists wrap. The press that starts a match never fires in it, and a text field types Space. A reduced-motion setting stops the slides and the title's camera.
 - **Camera:** low chase camera that doesn't swing round in reverse; on death it follows your killer.
 
 ### HUD and screens
@@ -102,7 +103,7 @@ Deferred to v1.1: a multi-level fort with a moat.
 | Over karts | Name tags and health bars |
 | Messages | Kill feed, streak banners |
 
-**Screens:** title · practice vs bots · host · join (LAN list + by address) · lobby · match · results · garage (cosmetics) · settings (video: fullscreen, render scale, vsync; audio; controls, with keyboard rebinding since M6; online name) · credits.
+**Screens:** title (since v1.1 over a live bot match: PLAY, ONLINE, GARAGE, SETTINGS, CREDITS, QUIT) · practice vs bots (PLAY's arena cards) · host · join (LAN list + by address) · lobby · match · results · garage (cosmetics) · settings (video: fullscreen, render scale, vsync; audio; controls, with keyboard rebinding since M6; online name) · credits.
 
 **Practice runs through the same path as online play:** a local `MatchServer` thread and a predicted client over the loopback transport.
 
@@ -124,7 +125,7 @@ Deferred to v1.1: a multi-level fort with a moat.
 | Networking | NAT traversal, IPv6 |
 | Content and tools | Mods, level editor, replay viewer (input logs exist for tests only) |
 | Localisation | English only |
-| Controls | Gamepad remapping comes in v1.1; v1 shows the pad's bindings. **Keyboard remapping ships in v1** (M6, D26: the owner's M6 brief asked for it) |
+| Controls | Gamepad remapping comes later (not in v1.1); v1 shows the pad's bindings. **Keyboard remapping ships in v1** (M6, D26: the owner's M6 brief asked for it) |
 
 ## 4. Capability map and build order (netcode-first)
 
@@ -157,6 +158,7 @@ Deferred to v1.1: a multi-level fort with a moat.
 | **M5 Online** (built 2026-12-15) | ENet transport, lobby, LAN discovery, `kartrush-server`, netem gate | **Linux host + Wine client + dedicated server play together** (`test-online.sh`, and the owner's exit check: replaced by one combined hands-on check after M6, by the owner's decision (2026-12-16)); netem budgets pass (`net/NetemGateRealtimeTest`: on 2026-12-16 at load 1.7–3.2: case 150 down 119.8 / up 34.1 kbps, 0 visible jumps, 16 server wrecks shown 128 times on 8 clients with 0 false, show delay p95 13 ticks, delivery 0.970, replay p95 14; case 250 down 123.5 / up 35.2 kbps, 0 false wrecks, 0 resyncs, replay p95 19 (reported); test-online.sh: Linux, Wine and host digests all equal, 0 resyncs, room owner-thread violations 0) |
 | **M6 Content and polish** (built 2026-12-16) | Boomer, Frost Blaster, Overdrive, Sentry; Lava Isle, Sky Docks; full audio and music; menus, garage, progression and save; settings, with keyboard rebinding (D26); protocol 4 | **All v1 content playable** (`check-all.sh`'s soaks on all 3 arenas with all 8 weapons used, and a smoke on each arena: check-all.sh --quick on 2026-12-16 (the local Linux and Wine container steps are left to GitHub CI): 11 of 12 steps pass, among them the dev and ASan/UBSan suites, warnings as errors, the off-screen runs with every golden and the menu, save and arena smokes; the soak step's only miss is Sky Docks' bot soak, reported, not gated (R-M6-6); the bot soaks on the new arenas: Lava Isle passes at 3 of 3 seeds (stuck 3.98/4.47/4.02 s, no environment deaths); Sky Docks is reported, not gated (ruling R-M6-6): stuck 5.50/4.32/4.33 s and no environment deaths, but loiter 16.45/24.25/13.70 s against 15, from a navmesh node that flickers at the bridge mouths, M7's first item); save tests (a missing, corrupt, truncated, old and newer profile, and the off-screen save pair). The owner's exit check: one combined hands-on check after M6, before any release, by the owner's decision (2026-12-16): optional, at the owner's convenience, and not yet done |
 | **M7 Release** (built 2026-12-16) | Packages, licence manifest, every gate, real-GPU render benchmark, manual real-Windows check, release notes; the hardening from the M5 and M6 reviews; rails on Sky Docks' docks beside the bridges and the bots' slide | §9 passes, giving **v1.0** (version 1.0.0): check-all.sh --quick on 2026-12-16: all 12 steps pass (the dev and ASan/UBSan suites, warnings as errors, the soaks on all 3 arenas with Sky Docks' reported under R-M6-6, the off-screen runs and goldens, the maths, boundary, start-up-order and shader checks); the packages build and install on 9 of 9 images (test-packages.sh); GitHub CI builds Linux and Windows on every push; the sim bench on a quiet core: step p95 61.7 µs on the busiest typical row (≤ 100) and 78.0 µs at the entity cap (≤ 150); the worst client correction 1.83 ms (≤ 3); the render benchmark (`scripts/bench-render.sh`, the owner's run): not run for v1.0, by the owner's decision (2026-12-16); the last real-GPU measurement is R1's (2026-12-14, Iris Xe, 1920 × 1080 fullscreen: median p95 4.39 ms per frame and 3.75 ms on the GPU, against 13 ms), before M6's arenas; `scripts/bench-render.sh` measures the busiest arena for a later release; the manual real-Windows check: skipped for v1.0 by the owner's decision (2026-12-16); Windows is tested under Wine only. §9.4 on Sky Docks: its bot soak stays reported, not gated (R-M6-6): 4 of 10 seeds pass, and the misses are at most 5.68 s stuck against 5 and 16.0 s loiter against 15; the owner decides before the tag |
+| **v1.1 Menus and arenas** (built 2026-12-17) | A live title (a silent bot match, an orbiting camera, your kart on a pedestal); modern menus with Space and mouse input and reduced motion; a palette per arena, Lava Isle's track and a final-minute track; Lava Isle as the default with its spire; Sky Docks as a figure-eight; protocol 5 | Version 1.1.0: on 2026-12-17: the full test suite passes (137 test programs), as do the format, licence and boundary checks, the off-screen runs with Proving Grounds' goldens exact, and the bot soaks' gate seeds on Lava Isle and Sky Docks (stuck at most 4.5 s, no environment deaths, all 8 weapons used); GitHub CI builds and tests Linux and Windows on push. Sky Docks' soak passes at 6 of 10 seeds and its gate seeds 1–3 (R-M6-6 lifted); Lava Isle's at 9 of 10; Proving Grounds byte-identical |
 
 **Rough size:** about 8–14 working days of agent time across M0–M7. This is an estimate, not a commitment. Each milestone is reviewed before the next starts.
 
@@ -172,11 +174,11 @@ From ADR-001 to ADR-006:
 
 Every dependency is vendored in `third_party/`, listed in its manifest, and built offline.
 
-## 6. Commands (they exist from M0; M2 added the game's options, M5 online play, and M6 the title and `--practice`)
+## 6. Commands (they exist from M0; M2 added the game's options, M5 online play, M6 the title and `--practice`, and v1.1 Lava Isle as the default arena)
 
 ```sh
 ./run.sh                                   # build (RelWithDebInfo) and open the title menu; bootstraps pinned cmake/ninja
-./run.sh --practice --arena lava-isle      # straight into practice, without the title (sky-docks, proving-grounds)
+./run.sh --practice --arena sky-docks      # straight into practice, without the title (lava-isle, the default; proving-grounds)
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
 ./scripts/check-all.sh                     # pre-merge gate: tests (the netem gate among them), maths/include checks, shaders,
@@ -196,7 +198,7 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 ```
 
 **The game's options** (M2 to M4, and M6's; `--help` has the exact text):
-- `--practice` starts practice at once, without the title (M6, D24), and `--arena NAME` (`proving-grounds`, the default, `lava-isle` or `sky-docks`) picks its arena. `--host` and `--join` skip the title too. Without them the game opens on the title menu, whose practice setup picks the arena, the opponents, their level and the length;
+- `--practice` starts practice at once, without the title (M6, D24), and `--arena NAME` (`lava-isle`, the default since v1.1, `sky-docks` or `proving-grounds`) picks its arena. `--host` and `--join` skip the title too. Without them the game opens on the title menu, whose practice setup picks the arena, the opponents, their level and the length;
 - `--size WxH`, `--fullscreen`, `--render-scale S` (0.25 to 1.0) and `--no-vsync`: the window and the renderer;
 - `--karts N` (1 to 8): you and N − 1 opponents, which are bots at `--bot-skill easy|normal|hard` (default normal), or M3's scripted karts with `--scripted-karts`;
 - `--match-seconds N` (10 to 600, default 180), `--no-audio` and `--armed-karts` (scripted karts that fire every 90 ticks; it implies `--scripted-karts`): M3's match;

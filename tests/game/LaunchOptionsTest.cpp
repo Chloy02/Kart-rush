@@ -400,4 +400,13 @@ TEST_CASE("M5 D21: the help text lists the online options (re-pinned: Task 9 add
         CHECK(help.find(option) != std::string_view::npos);
     }
 }
+TEST_CASE("v1.1 P0-4: --arena proving-grounds still parses, and the help names Lava Isle as practice's default")
+{
+    const Parsed p = parse({"--practice", "--arena", "proving-grounds"});
+    REQUIRE(p.status == ParseStatus::Run);
+    CHECK(p.options.arena == kr::sim::ArenaId::ProvingGrounds);
+    const std::string_view help = kr::game::launchOptionsHelp();
+    CHECK(help.find("(default lava-isle)") != std::string_view::npos);
+    CHECK(help.find("default proving-grounds") == std::string_view::npos);
+}
 } // TEST_SUITE("game/launch-options")

@@ -10,6 +10,7 @@
   - every snapshot is a complete world state;
   - the packet limit is enforced by mechanism;
   - the gate assumes one projectile per 15 ticks per seat.
+- **v1.1 (2026-12-17): protocol 5.** Sky Docks' and Lava Isle's geometry changed, and every client predicts on the simulation the server runs, so `kProtocolVersion` goes from 4 to 5: a 1.0 peer is refused with a version mismatch, and a 1.0 server is not listed on the LAN. The wire format is otherwise unchanged.
 - **M7 hardening (2026-12-16):** the Boomer's charge is the sim's own count of the ticks fire is held, never the `InputCmd::charge` a client sends, which stays on the wire, ignored (protocol 4 is unchanged); and a dedicated server ends a match once no human is left in it. See "M7 hardening".
 - **M6 content (2026-12-16):** protocol 4 widens four snapshot codes from 3 to 4 bits for v1's 8 weapons and carries each player's kart look; the four new weapons resolve as the mechanisms below say. The v1 gate holds the budgets with all 8 weapons: down peak 123.2 kbps. See "M6 content values".
 - **M5 online (2026-12-15):** ENet behind the transport interface, protocol 3 with the lobby, and the netem gate on real ENet sessions. **Amended:** a predicted wreck is no longer shown immediately, but once it is certain or the server confirms it, and a false wreck is now a shown wreck that is undone (D14). Rotation corrections are smoothed (D15). See "M5 online values".
@@ -26,7 +27,7 @@
   - **Still open:** the netem gate on real ENet sessions (M5).
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-03 and 2026-11-04)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-03, 2026-11-04 and 2026-12-17)
 
 ## Context
 

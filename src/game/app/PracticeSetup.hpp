@@ -17,8 +17,8 @@ enum class ArenaId : uint8_t;
 namespace kr::game {
 
 struct PracticeSetup {
-    sim::ArenaId arena{}; // 0: Proving Grounds
-    int karts = 8;        // the player and 0 to 7 bots
+    sim::ArenaId arena{1}; // 1: Lava Isle (v1.1 P0-4: the first arena a player meets is a real one)
+    int karts = 8;         // the player and 0 to 7 bots
     sim::BotLevel level = sim::BotLevel::Normal;
     int matchSeconds = 180; // 2, 3 or 5 minutes
 };

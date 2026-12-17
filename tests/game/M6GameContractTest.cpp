@@ -190,10 +190,10 @@ TEST_CASE("levelForXp: level L needs 50 L (L - 1) XP, from 1 to 20 (D22)")
     CHECK(levelForXp(std::numeric_limits<uint32_t>::max()) == 20);
 }
 
-TEST_CASE("PracticeSetup defaults to Proving Grounds, 8 karts, normal bots, 3 minutes")
+TEST_CASE("PracticeSetup defaults to Lava Isle (v1.1 P0-4), 8 karts, normal bots, 3 minutes")
 {
     const kr::game::PracticeSetup setup;
-    CHECK(static_cast<int>(setup.arena) == 0);
+    CHECK(static_cast<int>(setup.arena) == 1);
     CHECK(setup.karts == 8);
     CHECK(setup.level == kr::sim::BotLevel::Normal);
     CHECK(setup.matchSeconds == 180);

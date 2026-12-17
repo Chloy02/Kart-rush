@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ranges>
 
 namespace kr::game {
 
@@ -14,10 +15,10 @@ namespace {
 constexpr size_t kKeyCount = static_cast<size_t>(Key::Count);
 
 // In Key's order.
-constexpr std::array<std::string_view, kKeyCount> kKeyNames{"w",    "a",       "s",        "d",     "up",     "down",
-                                                            "left", "right",   "space",    "enter", "escape", "p",
-                                                            "q",    "leftalt", "rightalt", "f11",   "f12"};
-static_assert(kKeyNames.back() == "f12", "one name per Key, in Key's order");
+constexpr std::array<std::string_view, kKeyCount> kKeyNames{
+    "w",      "a", "s", "d",       "up",       "down", "left", "right",   "space",    "enter",
+    "escape", "p", "q", "leftalt", "rightalt", "f11",  "f12",  "kpenter", "backspace"};
+static_assert(kKeyNames.back() == "backspace", "one name per Key, in Key's order");
 
 bool held(const DeviceState& d, Key k)
 {
@@ -48,6 +49,14 @@ float level(bool plus, bool minus)
 float trigger(float axis)
 {
     return std::max(0.0f, (axis + 1.0f) / 2.0f - 0.08f) / 0.92f;
+}
+
+constexpr float kStickMenu = 0.5f; // past half its travel, the stick moves the menu's focus
+
+// The stick past kStickMenu on either axis.
+bool stickPushed(const DeviceState& d)
+{
+    return d.padConnected && (std::fabs(d.padLeftX) > kStickMenu || std::fabs(d.padLeftY) > kStickMenu);
 }
 
 float stick(float x)
@@ -94,7 +103,6 @@ sim::InputCmd mapDrive(const DeviceState& d, const Bindings& b)
 
 bool actionHeld(const DeviceState& d, Action a)
 {
-    constexpr float kStickMenu = 0.5f; // past half its travel, the stick moves the menu's focus
     const bool alt = held(d, Key::LeftAlt) || held(d, Key::RightAlt);
     const auto axis = [&d](float v) { return d.padConnected ? v : 0.0f; };
     switch (a) {
@@ -107,17 +115,20 @@ bool actionHeld(const DeviceState& d, Action a)
     case Action::Screenshot:
         return held(d, Key::F12);
     case Action::MenuUp:
-        return held(d, Key::Up) || button(d, PadButton::DpadUp) || axis(d.padLeftY) < -kStickMenu;
+        return held(d, Key::Up) || held(d, Key::W) || button(d, PadButton::DpadUp) || axis(d.padLeftY) < -kStickMenu;
     case Action::MenuDown:
-        return held(d, Key::Down) || button(d, PadButton::DpadDown) || axis(d.padLeftY) > kStickMenu;
+        return held(d, Key::Down) || held(d, Key::S) || button(d, PadButton::DpadDown) || axis(d.padLeftY) > kStickMenu;
     case Action::MenuLeft:
-        return held(d, Key::Left) || button(d, PadButton::DpadLeft) || axis(d.padLeftX) < -kStickMenu;
+        return held(d, Key::Left) || held(d, Key::A) || button(d, PadButton::DpadLeft) ||
+               axis(d.padLeftX) < -kStickMenu;
     case Action::MenuRight:
-        return held(d, Key::Right) || button(d, PadButton::DpadRight) || axis(d.padLeftX) > kStickMenu;
+        return held(d, Key::Right) || held(d, Key::D) || button(d, PadButton::DpadRight) ||
+               axis(d.padLeftX) > kStickMenu;
     case Action::MenuSelect:
-        return (held(d, Key::Enter) && !alt) || button(d, PadButton::FaceDown);
+        return ((held(d, Key::Enter) || held(d, Key::KpEnter)) && !alt) || held(d, Key::Space) ||
+               button(d, PadButton::FaceDown);
     case Action::MenuBack:
-        return held(d, Key::Escape) || button(d, PadButton::FaceRight);
+        return held(d, Key::Escape) || held(d, Key::Backspace) || d.mouseRight || button(d, PadButton::FaceRight);
     case Action::Count:
         break;
     }
@@ -130,6 +141,35 @@ bool actionHeld(const DeviceState& d, Action a, const Bindings& bindings)
         return bound(d, bindings, Bindable::Pause) || button(d, PadButton::Start);
     }
     return actionHeld(d, a);
+}
+
+sim::InputCmd swallowFire(sim::InputCmd cmd, bool& swallowing)
+{
+    if ((cmd.buttons & sim::kFireHeld) == 0) {
+        swallowing = false;
+    } else if (swallowing) {
+        cmd.buttons = static_cast<uint8_t>(cmd.buttons & ~sim::kFireHeld);
+    }
+    return cmd;
+}
+
+std::optional<Device> deviceUsed(const DeviceState& before, const DeviceState& now)
+{
+    for (size_t b = 0; b < now.padButtons.size(); ++b) {
+        if (button(now, static_cast<PadButton>(b)) && !button(before, static_cast<PadButton>(b))) {
+            return Device::Gamepad;
+        }
+    }
+    if (stickPushed(now) && !stickPushed(before)) {
+        return Device::Gamepad;
+    }
+    const bool keyDown = (now.keyCodes & ~before.keyCodes).any() ||
+                         std::ranges::any_of(std::views::iota(size_t{0}, kKeyCount),
+                                             [&](size_t k) { return now.keys[k] && !before.keys[k]; });
+    if (keyDown || now.mouseMoved || (now.mouseLeft && !before.mouseLeft) || (now.mouseRight && !before.mouseRight)) {
+        return Device::Keyboard;
+    }
+    return std::nullopt;
 }
 
 std::optional<Key> keyNamed(std::string_view name)

@@ -63,4 +63,9 @@ inline constexpr Rgba8 kStoneA{150, 146, 160, 255}, kStoneB{126, 122, 140, 255};
 inline constexpr Rgba8 kRailSide{240, 240, 236, 255}, kRailTop{214, 62, 58, 255};
 inline constexpr Rgba8 kBlockSide{170, 166, 158, 255}, kBlockTop{196, 192, 184, 255};
 
+// The one hazard treatment (v1.1 P0-1), kept for lethal surfaces alone and the same in every arena: lava's top in
+// stripes of two molten tones, and a band of hot and dark stripes along every edge that drops into lava or the void,
+// so that it reads without colour vision too.
+inline constexpr Rgba8 kHazardHot{255, 92, 24, 255}, kHazardGlow{255, 152, 40, 255}, kHazardDark{46, 26, 30, 255};
+
 } // namespace kr::game::pal

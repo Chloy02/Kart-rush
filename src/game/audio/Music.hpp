@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The music (M6 D19): three original tracks from a small sequencer in code, each pre-rendered at start-up into a loop.
+// The music (M6 D19): original tracks from a small sequencer in code, each pre-rendered at start-up into a loop.
 // Pure functions, so tests listen to the samples and never touch an audio device (rule P9). raylib's names are Music,
 // Sound and Wave, so these are MusicTrack and MusicBuffer.
 #pragma once
@@ -9,10 +9,19 @@
 #include <cstdint>
 #include <vector>
 
+// Opaque here, as in PracticeSetup.hpp; sim/world/Arenas.hpp gives the values.
+namespace kr::sim {
+enum class ArenaId : uint8_t;
+} // namespace kr::sim
+
 namespace kr::game {
 
-// Menu plays on the title, the setup and the results; Arena1 on Proving Grounds and Lava Isle; Arena2 on Sky Docks.
-enum class MusicTrack : uint8_t { Menu, Arena1, Arena2, Count };
+// Menu plays on the title, the setup and the results; Arena1 on Proving Grounds, Arena2 on Sky Docks, Arena3 on Lava
+// Isle (v1.1 P0-2: before, it shared Arena1); FinalMinute in every match's last 60 s (v1.1 P0-3).
+enum class MusicTrack : uint8_t { Menu, Arena1, Arena2, Arena3, FinalMinute, Count };
+
+// The arena's own track: Arena2 on Sky Docks, Arena3 on Lava Isle, Arena1 on any other (Proving Grounds' since M6).
+[[nodiscard]] MusicTrack arenaTrack(sim::ArenaId arena);
 
 struct MusicBuffer {
     std::vector<int16_t> stereo; // interleaved L/R; loops end to start

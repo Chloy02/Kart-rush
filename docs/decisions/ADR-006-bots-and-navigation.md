@@ -10,9 +10,10 @@
 - **Amended on 2026-12-14** (M4 close): the bots are built, for Proving Grounds and M3's four weapons. "M4 as built" below records the values, the changes Task 6's tuning made to the M4 plan, and the measured gates. Two values above change: easy's added reaction is 750 ms, not 200 ms, and the graph's two tables take about 1.5 MB at the 512-node cap, not 0.5 MB.
 - **Amended on 2026-12-16** (M6 close): the bots play Lava Isle and Sky Docks and use the four new weapons. "M6 as built" below records the values. Two rules above change: the danger zones (rule 2) are boxes marked after the erosion, not polygons before the build, and **off-mesh links (rule 4) are cut to v1.1:** bots avoid jump pads and teleporters, and both new arenas are connected on the ground.
 - **Amended on 2026-12-16** (M7 close): Sky Docks' docks are railed beside each bridge, and near lethal ground a bot's pursuit point slides past a close aim. Ruling R-M6-6 stays for v1.0: Sky Docks' bot soak is reported, not gated. See "M7 as built".
+- **Amended on 2026-12-17** (v1.1 close): Lava Isle gains a spire (its outer-road boxes are held back), Sky Docks becomes a figure-eight, and ruling R-M6-6 is lifted: Sky Docks' soak is gated again under R-M4-2. See "v1.1 as built".
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-03, 2026-12-14 and 2026-12-16)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-03, 2026-12-14, 2026-12-16 and 2026-12-17)
 
 ## Context
 
@@ -300,6 +301,37 @@ Task 1 and its fix-up T1b are the [M7 plan](../superpowers/plans/2026-12-16-m7-r
 - lane discipline on the bridges;
 - the hub's centre block;
 - check `escape`, which may curve only when a straight way of at least 4 m exists (a lead from Task 1's traces).
+
+### v1.1 as built (2026-12-17)
+
+P-numbers are the arena research's prioritised changes, as the [v1.1 plan](../superpowers/plans/2026-12-17-v1.1-menus-and-arenas.md) took them; the rulings are its coordinator's, under the owner's delegation. **Why level design, not more bot tuning:** the research found that every Sky Docks trap fixed or left open was a space narrower than a kart's swept U-turn (2R + W from the handling data: 13.2 m at 10 m/s, 21.9 m at top speed) and bounded by the void or a block. A bot in a cul-de-sac has no move but to turn round there; a loop gives it one, which is also what lets "don't turn round here" levers work at all. So Sky Docks became a figure-eight before any further brain changes. Proving Grounds is unchanged (D7): its digest and its 9 soaks are byte-identical.
+
+**Lava Isle (P1-6, P1-7).**
+- **The spire (P1-6):** a solid 4 × 4 m basalt box from the pit's floor (−4 m) to +8 m, the arena's last body. It stands inside the lava's hole in the navmesh, so the graph is unchanged (digest `0x8734c5a11754a0fe`); `ArenaDriveTest`'s probe moved from the centre to (5, 0, 0). Soak-10 (normal bots, 180 s, seeds 1–10): 9 of 10; the gate's seeds 1–3 pass (stuck 3.9–4.1 s).
+- **The outer-road boxes (P1-7) are held back.** Four boxes at (±43, 0, ±43) took Soak-10 to 7 of 10 (over 40 seeds, 24 against 29 without them): a bot that took one stalled turning for its next target on the 8 m walled road, under the 13.2 m U-turn. **Ruling:** ship the spire alone, with 12 boxes; P1-7 waits for bots that can turn in corridors (v1.2).
+
+**Sky Docks as a figure-eight (P1-1 to P1-5).**
+- **The wharves (P1-1):** two railed L-shaped decks, 12 m wide, rails on both sides. In the north dock's frame the north-east one runs x 10..37 by z 37..49 off the dock's east side, then x 37..49 by z 10..49 into the east dock's north side; its twin, turned a half turn, joins the south and west docks. Every dock gains a second ground exit, and the wharves' inner edges stay beyond Sentry reach of the hub's middle.
+- **The pads** are mirrored across their docks' axes to throw across the loops: north → west and south → east, landing about 31 m out and 4 m inside the dock's edges.
+- **No cargo blocks (P1-2),** nor their crate and barrel props (the buoys stay): the nook beside each was the last open trap.
+- **The mound (P1-3):** the hub's 4 × 4 × 1 m block, which left a 12.75 m ring round it, is now a 12 × 12 × 1 m square pyramid (faces of 9.5°) that karts drive over; it still breaks level shots and a Sentry's sight across the hub.
+- **Spawns (P1-4):** every one at least 6.2 m (a braking distance) from an open edge and 12 m from pad landings and teleporter exits; 4 on the docks facing the bridge, 4 on the wharves facing along them. The teleporters' exits moved to 14 m short of the gate (dock-local z 30; 39 before).
+- **Loot (P1-5):** 16 in two tiers: 4 on the hub round the mound; on each dock a safe box on its axis 10 m from the void and a risk box 3 m from its open tip, on the wharf's side, so a kart that takes it drives on instead of turning between two edges; and 2 on each wharf.
+- **Symmetry:** two-fold (a half turn), as the pads and teleporter already were; four-fold cannot hold with two wharves. 54 bodies. `NavGraph::digest()` re-pinned: `0xe1e75194266ef86c` (M7: `0xbbf1e235a1846651`).
+
+**Measured** (normal bots, 180 s, v1 rules). Sky Docks: Soak-10 from 4 of 10 to 6 of 10 (over 20 seeds, 8), with 0 environment deaths on every seed and 11–15 kills a minute; the gate's seeds 1–3 pass (stuck 4.52/4.48/4.08 s). The soak is deterministic, so the gate's result changes only when the sim, the bots or the arena do.
+
+**Ruling R-M6-6 is lifted** (the coordinator, 2026-12-17). `check-all.sh`'s soak step runs `bot_soak normal sky-docks` again under R-M4-2's rule (seeds 1–3, a level fails at 2 misses of 3), and the R-M6-6 case leaves `test-gates.sh` (142 of 142 pass). The research's target, Soak-10 at 9 of 10, is not met: 6 of 10 is recorded here as a known weakness.
+
+**The known weakness: the wharves' L-corners.** Most of the remaining stuck and loiter runs are bots dithering at a wharf's corner, where the two ways round the figure-eight are about as long: the target flips between them, and the kart turns back and forth instead of driving on.
+
+**The levers for v1.2:**
+- hold the route choice at equidistant corners (no target flips at the wharves' L-corners);
+- lane discipline on the bridges and wharves, and three-point turns only near lethal ground;
+- turning in walled corridors, which also unblocks Lava Isle's outer-road boxes (P1-7);
+- the research's soak additions: the position of every stuck run and wreck, pickups per box, and the time to first damage;
+- only if the evidence asks: Lava Isle's ramp-nook fans (P3-1), Sky Docks' bridges widened to 13.2 m (P3-3), a four-wharf ring (P3-4);
+- the hazard-free multi-level arena (P2-1). v1.1's attempt, Lock Yard, was cut: its bots got stuck for 13–39 s on all 10 seeds.
 
 ## Alternatives considered
 

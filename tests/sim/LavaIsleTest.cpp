@@ -4,7 +4,7 @@
 // M6 Task 4: Lava Isle (D8). It passes validateArena; it is the same after a quarter turn about its centre (spawns,
 // loot points, parts, props and hazards); a kart driven up any of the eight ramps ends on its plateau; the pit and the
 // sea wreck a kart; no kart leaves its spawn into lava; its props stand clear of spawns and loot, never on the open
-// floor; and it stays within the body budget.
+// floor; and it stays within the body budget. v1.1 (P1-6): a spire in the pit blocks the line across it.
 #include "sim/world/LavaIsle.hpp"
 
 #include "core/MathUtil.hpp"
@@ -206,6 +206,41 @@ TEST_CASE("a quarter turn about the centre maps the spawns, loot points, parts, 
         CHECK(std::ranges::none_of(a.spawns.begin(), a.spawns.begin() + seat, [&](const SpawnPoint& o) {
             return sameYaw(o.yawRad, a.spawns[static_cast<std::size_t>(seat)].yawRad);
         }));
+    }
+}
+
+TEST_CASE("a solid 4 x 4 m basalt spire stands in the pit's centre up to about +8 m and blocks the spawn-to-spawn line "
+          "across the pit")
+{
+    using namespace lava;
+    const auto it = std::ranges::find_if(arena().parts, [](const ArenaPart& part) {
+        const auto* b = std::get_if<BoxPart>(&part);
+        return b != nullptr && std::fabs(b->center.x) < kCm && std::fabs(b->center.z) < kCm;
+    });
+    REQUIRE(it != arena().parts.end());
+    const BoxPart& spire = std::get<BoxPart>(*it);
+    CHECK(spire.halfExtents.x == doctest::Approx(2.0f));
+    CHECK(spire.halfExtents.z == doctest::Approx(2.0f));
+    CHECK(spire.center.y - spire.halfExtents.y == doctest::Approx(kPitFloor)); // it stands on the pit's floor
+    CHECK(spire.center.y + spire.halfExtents.y == doctest::Approx(8.0f).epsilon(0.1));
+    CHECK(spire.halfExtents.x < kPitHalf - 4.0f); // inside the lava, out of a kart's reach
+
+    // Seats 0 and 1, 2 and 3, 4 and 5, 6 and 7 start across the pit from each other: a sphere cast from one to the
+    // other, at a kart's centre and 2 m above it, meets the spire.
+    const float ride = rideHeight(HandlingDef{});
+    for (std::size_t seat = 0; seat < kMaxKarts; seat += 2) {
+        for (const float up : {ride, ride + 2.0f}) {
+            CAPTURE(seat);
+            CAPTURE(up);
+            const Vec3 from = arena().spawns[seat].ground + Vec3{0.0f, up, 0.0f};
+            const Vec3 to = arena().spawns[seat + 1].ground + Vec3{0.0f, up, 0.0f};
+            HitList hits;
+            world()->castSphere(0.1f, from, to - from, hits);
+            CHECK(std::any_of(hits.hits.begin(), hits.hits.begin() + hits.count, [&spire](const QueryHit& h) {
+                return std::fabs(h.point.x) <= spire.halfExtents.x + kCm &&
+                       std::fabs(h.point.z) <= spire.halfExtents.z + kCm;
+            }));
+        }
     }
 }
 

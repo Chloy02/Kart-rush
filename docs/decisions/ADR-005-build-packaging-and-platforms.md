@@ -16,9 +16,10 @@
   - **rule P11:** tests talk to localhost only (D19; see "Network test safety").
 - **Amended on 2026-12-16** (M6 close): **rule P12,** the player's files: the game writes its settings and profile only through `core::writeFileAtomically`, no test touches the real user directories, and every off-screen run but one starts from wiped ones (see "The player's files"). The off-screen gate gains the menu run, the save pair and a smoke on each new arena, and the soak step the new arenas' bot soaks. These are rules of the [M6 plan](../superpowers/plans/2026-12-15-m6-content.md).
 - **Amended on 2026-12-16** (M7 close), by the [M7 plan](../superpowers/plans/2026-12-16-m7-release.md): rule P12 adds that a settings file the game cannot read is never written over (see "The player's files"); `scripts/bench-render.sh`, the release's render benchmark, opens a window only with `KR_ALLOW_WINDOW=1` (rule P8; see "Off-screen test safety"); the sim benchmark gains the `open/64-weapons` row and the netem gate reports the worst correction's cost (see "Release gate"); every package ships `COPYING`, `LICENSES/` and a generated third-party licence manifest (`scripts/make-licence-manifest.sh`), and `test-packages.sh` passed on all 9 images.
+- **Amended on 2026-12-17** (v1.1 close), by the [v1.1 plan](../superpowers/plans/2026-12-17-v1.1-menus-and-arenas.md): no rule changes. `settings.cfg` gains `reduced_motion`, written as every key is, under rule P12; `check-all.sh`'s soak step gates Sky Docks' normal bot soak again (ruling R-M6-6 lifted; ADR-006); and the off-screen gate's practice runs name `--arena proving-grounds`, since practice's default is now Lava Isle, so every golden holds.
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26, 2026-12-08, 2026-12-14, 2026-12-15 and 2026-12-16)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26, 2026-12-08, 2026-12-14, 2026-12-15, 2026-12-16 and 2026-12-17)
 
 ## Context
 

@@ -10,9 +10,9 @@ namespace {
 
 // raylib's key for each Key, in Key's order.
 constexpr std::array<int, static_cast<size_t>(Key::Count)> kRaylibKeys{
-    KEY_W,     KEY_A,      KEY_S, KEY_D, KEY_UP,       KEY_DOWN,      KEY_LEFT, KEY_RIGHT, KEY_SPACE,
-    KEY_ENTER, KEY_ESCAPE, KEY_P, KEY_Q, KEY_LEFT_ALT, KEY_RIGHT_ALT, KEY_F11,  KEY_F12};
-static_assert(kRaylibKeys.back() == KEY_F12, "one raylib key per Key, in Key's order");
+    KEY_W,      KEY_A, KEY_S, KEY_D,        KEY_UP,        KEY_DOWN, KEY_LEFT, KEY_RIGHT,    KEY_SPACE,    KEY_ENTER,
+    KEY_ESCAPE, KEY_P, KEY_Q, KEY_LEFT_ALT, KEY_RIGHT_ALT, KEY_F11,  KEY_F12,  KEY_KP_ENTER, KEY_BACKSPACE};
+static_assert(kRaylibKeys.back() == KEY_BACKSPACE, "one raylib key per Key, in Key's order");
 
 // raylib's button for each PadButton, in PadButton's order.
 constexpr std::array<int, static_cast<size_t>(PadButton::Count)> kRaylibPadButtons{
@@ -61,7 +61,22 @@ void Input::update()
             next.padButtons[b] = IsGamepadButtonDown(kPad, kRaylibPadButtons[b]);
         }
     }
+    if (!exclusive_) { // a script's run ignores the mouse, as the rest of the real devices
+        const Vector2 mouse = GetMousePosition();
+        next.mouseX = mouse.x;
+        next.mouseY = mouse.y;
+        // Not on the first read: where the cursor rests at start-up is not a move.
+        next.mouseMoved = mouseRead_ && (mouse.x != state_.mouseX || mouse.y != state_.mouseY);
+        mouseRead_ = true;
+        next.mouseLeft = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+        next.mouseRight = IsMouseButtonDown(MOUSE_BUTTON_RIGHT);
+    }
+    if (keyPressed_ != 0) {
+        lastDevice_ = Device::Keyboard; // a key outside Key's and the bindings', as one typed into a field
+    }
+    lastDevice_ = deviceUsed(state_, next).value_or(lastDevice_);
     state_ = next;
+    drive_ = swallowFire(mapDrive(state_, bindings_), swallowFire_);
     heldBefore_ = held_;
     for (size_t a = 0; a < kActions; ++a) {
         held_[a] = actionHeld(state_, static_cast<Action>(a), bindings_);
@@ -75,7 +90,7 @@ const DeviceState& Input::state() const
 
 sim::InputCmd Input::drive() const
 {
-    return mapDrive(state_, bindings_);
+    return drive_;
 }
 
 bool Input::pressed(Action a) const

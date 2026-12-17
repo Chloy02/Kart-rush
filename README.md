@@ -12,7 +12,7 @@ Kart Rush (a working title) is an original 3D kart-battle arena game for native 
 
 It is written in C++20 on [raylib](https://www.raylib.com), [Jolt Physics](https://github.com/jrouwe/JoltPhysics), [ENet](https://github.com/lsalzman/enet) and [Recast/Detour](https://github.com/recastnavigation/recastnavigation). Every dependency is vendored in `third_party/` and builds offline.
 
-**Status: version 1.0.0, from milestone M7 (the release; no new features). M0 to M6 built the game: the foundations (0.1.0), the headless simulation and netcode (0.2.0), the first playable build (0.3.0), combat (0.4.0), bots (0.5.0), online play (0.6.0) and content and polish (0.7.0). M7 hardened the dedicated server for public play, steadied the bots on Sky Docks and gathered the release's evidence: check-all.sh --quick on 2026-12-16: all 12 steps pass (the dev and ASan/UBSan suites, warnings as errors, the soaks on all 3 arenas with Sky Docks' reported under R-M6-6, the off-screen runs and goldens, the maths, boundary, start-up-order and shader checks); the packages build and install on 9 of 9 images (test-packages.sh); GitHub CI builds Linux and Windows on every push; the sim bench on a quiet core: step p95 61.7 µs on the busiest typical row (≤ 100) and 78.0 µs at the entity cap (≤ 150); the worst client correction 1.83 ms (≤ 3). Before the tag, still the owner's: the render benchmark on the real GPU (not run for v1.0, by the owner's decision (2026-12-16); the last real-GPU measurement is R1's (2026-12-14, Iris Xe, 1920 × 1080 fullscreen: median p95 4.39 ms per frame and 3.75 ms on the GPU, against 13 ms), before M6's arenas; `scripts/bench-render.sh` measures the busiest arena for a later release), the manual real-Windows check (skipped for v1.0 by the owner's decision (2026-12-16); Windows is tested under Wine only), and, optional and at the owner's convenience, the combined hands-on check that replaces the exit checks of M2 to M6 (the owner's decision, 2026-12-16). Known issue: on Sky Docks, bots occasionally take 5 to 6 s to turn round on a bridge or by the hub's centre block, so its bot soak is reported, not gated (R-M6-6).** The game (`kartrush`) opens on a title menu, with practice, online play, a garage, settings and credits. Practice is a combat match (3 minutes by default) against up to 7 bots at three difficulty levels, on one of three arenas (Proving Grounds, Lava Isle and Sky Docks): eight weapons from loot boxes, wrecks, respawns, scores and a results screen, with a full HUD, particles, engine sounds, effects and three original music tracks. It plays online too: host a match, join one by address or from the LAN, or play on the dedicated server (`kartrush-server`), with bots in the empty seats. Matches earn XP, levels unlock cosmetics in the garage, and the settings (with keyboard rebinding) and the profile are saved. It also runs five headless tools (`--handling-test`, `--sim-match`, `--bench-sim`, `--compare-images` and `--net-client`, a bot client for online tests).
+**Status: version 1.1.0, from v1.1 (menus and arenas). M0 to M7 built v1.0: the foundations (0.1.0), the headless simulation and netcode (0.2.0), the first playable build (0.3.0), combat (0.4.0), bots (0.5.0), online play (0.6.0), content and polish (0.7.0) and the release (1.0.0). v1.1 brings a live title and new menus that answer Space and the mouse, a look and music for each arena, Sky Docks as a figure-eight, Lava Isle's spire and Lava Isle as the default arena, behind protocol 5 (1.0 and 1.1 don't play together). Its gate: on 2026-12-17: the full test suite passes (137 test programs), as do the format, licence and boundary checks, the off-screen runs with Proving Grounds' goldens exact, and the bot soaks' gate seeds on Lava Isle and Sky Docks (stuck at most 4.5 s, no environment deaths, all 8 weapons used); GitHub CI builds and tests Linux and Windows on push. Known issue: on Sky Docks, bots sometimes hesitate at the wharves' corners; its soak passes at 6 of 10 seeds and is gated on seeds 1–3, which pass.** The game (`kartrush`) opens on a live title, with bots fighting behind the menu: play, online play, a garage, settings and credits. Practice is a combat match (3 minutes by default) against up to 7 bots at three difficulty levels, on Lava Isle (the default), Sky Docks or Proving Grounds (the handling field): eight weapons from loot boxes, wrecks, respawns, scores and a results screen, with a full HUD, particles, engine sounds, effects and five original music tracks. It plays online too: host a match, join one by address or from the LAN, or play on the dedicated server (`kartrush-server`), with bots in the empty seats. Matches earn XP, levels unlock cosmetics in the garage, and the settings (with keyboard rebinding) and the profile are saved. It also runs five headless tools (`--handling-test`, `--sim-match`, `--bench-sim`, `--compare-images` and `--net-client`, a bot client for online tests).
 
 ## Install
 
@@ -94,21 +94,22 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 
 ```sh
 ./run.sh                                # build if needed, then open the title menu
-./run.sh --practice                     # straight into a 3-minute match: you and 7 bots (normal) in Proving Grounds
-./run.sh --practice --arena lava-isle   # the same on Lava Isle; sky-docks for Sky Docks
+./run.sh --practice                     # straight into a 3-minute match: you and 7 bots (normal) on Lava Isle
+./run.sh --practice --arena sky-docks   # the same on Sky Docks; proving-grounds for the handling field
 ./run.sh --practice --bot-skill easy    # easier bots; --bot-skill hard for dangerous ones
 ./run.sh --practice --scripted-karts    # M3's idle scripted karts instead of bots; --armed-karts makes them fire
 ./run.sh --fullscreen                   # fullscreen
 ./run.sh --help                         # every option
 ```
 
-**The title menu:** Practice, Host, Join, Garage, Settings, Credits and Quit. Up and Down move, Left and Right change a choice, **Enter** selects and **Esc** goes back; on a gamepad, the left stick or the d-pad, **A** and **B**.
-- **Practice:** pick the arena, 0 to 7 opponents, their level (easy, normal or hard) and the length (2, 3 or 5 minutes), then Start.
-- **Host** and **Join** open the online screens (see [Online play](#online-play)).
+**The title:** a practice match plays behind the menu, with your kart on a pedestal beside it. The menu is PLAY, ONLINE, GARAGE, SETTINGS, CREDITS and QUIT, with your name, level and XP at the top left and the controls' prompts at the bottom.
+- **Select:** Enter, keypad Enter, Space, a click (on release) or the pad's A. **Back:** Esc, Backspace, a right-click or the pad's B. **Move:** the arrows, W A S D, the d-pad or the left stick; Left and Right change a choice. Pointing at an item with the mouse focuses it; clicking the left or right half of a choice steps it back or on. Lists wrap round.
+- **PLAY:** pick an arena from its cards, 0 to 7 opponents, their level (easy, normal or hard) and the length (2, 3 or 5 minutes), then START. START has the focus, so Select twice from the title starts a match. The Space or A that starts it does not fire in the match until you let go.
+- **ONLINE:** Host, Join (type an address and press Enter) and the LAN list (see [Online play](#online-play)).
 - **Garage:** your kart on a turntable. Left and Right try each paint, helmet topper and set of wheels. One that your level has unlocked is worn and saved at once; a locked one shows the level it needs. Your seat's colour stays on the stripe and the helmet, so the others can still tell your kart.
-- **Settings:** Video (fullscreen, render scale, vsync), Audio (master, effects and music volume), Controls and Name. A change takes effect at once and is saved.
+- **Settings:** Video (fullscreen, render scale, vsync, reduced motion), Audio (master, effects and music volume), Controls and Name. A change takes effect at once and is saved. **Reduced motion** stops the menus' slides, the title's camera and the turning kart.
   - **Controls:** two keys for each action. Left and Right pick one of the two, Enter waits for the new key, and Esc cancels. Esc, F11 and F12 can only keep their own jobs (Esc may be one of Pause's keys). A key that another action had moves over, and that action takes the old key in its place. The gamepad's buttons are shown here, and can't be changed.
-  - **Name:** press Enter on it, type your name (Backspace deletes) and press Enter again (Esc cancels): 1 to 16 characters, "Player" by default. The other players see it online; your own HUD still says YOU.
+  - **Name:** press Enter on it, type your name (Space types a space, Backspace deletes) and press Enter again (Esc cancels): 1 to 16 characters, "Player" by default. The other players see it online; your own HUD still says YOU.
 - **Credits:** the licences of the game, its font and its libraries.
 
 **Controls** (the keyboard's are the defaults, which Settings > Controls changes):
@@ -137,9 +138,10 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
   - **Overdrive:** one press gives 5 s of 45% more top speed. No weapon or ram can hurt you, and any kart you touch is wrecked, unless it is in Overdrive too: then you just bounce.
   - **Sentry:** one press drops a turret behind you. For 10 s it shoots at the nearest enemy in sight within 25 m, 2 damage a round, 6 rounds a second.
 - **The arenas:**
-  - **Proving Grounds:** ramps, a ledge, a bridge and walls, with open edges.
-  - **Lava Isle:** an island in a lava sea, with a lava pit in the middle and a raised plateau in each corner, up two ramps.
-  - **Sky Docks:** a hub and four docks floating over the void. The jump pads (the chevrons) throw you from the north dock to the east one and from the south dock to the west one, and the arches at the far ends of the west and east docks are a teleporter pair.
+  - **Lava Isle** (the default): an island in a lava sea, with a lava pit in the middle round a basalt spire, and a raised plateau in each corner, up two ramps.
+  - **Sky Docks:** a figure-eight floating over the void: a hub with a low mound, four docks joined to it by bridges, and two railed wharves joining the north dock to the east one and the south dock to the west one. The jump pads (the chevrons) throw you from the north dock to the west one and from the south dock to the east one, and the arches at the far ends of the west and east docks are a teleporter pair.
+  - **Proving Grounds:** the handling field: ramps, a ledge, a bridge and walls, with open edges.
+  - Lava and the edges that kill, and nothing else, wear the striped hazard band. In the last minute the music changes.
 - **Health and respawn:** every kart has 100 HP. A wrecked kart comes back after 3 s with a 2 s shield (the ring under it) that stops damage and rams. While you are wrecked, the camera follows the kart that wrecked you.
 - **Scoring:** a fall out of the arena, or into lava, scores for whoever last hit or bumped you within 3 s; with nobody, it costs you a point (never below 0). Two karts that wreck each other in the same tick both score.
 - **The end:** a winner banner, then the results, by score and then by fewer deaths. Press **Enter** to play again, or **Q** to leave.
@@ -158,7 +160,7 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 - The pause overlay stops your input, not the match: the other karts keep driving, as they would online.
 - The camera follows the way the kart faces. It does not swing round when you reverse.
 - The HUD shows the FPS and the ping at the top right. "-- ms" means the ping has no sample yet.
-- The camera does not collide with the arena (that is v1.1 work), so it can sit inside the bridge deck when you drive under Proving Grounds' bridge.
+- The camera does not collide with the arena (still to come), so it can sit inside the bridge deck when you drive under Proving Grounds' bridge.
 
 **Game options** (the text is `--help`'s):
 
@@ -171,7 +173,7 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 | `--bot-skill LEVEL` | the opponents' level: easy, normal or hard (default normal) |
 | `--match-seconds N` | the match's length in seconds, 10 to 600 (default 180) |
 | `--practice` | start practice at once, without the title |
-| `--arena NAME` | practice on proving-grounds, lava-isle or sky-docks (default proving-grounds) |
+| `--arena NAME` | practice on proving-grounds, lava-isle or sky-docks (default lava-isle) |
 | `--no-audio` | play without sound |
 | `--no-vsync` | do not wait for the display's refresh, and set no frame-rate target |
 | `--gl-debug` | log the OpenGL driver's debug messages |
@@ -201,13 +203,13 @@ The game opens a window, so agents and scripts run it only through `scripts/offs
 ./build/dev/bin/kartrush --practice --fullscreen --no-vsync --autodrive --seconds 25 --frame-report frames.json
 ```
 
-With `--armed-karts` the frames include combat, and with `--arena lava-isle` or `--arena sky-docks` a new arena's props, lava and sky. The report's `criterion` block says whether both p95 values pass. The first 3 s of a run are warm-up and are not counted. On a panel with more than 1080 rows, add `--render-scale S` with S = 1080 divided by the rows, so that the scene is 1080 rows high.
+With `--armed-karts` the frames include combat, and with `--arena sky-docks` the busiest arena (Lava Isle is the default). The report's `criterion` block says whether both p95 values pass. The first 3 s of a run are warm-up and are not counted. On a panel with more than 1080 rows, add `--render-scale S` with S = 1080 divided by the rows, so that the scene is 1080 rows high.
 
 **The release's render benchmark** (for maintainers, at the real GPU, about 5 minutes hands-off): `KR_ALLOW_WINDOW=1 ./scripts/bench-render.sh` plays 3 practice matches of 90 s on Sky Docks, the busiest arena, with 8 karts, fullscreen with vsync off, and passes when the medians of both p95 values are at most 13 ms. Run it on AC power with the balanced power profile and nothing else running. Without `KR_ALLOW_WINDOW=1` it refuses to open a window.
 
 ## Online play
 
-Up to 8 karts play a match, and bots fill the empty seats. The game uses **UDP 47831**, and LAN discovery **UDP 47830**. Every player needs the same version of Kart Rush: another version is refused with a version mismatch.
+Up to 8 karts play a match, and bots fill the empty seats. The game uses **UDP 47831**, and LAN discovery **UDP 47830**. Every player needs the same version of Kart Rush: another version is refused with a version mismatch (1.1 and 1.0 don't play together).
 
 ```sh
 ./run.sh --host --name ALICE              # host a match from the game
@@ -216,7 +218,7 @@ Up to 8 karts play a match, and bots fill the empty seats. The game uses **UDP 4
 ./build/dev/bin/kartrush-server --lan     # the dedicated server, which LAN players can find
 ```
 
-- **From the title,** Host and Join do what `--host` and `--join` do. Your name is the one in Settings unless `--name` gives another, and the other players see your kart in its garage look.
+- **From the title,** ONLINE's Host, Join and LAN list do what `--host`, `--join ADDRESS` and `--join` do. Your name is the one in Settings unless `--name` gives another, and the other players see your kart in its garage look.
 - **Hosting:** `--host` runs the match on your machine and puts you in its lobby. You play with no lag, and the other players join over the network. A game host answers LAN discovery.
 - **Joining:** `--join ADDRESS` joins a game host or a dedicated server. `--join` alone lists the matches on your LAN, with their players, arena and whether they need a password: pick one with Up and Down, and press **Enter**.
 - **The lobby** shows the 8 seats, with each player's name and the bots. **R** readies you, and **Q** quits.

@@ -21,9 +21,10 @@ Accepted on 2026-12-14, when R1's real-GPU run passed (results below).
   - **Rule P3, amended** (D18): the game's only other threads are `MatchServerThread`'s and the audio device's. The audio device's thread runs only `Mixer::render`, through raylib's stream callback, and reaches the main thread only through `Mixer`'s single-producer, single-consumer command queue. `check-boundaries.sh`'s no-thread gate is unchanged, because raylib, not our code, creates that thread.
   - Since the owner's decision of 2026-12-16, M2's and M3's exit checks (the table under "R1 results so far") are replaced by one combined hands-on check after M6; the frame budget on a real GPU in the busiest arena stays M7's release gate (ADR-005's render benchmark).
 - **Amended on 2026-12-16** (M7 close), by the [M7 plan](../superpowers/plans/2026-12-16-m7-release.md)'s Task 4: **the release's render benchmark is `scripts/bench-render.sh`,** under D21's conditions, in the table under "R1 results so far". It is the owner's run.
+- **Amended on 2026-12-17** (v1.1 close), by the [v1.1 plan](../superpowers/plans/2026-12-17-v1.1-menus-and-arenas.md): each arena's palette (`SceneLook::paint`) with one reserved hazard stripe, two more music tracks, and the menus' and the live title's rendering. See "As built in v1.1" under the render layer.
 
 ## Date
-2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26, 2026-12-08 and 2026-12-16)
+2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-26, 2026-12-08, 2026-12-16 and 2026-12-17)
 
 ## Context
 
@@ -68,6 +69,12 @@ raylib (the same pin as HillRush) provides the window, input, OpenGL 3.3 renderi
    - **Anti-aliasing is FXAA** in that pass (raylib render textures are single-sample).
    - A **render-scale setting** draws the 3D scene at a fraction of the window size. Fullscreen uses the monitor's native mode, which is 1440p–4K on many laptops.
 
+**As built in v1.1.**
+- **A palette per arena (P0-1):** `SceneLook` carries an `ArenaPalette`, which `buildArenaVisual` bakes into the vertex colours; the colour still comes from each part's kind and size (D18). Lava's top faces and bands along the lethal open edges, found from the arena's part data, wear the reserved hazard stripe (`pal::kHazard*`), which no palette holds; outside Proving Grounds no rail or ramp is red, orange or yellow. Proving Grounds keeps M2's constants, so its goldens are exact (D7).
+- **The menus:** immediate-mode raylib drawing, in `Menu.cpp` only (rule P6). `layoutMenu` is a pure function and the one source of the rectangles that are drawn and hit-tested, scaled by `min(w / 1920, h / 1080)`. The panels are `DrawRectangleRounded` with an offset shadow, over a vignette and a darkened left side for contrast.
+- **The live title (`AttractScene`):** one `LocalMatch` with a bot in every seat, drawn by the same `Renderer` and render list as practice, with no new draw path. Your kart and its pedestal are two more kart meshes after the 8 seats' (slots 8 and 9): the pedestal, a disc with a gold rim and a soft shadow, rides the kart path as a third kind of mesh beside the seats' and yours. An arena change re-initialises the renderer behind a 300 ms fade to dark and back.
+- **The arena cards' pictures (`ArenaPreviews`):** each arena is drawn once, from above with the karts on their spawns, at render scale 2 into the backbuffer's corner and read back into a 384 × 216 texture, on the title's first frame. They are cached for the process's life, so a title after a match does not draw them again; the renderer is shut down after them, and whoever draws next initialises it.
+
 **`render/Gl.cpp` is the only file that calls OpenGL directly.** It isolates us from raylib's internal loader, whose API can change in any minor release. R1 showed it needs to cover:
 - shadow-compare texture parameters read through `sampler2DShadow`, on a dedicated texture unit (8, because raylib's `DrawMesh` uses the low units);
 - polygon offset;
@@ -92,7 +99,7 @@ Two related rules:
 - **The buses:** master × effects, and master × music, from the settings' volumes. Then a **soft limiter:** unchanged below 0.75 of full scale, a tanh curve above it that never reaches full scale.
 - **Levels:** the pan law is raylib's own (1 on its side, 0 on the other, 0.6875 each at the centre), so every effect keeps the level M3 gave it. raylib applies the same law to a centred stream, so the stream's volume is 1 / 0.6875 and the mix reaches the device as it is.
 - **Threads:** the main thread only posts commands (play, set an engine, set the music, set the buses) to a 256-slot single-producer, single-consumer queue; a full queue drops the command and counts it. `render` drains the queue, mixes and limits; it neither allocates nor locks, and the sound and music buffers it reads are loaded before the device starts and never change. Rule P3 as amended (see Status) covers this thread. A test drives the queue from two threads; ThreadSanitizer found no race in it (Task 7, in a scratch build).
-- **Music (D19):** three original tracks from a small in-code sequencer (note tables and instruments written for Kart Rush), each rendered once at start-up into a loop of 16 or 24 bars, stereo int16. The synthesis is timed and logged against a 300 ms budget. The title, the practice setup and the results play the menu's track; Proving Grounds and Lava Isle play Arena 1's, and Sky Docks Arena 2's.
+- **Music (D19):** three original tracks (five since v1.1: Lava Isle's own, E minor at 152 bpm, and a final-minute track, C minor at 168 bpm, which plays in every match's last 60 s) from a small in-code sequencer (note tables and instruments written for Kart Rush), each rendered once at start-up into a loop of 16 or 24 bars, stereo int16. The synthesis is timed and logged against a 300 ms budget. The title, the practice setup and the results play the menu's track; Proving Grounds and Lava Isle play Arena 1's, and Sky Docks Arena 2's.
 - **Never heard by an agent** (ADR-005's rule P9): agent and off-screen runs open no device. Tests check peaks, lengths, loop seams, the limiter and the mix as sample buffers, and `KR_DUMP_AUDIO=DIR` makes `game/MusicTest` write every effect, the engine loop and the tracks as WAV files, for listening off-line.
 
 ### Layers

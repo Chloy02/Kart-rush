@@ -7,7 +7,7 @@
 TEST_SUITE("core/version") {
 TEST_CASE("version line names the product and version")
 {
-    CHECK(kr::core::versionLine() == "Kart Rush 1.0.0");
+    CHECK(kr::core::versionLine() == "Kart Rush 1.1.0");
 }
 
 TEST_CASE("the product folder is KartRush")

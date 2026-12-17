@@ -401,14 +401,14 @@ TEST_CASE("peekJoinPrefix reads the frozen version and fingerprint of a Join of 
     CHECK(prefix->buildFingerprint == j.buildFingerprint);
 
     // A later protocol's longer Join, which this build cannot decode, still says what it is (re-pin, M6: 4 is ours).
-    j.protocolVersion = 5;
+    j.protocolVersion = 6; // a future protocol: 5 is ours since v1.1
     Bytes future = encoded(j);
     future.resize(80, 0x5A);
     Join unused;
     CHECK_FALSE(decode(future, unused));
     const std::optional<JoinPrefix> futurePrefix = peekJoinPrefix(future);
     REQUIRE(futurePrefix.has_value());
-    CHECK(futurePrefix->protocolVersion == 5);
+    CHECK(futurePrefix->protocolVersion == 6);
     // And protocol 3's 59-byte Join, which M5 sent: the prefix says 3, so the server refuses it as another version.
     j.protocolVersion = 3;
     Bytes m5 = encoded(j);
