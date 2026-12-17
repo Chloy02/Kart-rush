@@ -54,6 +54,9 @@ class BotBrain {
     // The loot point, at least `least` m from `me`, most nearly straight away from `from`: where a bot drives to get
     // clear of something.
     [[nodiscard]] int awayPoint(core::Vec3 me, core::Vec3 from, float least) const;
+    // v1.2's lane discipline, with arena driving: in a lane narrower than a U-turn, when the way to the goal starts
+    // behind the kart, the neighbour of my node most nearly ahead (not behind), to drive on through; -1 for none.
+    [[nodiscard]] int laneExit(const PlannedPose& me, core::Vec3 goal, uint16_t goalNode, bool goalClear) const;
 
     NavQuery nav_; // the brain's own: Detour's query object is not thread-safe
     sim::HandlingDef handling_;
@@ -86,6 +89,7 @@ class BotBrain {
     core::Vec3 progressFrom_{}, leaveFrom_{}, loiterFrom_{};
     core::Vec3 progressHeading_{}, backstopFrom_{}; // FX6: the heading at the last progress; the backstop's disc
     sim::Tick backstopTick_ = 0;
+    bool room_ = true; // v1.2: room for a U-turn at the planned pose (uTurnRoom), with arena driving
 };
 
 } // namespace kr::bots

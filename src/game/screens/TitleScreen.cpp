@@ -63,9 +63,15 @@ const char* pageName(MenuPage p)
     return "unknown";
 }
 
-// This frame's menu move, from the Menu actions' edges; the first wins.
-MenuNav navFrom(const Input& in)
+// This frame's menu move, from the Menu actions' edges; the first wins. In a text field, only its own Select and Back
+// (v1.2, review I2): Space and Backspace reach it as typing, in Input::typed().
+MenuNav navFrom(const Input& in, bool typing)
 {
+    if (typing) {
+        return in.pressed(Action::FieldSelect) ? MenuNav::Select
+               : in.pressed(Action::FieldBack) ? MenuNav::Back
+                                               : MenuNav::None;
+    }
     constexpr std::array<std::pair<Action, MenuNav>, 6> kMoves{{{Action::MenuUp, MenuNav::Up},
                                                                 {Action::MenuDown, MenuNav::Down},
                                                                 {Action::MenuLeft, MenuNav::Left},
@@ -118,7 +124,7 @@ class TitleScreen final : public Screen {
         }
         const Input& in = app_.input();
         const bool capturing = flow_.capturing();
-        run(flow_.update(navFrom(in), capturing ? in.keyPressed() : KeyCode{0},
+        run(flow_.update(navFrom(in, flow_.typing()), capturing ? in.keyPressed() : KeyCode{0},
                          capturing ? std::string_view(in.typed()) : std::string_view{}));
         if (left_) {
             return;
@@ -156,11 +162,13 @@ class TitleScreen final : public Screen {
                  });
     }
 
-    // page: the menu page shown; capturing: a key or the name is being captured.
+    // page: the menu page shown; capturing: a key or the name is being captured; renderer_inits: the renderer's
+    // init() calls so far (v1.2, review I1: the garage's look changes add none).
     [[nodiscard]] std::string telemetry() const override
     {
         return std::string("{\"page\":\"") + pageName(flow_.page()) +
-               "\",\"capturing\":" + (flow_.capturing() ? "true" : "false") + "}";
+               "\",\"capturing\":" + (flow_.capturing() ? "true" : "false") +
+               ",\"renderer_inits\":" + std::to_string(app_.renderer().inits()) + "}";
     }
 
   private:

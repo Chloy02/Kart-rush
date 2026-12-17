@@ -10,6 +10,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-17
+
+v1.2, what v1.1 left: a fourth arena, Lock Yard, bots that drive on through tight lanes instead of turning in them, Lava Isle's outer-road boxes, and the fixes from v1.1's review of the title and menus.
+
+### Added
+
+- **The modern look everywhere in the game, not just the title:** pause is a real menu (Resume, Controls, Quit to title) over the dimmed match, with a Controls page of key icons; the HUD (standings, health and timer, kill feed, weapon panel, wrecked panel, winner banner, name tags) uses the menus' rounded panels; the results screen is a standings table with your XP bar and Play again / Back to title; and the online pages (LAN list, lobby with a roster, ready badges and the arena preview, connecting, disconnected) are menu pages over the live background. All of them take Enter/Space/pad A/mouse to select and Esc/Backspace/pad B/right-click to go back. Proving Grounds' render goldens were re-recorded for the new HUD (the 3D scene is unchanged).
+- **A new arena, Lock Yard** (`--arena lock-yard`), a drained canal lock yard with nothing that kills and nothing overhead:
+  - an 84 m square inside a wall, with a keeper's deck in the middle, 24 m square and 3 m high, sloped gently down on every side and corner;
+  - a 9 m gate tower on the deck, the arena's landmark;
+  - four drained lock basins, 21 m wide and 2.5 m deep, sunk into the ground between the deck and the walls, each with a ramp across its whole width at both ends, so every basin is a lane with a way out at either end;
+  - 16 loot crystals on three levels: 4 on the deck, 8 in the corner yards and one on each basin's floor; 8 spawns, two in each corner yard;
+  - no lava, no drops and no hazard stripe anywhere;
+  - a card on the PLAY page, a choice in the online lobby and on the dedicated server (`--arenas lock-yard`), and one of the live title's arenas.
+  - Bots pass its soak at 7 of 10 seeds, and its gate seeds (R-M4-2), with no environment deaths and all 8 weapons used. `check-all.sh`'s soak step gates it with the other arenas.
+- **Lava Isle's outer-road boxes:** the 4 loot crystals at the outer road's corners, held back in v1.1, are in, so it has 16.
+
+### Changed
+
+- **Protocol 6:** Lock Yard is a new arena id (3), so 1.2 and 1.1 don't play together. A 1.1 game is refused with a version mismatch, and a 1.1 server is not listed on the LAN.
+- **Smarter bots on Lava Isle, Sky Docks and Lock Yard** (an arena opts in; Proving Grounds' bots are unchanged, byte for byte):
+  - **Lane discipline:** a bot driving on in a lane with no room to U-turn (a bridge, a wharf, the outer road, a basin) and a target behind it drives on to the next place it can turn instead of a three-point turn in the lane.
+  - **Leaving is kept:** a bot that backs out of a stall keeps the point it was leaving for, instead of picking one afresh part way round and turning back.
+  - Over 40 seeds, Lava Isle (now with its outer-road boxes) passes its soak at 26 of 40 (23 before) and Sky Docks at 24 of 40 (19 before). Proving Grounds' soaks are byte-identical.
+- **The garage swaps only your kart's model** when you change a look, with no stall on each press.
+- **In a text field,** Space and Backspace only type and delete (Backspace repeats while held), and Enter and Esc only commit and cancel, whatever else is pressed in the same frame.
+- **The arena cards' pictures are drawn off-screen into a texture of their own,** never read back from the window, so a covered or minimised window can't spoil them.
+- **A mouse button held while you return to the title** isn't a click there.
+
+### Known issues
+
+- **Bots still sometimes take 5–15 s to turn round in tight spots.** Over 10 seeds, the soak passes at 5 of 10 on Lava Isle, 7 of 10 on Sky Docks and 7 of 10 on Lock Yard, against the 9 of 10 aimed for; every arena's gate seeds pass.
+- The camera still does not collide with the arena, so it can sit inside Proving Grounds' bridge deck when you drive under it.
+
 ## [1.1.0] - 2026-12-17
 
 v1.1, menus and arenas: a live title and new menus that answer Space and the mouse, then the arena research's changes: a look and music for each arena, Sky Docks as a figure-eight and a spire on Lava Isle.
@@ -115,7 +149,7 @@ Milestone M6, content and polish: all of v1's content, playable from real menus.
 - **Our own mixer** (ADR-001): one audio stream, mixed in its callback, with 8 positional engine voices, 24 effect voices and a music voice with a 0.5 s crossfade, the master, effects and music volumes, and a soft limiter. It replaces raylib's sound pool.
   - **Engines:** a synthesised engine loop for every kart, pitched by its speed and placed by its position.
   - **Effects:** every new weapon's, the jump pads', the teleporters', the lava's and the menus' sounds, all synthesised.
-  - **Music:** three original tracks, composed in code for Kart Rush and rendered at start-up: the menu's (F major, 96 bpm), Proving Grounds' and Lava Isle's (D minor, 144 bpm), and Sky Docks' (G major, 132 bpm). The title, the practice setup and the results play the menu's.
+  - **Music:** three tracks composed in code for Kart Rush and rendered at start-up: the menu's (F major, 96 bpm), Proving Grounds' and Lava Isle's (D minor, 144 bpm), and Sky Docks' (G major, 132 bpm). The title, the practice setup and the results play the menu's.
 - **XP, levels and the save:** a match gives 20 XP for finishing, 10 for each kill (at most 20) and 30 for a win, in practice and online. Level L needs 50 × L × (L − 1) XP, up to level 20.
   - **Settings** live in `~/.config/kartrush/settings.cfg` and the **profile** (XP, matches, kills, wins and your look) in `~/.local/share/kartrush/profile.sav` (with `XDG_CONFIG_HOME` and `XDG_DATA_HOME` honoured; on Windows both in `%APPDATA%\KartRush`). Both are plain `key = value` text and are written atomically.
   - **The profile survives damage:** it carries a checksum, and each save first keeps the last good file as `profile.sav.bak`. A damaged profile is restored from that backup, or else moved aside as `profile.sav.corrupt` (never over an older one) and a fresh one started. A profile from a newer version is played but never written over. On Windows a save retries for up to 0.2 s while another program holds the file.
@@ -182,7 +216,7 @@ Milestone M5, online play.
 - **Rule P11:** tests talk to localhost only. The test binary refuses to bind, connect or send outside 127.0.0.0/8, or to broadcast; every test port is an ephemeral one; and cross-process runs happen in a container with no network.
 - **Release packages:** besides the portable tarball and the Windows zip, every release now has an AppImage, a `.deb` (Debian 10+, Ubuntu 20.04+), an `.rpm` (Fedora, RHEL/AlmaLinux/Rocky 8+) and a Flatpak bundle (runtime `org.freedesktop.Platform` 25.08 from Flathub). `scripts/build-release.sh` makes them all, and `SHA256SUMS`, from the binaries it has built and tested.
 - **The tarball installs:** `install.sh` puts the game in `~/.local/bin` with a menu entry and icons, for one user and without root, and `uninstall.sh` removes it.
-- **Desktop integration:** the app id `io.github.kartrush.KartRush`, a menu entry, AppStream metainfo with an OARS content rating, and an original app icon (an SVG with its PNG sizes, made by `scripts/make-icons.sh`).
+- **Desktop integration:** the app id `io.github.kartrush.KartRush`, a menu entry, AppStream metainfo with an OARS content rating, and a purpose-made app icon (an SVG with its PNG sizes, made by `scripts/make-icons.sh`).
 - **`kartrush.exe` has the icon,** in Explorer and on the game's window and taskbar button, and version information.
 - **`scripts/test-packages.sh IMAGE`:** installs the Linux packages in a clean container (the `.deb` on Debian and Ubuntu, the `.rpm` on Fedora and AlmaLinux, and the tarball and AppImage everywhere), checks that both programs print their version, and validates the installed menu entry and metainfo.
 - **The release workflow,** in HillRush's design: the Linux and Windows halves build in parallel, the Linux packages are tested on 9 distributions at once (Ubuntu 20.04, 22.04 and 24.04, Debian 11 and 12, Fedora 41 and 45, AlmaLinux 8, Arch), and only a `v*` tag publishes the Release, with all six packages and one `SHA256SUMS`, once every build and test has passed. A manual run builds and tests only.

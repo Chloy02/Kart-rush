@@ -3,9 +3,12 @@
 //
 // M6 FX1: the ground map (NavGraph) and the drive that keeps off lethal ground with it. Proving Grounds has no map, so
 // its bots drive as M4's; on Lava Isle and Sky Docks the map marks the lava and the void, measured round rails and
-// walls, and a bot left by an edge, facing it, does not go over.
+// walls, and a bot left by an edge, facing it, does not go over. v1.2: arena driving is an opt-in flag; a kart in a
+// lane narrower than a U-turn drives on to where it can turn; a backstop keeps the leave's point.
+#include "bots/BotBrain.hpp"
 #include "bots/BotDrive.hpp"
 #include "bots/BotFactory.hpp"
+#include "bots/BotPose.hpp"
 #include "bots/BotRig.hpp"
 #include "bots/NavGraph.hpp"
 #include "core/Vec3.hpp"
@@ -15,6 +18,7 @@
 #include "sim/kart/HandlingDef.hpp"
 #include "sim/kart/KartState.hpp"
 #include "sim/match/MatchRules.hpp"
+#include "sim/match/Weapons.hpp"
 #include "sim/tools/BotHook.hpp"
 #include "sim/world/ArenaDef.hpp"
 #include "sim/world/Arenas.hpp"
@@ -23,6 +27,7 @@
 #include <cmath>
 #include <cstdint>
 #include <doctest/doctest.h>
+#include <memory>
 #include <span>
 
 using namespace kr;
@@ -46,6 +51,43 @@ int fallsAlone(const sim::ArenaDef& arena, Vec3 at, float yawRad, int seconds)
     return falls;
 }
 
+// A live kart at `ground` facing yawRad (0 is +z), moving along its forward at speed.
+sim::KartState& put(sim::WorldState& w, uint8_t seat, Vec3 ground, float yawRad, float speed = 0.0f)
+{
+    const sim::HandlingDef h;
+    sim::placeKart(w.karts.at(seat), h, ground + Vec3{0.0f, sim::rideHeight(h), 0.0f}, yawRad, speed);
+    return w.karts.at(seat);
+}
+
+// A normal bot in seat 0 on Lava Isle's shared graph.
+std::unique_ptr<bots::BotBrain> lavaBrain()
+{
+    const sim::ArenaDef lava = sim::lavaIsle();
+    sim::BotRequest r;
+    r.arena = &lava;
+    r.rules = test::botCombatRules();
+    r.seat = 0;
+    r.botMask = 0xFF;
+    r.level = sim::BotLevel::Normal;
+    return std::make_unique<bots::BotBrain>(bots::sharedNavGraph(lava, sim::HandlingDef{}), r);
+}
+
+// The server's start-up plans from one state, then the plan 12 ticks on.
+void planFrom(bots::BotBrain& b, const sim::WorldState& w)
+{
+    for (int ahead = 0; ahead <= bots::kPlanAheadTicks; ++ahead) {
+        static_cast<void>(b.think(w, 0, w.tick + static_cast<sim::Tick>(ahead)));
+    }
+}
+
+// The brain's aim, ahead of seat 0's planned pose (cosine above 0).
+bool aimAhead(const bots::BotBrain& b, const sim::WorldState& w)
+{
+    const bots::PlannedPose p = bots::plannedPose(w.karts[0]);
+    const Vec3 to = b.aim() - p.position;
+    return to.x * p.forward.x + to.z * p.forward.z > 0.0f;
+}
+
 } // namespace
 
 TEST_SUITE("bots/arena-drive") {
@@ -54,6 +96,82 @@ TEST_CASE("Proving Grounds has no ground map, so its bots drive as M4's")
     const auto pg = test::provingGroundsNav();
     CHECK_FALSE(pg->hasGround());
     CHECK(std::isinf(pg->lethalDistance(sim::proving::kOpenSiteCentre)));
+}
+
+TEST_CASE("arena driving is opt-in (v1.2): off on Proving Grounds, on for Lava Isle and Sky Docks, and an arena with "
+          "no hazard boxes that opts in gets a ground map whose walled floor is nowhere near lethal")
+{
+    CHECK_FALSE(sim::provingGrounds().arenaDriving);
+    CHECK(sim::lavaIsle().arenaDriving);
+    CHECK(sim::skyDocks().arenaDriving);
+    sim::ArenaDef walled = sim::provingGrounds(); // no hazards: only where there is no floor is lethal
+    walled.arenaDriving = true;
+    const bots::NavGraph g(walled, sim::HandlingDef{});
+    REQUIRE(g.hasGround());
+    CHECK(g.lethalDistance(sim::proving::kOpenSiteCentre) > 20.0f);
+    CHECK_FALSE(std::isinf(g.lethalDistance(sim::proving::kOpenSiteCentre)));
+}
+
+TEST_CASE("uTurnRoom (v1.2): none on Lava Isle's 8 m outer road, room on its open floor")
+{
+    const sim::HandlingDef h;
+    const auto lava = bots::sharedNavGraph(sim::lavaIsle(), h);
+    sim::KartState k{};
+    sim::placeKart(k, h, Vec3{43.0f, sim::rideHeight(h), 30.0f}, 0.0f, 8.0f); // the east road, heading north
+    CHECK_FALSE(bots::uTurnRoom(bots::plannedPose(k), *lava, h));
+    sim::placeKart(k, h, Vec3{0.0f, sim::rideHeight(h), 30.0f}, 0.0f, 8.0f); // north of the pit, 17 m from the rim
+    CHECK(bots::uTurnRoom(bots::plannedPose(k), *lava, h));
+}
+
+TEST_CASE("lane discipline (v1.2): with its target behind, a kart on Lava Isle's outer road drives on, where on the "
+          "open floor it turns round")
+{
+    struct Case {
+        const char* where;
+        Vec3 me, them;
+        bool ahead;
+    };
+    for (const Case& c : {Case{"the east road", {43.0f, 0.0f, 30.0f}, {43.0f, 0.0f, 5.0f}, true},
+                          Case{"the open floor", {0.0f, 0.0f, 30.0f}, {0.0f, 0.0f, 14.0f}, false}}) {
+        CAPTURE(c.where);
+        sim::WorldState w = sim::emptyWorld(1);
+        w.tick = 600;
+        sim::KartState& me = put(w, 0, c.me, 0.0f, 8.0f); // heading north, the target south of it
+        me.weapon = static_cast<uint8_t>(sim::WeaponKind::TriRockets);
+        me.ammo = sim::weaponDef(sim::WeaponKind::TriRockets).ammo;
+        put(w, 1, c.them, 0.0f);
+        const auto b = lavaBrain();
+        planFrom(*b, w);
+        REQUIRE(b->goal() == bots::BotBrain::Goal::Target);
+        CHECK(aimAhead(*b, w) == c.ahead);
+    }
+}
+
+TEST_CASE("a backstop during a leave keeps the leave's point (v1.2), though the kart has turned round since")
+{
+    // A kart that never moves: the watchdog leaves at 1.5 s for the point most nearly ahead; turned round at 1.7 s,
+    // the backstop at 2.5 s keeps that point (picked afresh, it would lie the other way), so the aim holds.
+    sim::WorldState w = sim::emptyWorld(1);
+    w.tick = 600;
+    put(w, 0, {0.0f, 0.0f, 30.0f}, 0.0f);
+    put(w, 1, {-30.0f, 0.0f, -30.0f}, 0.0f);
+    const auto b = lavaBrain();
+    planFrom(*b, w);
+    const sim::Tick start = w.tick;
+    Vec3 before{};
+    while (w.tick < start + 160) {
+        ++w.tick;
+        if (w.tick == start + 100) {
+            put(w, 0, {0.0f, 0.0f, 30.0f}, 3.1415927f);
+        }
+        static_cast<void>(b->think(w, 0, w.tick + bots::kPlanAheadTicks));
+        if (w.tick == start + 120) {
+            REQUIRE(b->goal() == bots::BotBrain::Goal::Recover);
+            before = b->aim();
+        }
+    }
+    CHECK(b->goal() == bots::BotBrain::Goal::Recover);
+    CHECK(b->aim() == before);
 }
 
 TEST_CASE("Lava Isle's ground map: the pit is lethal, its rim 3 m off is near it, and the rim wall shuts the sea out")

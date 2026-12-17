@@ -15,21 +15,23 @@
 
 namespace kr::sim {
 
-enum class ArenaId : uint8_t { ProvingGrounds = 0, LavaIsle = 1, SkyDocks = 2 };
-inline constexpr int kArenaCount = 3;
+enum class ArenaId : uint8_t { ProvingGrounds = 0, LavaIsle = 1, SkyDocks = 2, LockYard = 3 }; // LockYard: v1.2
+inline constexpr int kArenaCount = 4;
 
 // The arena's definition. A value no arena has gives an empty ArenaDef, which validateArena rejects.
 [[nodiscard]] ArenaDef arenaDef(ArenaId id);
 // The id whose kebab name is exactly `kebab` ("lava-isle"); anything else, "lava_isle" included, is nullopt.
 [[nodiscard]] std::optional<ArenaId> parseArenaName(std::string_view kebab);
-// "proving-grounds", "lava-isle", "sky-docks": arenaDef(id).name. "" for a value no arena has.
+// "proving-grounds", "lava-isle", "sky-docks", "lock-yard": arenaDef(id).name. "" for a value no arena has.
 [[nodiscard]] std::string_view arenaName(ArenaId id);
-// "Proving Grounds", "Lava Isle", "Sky Docks", for menus. "" for a value no arena has.
+// "Proving Grounds", "Lava Isle", "Sky Docks", "Lock Yard", for menus. "" for a value no arena has.
 [[nodiscard]] std::string_view arenaTitle(ArenaId id);
 
 // The two M6 arenas, built in LavaIsle.cpp and SkyDocks.cpp (original layouts; see D8).
 [[nodiscard]] ArenaDef lavaIsle();
 [[nodiscard]] ArenaDef skyDocks();
+// v1.2's hazard-free arena, built in LockYard.cpp (original layout; the arena report's P2-1).
+[[nodiscard]] ArenaDef lockYard();
 
 // "" or the first problem, naming what it is about ("spawn 3", "loot point 4", "teleporter 0", "prop 1"):
 //   - 10 to 16 loot points;

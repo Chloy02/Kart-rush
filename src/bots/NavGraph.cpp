@@ -226,10 +226,10 @@ void require(bool ok, const char* step)
     }
 }
 
-// Recast's poly mesh of the soup, with D6's settings, B1's area cells and D11's holes; and, with hazard boxes, FX1's
-// ground map of the heightfield.
+// Recast's poly mesh of the soup, with D6's settings, B1's area cells and D11's holes; and, for an arena that opts in
+// to arena driving (v1.2; before, one with hazard boxes), FX1's ground map of the heightfield.
 Owned<rcPolyMesh> buildPolyMesh(const Soup& soup, float radius, const NavConfig& c, std::span<const FloorBox> holes,
-                                std::span<const sim::HazardBox> hazards, float ride, Ground& ground)
+                                std::span<const sim::HazardBox> hazards, bool withGround, float ride, Ground& ground)
 {
     const int nv = static_cast<int>(soup.verts.size() / 3), nt = static_cast<int>(soup.tris.size() / 3);
     if (nt == 0) {
@@ -266,7 +266,7 @@ Owned<rcPolyMesh> buildPolyMesh(const Soup& soup, float radius, const NavConfig&
     Owned<rcCompactHeightfield> chf{rcAllocCompactHeightfield(), rcFreeCompactHeightfield};
     require(chf && rcBuildCompactHeightfield(&ctx, cfg.walkableHeight, cfg.walkableClimb, *hf, *chf),
             "the compact heightfield");
-    if (!hazards.empty()) {
+    if (withGround) {
         ground = buildGround(*hf, hazards, ride);
     }
     hf.reset();
@@ -352,7 +352,7 @@ struct NavGraph::Impl {
     std::vector<uint16_t> next; // [from * n + to]
     std::vector<float> dist;    // [from * n + to]
     NavBuildStats stats;
-    Ground ground; // empty without hazard boxes
+    Ground ground; // empty unless the arena opts in to arena driving
 };
 
 NavGraph::NavGraph(const sim::ArenaDef& arena, const sim::HandlingDef& handling, const NavConfig& config)
@@ -369,7 +369,7 @@ NavGraph::NavGraph(const sim::ArenaDef& arena, const sim::HandlingDef& handling,
     const float radius = handling.chassisRadius + config.crossTrack;
     const float ride = sim::rideHeight(handling);
     Owned<rcPolyMesh> pm = buildPolyMesh(soup, radius, config, featureHoles(arena.features, radius, ride),
-                                         arena.features.hazards, ride, g.ground);
+                                         arena.features.hazards, arena.arenaDriving, ride, g.ground);
     if (pm->npolys > config.maxNodes || pm->npolys >= kNoNode) {
         throw std::runtime_error("NavGraph: " + std::to_string(pm->npolys) +
                                  " polygons, more than NavConfig::maxNodes (" + std::to_string(config.maxNodes) +
@@ -480,6 +480,16 @@ core::Vec3 NavGraph::portal(uint16_t from, uint16_t to) const
         }
     }
     return centroid(to);
+}
+
+int NavGraph::degree(uint16_t node) const
+{
+    return static_cast<int>(impl_->edges.at(node).size());
+}
+
+uint16_t NavGraph::neighbour(uint16_t node, int i) const
+{
+    return impl_->edges.at(node).at(static_cast<std::size_t>(i)).to;
 }
 
 float NavGraph::pathDistance(core::Vec3 p, uint16_t np, core::Vec3 q, uint16_t nq) const

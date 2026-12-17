@@ -128,4 +128,27 @@ using CardArt = std::function<bool(int card, UiRect where, uint8_t alpha)>;
 void drawMenu(const Menu& m, const MenuLayout& layout, const MenuMotion& motion, const MenuChrome& chrome,
               const CardArt& art = {});
 
+// ---- v1.2: the menus' look, shared with the match's HUD and its menus (Hud.cpp, PracticeScreen) -----------------
+
+enum class TextAlign : uint8_t { Left, Centre, Right };
+inline constexpr Rgba8 kUiInk{242, 242, 250, 255}, kUiInkDark{22, 18, 38, 255}, kUiDim{190, 186, 214, 255};
+inline constexpr Rgba8 kUiAccent{255, 198, 58, 255};
+// A rounded panel with the menus' soft shadow and glass edge; scale is menuScale's.
+void drawUiPanel(const UiRect& r, float radius, Rgba8 fill, float scale, bool shadow = true);
+// Text in the menus' font, vertically centred in the box; shrunk to fit its width, down to minPx when that is set.
+void drawUiText(const std::string& text, const UiRect& box, float px, Rgba8 ink, TextAlign align = TextAlign::Left,
+                bool shadow = false, bool bold = false, float minPx = 0.0f);
+[[nodiscard]] float uiTextWidth(const std::string& text, float px);
+// A key's cap ("Space"), or with `gamepad` a face button's disc (one letter): h tall at x, y; returns its width.
+float drawKeycap(const std::string& glyph, float x, float y, float h, float px, bool gamepad);
+
+// ---- v1.2 (the online screens): Menu's look for what a screen draws beside its page --------------------------------
+
+enum class MenuTone : uint8_t { Ink, Dim, Accent, Dark };
+// `text` in `box`, vertically centred: align -1 left, 0 centred, 1 right; shrunk to fit the box's width down to 70%.
+// The light tones get the menus' soft drop shadow.
+void drawMenuText(const std::string& text, UiRect box, float px, MenuTone tone, int align = -1);
+// The menus' rounded glass panel, with their soft shadow and edge, or filled with the accent; radius in pixels.
+void drawMenuPanel(UiRect r, float radius, float uiScale, bool accent = false);
+
 } // namespace kr::game

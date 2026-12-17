@@ -31,7 +31,8 @@ class Input {
     // M6 D20: the key that went down this frame, as raylib's code (GetKeyPressed), 0 for none; rebinding captures
     // through it. 0 in exclusive mode.
     [[nodiscard]] KeyCode keyPressed() const { return keyPressed_; }
-    // M6 D25: the text typed this frame (GetCharPressed), its ASCII characters only; empty in exclusive mode.
+    // M6 D25: the text typed this frame (GetCharPressed), its ASCII characters only; empty in exclusive mode. v1.2: led
+    // by a '\b' when Backspace went down or repeated (raylib's key queue has no repeats; held letters repeat here).
     [[nodiscard]] const std::string& typed() const { return typed_; }
     // v1.1: App calls it when the screen changes, so the press that started a match does not fire (swallowFire).
     void swallowHeldFire() { swallowFire_ = true; }

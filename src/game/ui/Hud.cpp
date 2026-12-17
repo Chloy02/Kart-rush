@@ -1,13 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Kart Rush contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The HUD: every element on an opaque panel (HudLayout.hpp has the rectangles). M2's frame is drawn in raylib's
-// built-in font (D6), exactly as M2 drew it; the match HUD in the HUD font (M3 D19).
+// The HUD. M2's frame (combat off) is drawn in raylib's built-in font (D6) on opaque panels, exactly as M2 drew it; the
+// match HUD, v1.2, in the menus' look and font (Menu.hpp's shared drawing): rounded glass panels a little denser than
+// the menus' (215 of 255) so white text keeps >= 4.5:1 over the brightest arena, the accent for your own row and the
+// main readouts, keycaps for keys. HudLayout.hpp has the rectangles.
 #include "game/ui/Hud.hpp"
 
 #include "game/app/SeatName.hpp"
 #include "game/render/Palette.hpp"
 #include "game/ui/HudLayout.hpp"
+#include "game/ui/Menu.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,19 +25,14 @@ namespace {
 
 constexpr Color kPanel{kHudPanelColor.r, kHudPanelColor.g, kHudPanelColor.b, kHudPanelColor.a};
 constexpr Color kInk{240, 240, 250, 255};
-constexpr Color kDim{150, 146, 172, 255};  // the results' column heads
-constexpr Color kGold{255, 208, 84, 255};  // your rows, the banner
-constexpr Color kBarBack{62, 56, 84, 255}; // a health bar's empty part
-constexpr Color kHpGood{92, 200, 104, 255}, kHpLow{226, 74, 52, 255};
+constexpr Rgba8 kGlass{14, 18, 42, 215};
+constexpr Rgba8 kChip{14, 18, 42, 255}; // the Status chip: opaque, so its inside is the HUD's alone (the goldens)
+constexpr Rgba8 kBarBack{0, 0, 0, 120}; // a bar's empty part
+constexpr Rgba8 kHpGood{92, 214, 110, 255}, kHpLow{240, 84, 60, 255};
 constexpr int kLowHealth = 30;
 constexpr int kFontPx = 64; // the atlas's glyph size: the HUD's text is at most about this tall at 1080p
 
 Font gFont{}; // the HUD font, once initHud has loaded it
-
-Color rgba(Rgba8 c)
-{
-    return {c.r, c.g, c.b, c.a};
-}
 
 int whole(float v)
 {
@@ -46,8 +44,7 @@ void fill(const UiRect& r, Color c = kPanel)
     DrawRectangle(whole(r.x), whole(r.y), whole(r.w), whole(r.h), c);
 }
 
-// M2's text: centred in r, in raylib's font. DrawText floors its size at 10 pixels (the default font's own), so below
-// the window's 800 x 450 minimum the pause overlay's 16-unit lines come out wider than their panel.
+// M2's text: centred in r, in raylib's font. DrawText floors its size at 10 pixels (the default font's own).
 void centred(const char* text, const UiRect& r, float logicalSize, float scale)
 {
     const int size = std::max(whole(logicalSize * scale), 10);
@@ -55,30 +52,42 @@ void centred(const char* text, const UiRect& r, float logicalSize, float scale)
              whole(r.y + (r.h - static_cast<float>(size)) / 2.0f), size, kInk);
 }
 
-// The match HUD's text, in the HUD font (raylib's if it did not load), in r with a 10-unit inset on the aligned side.
-enum class Align : uint8_t { Left, Centre, Right };
-void label(const std::string& text, const UiRect& r, float logicalSize, float scale, Align align = Align::Centre,
-           Color ink = kInk)
-{
-    const Font font = gFont.texture.id != 0 ? gFont : GetFontDefault();
-    const float size = std::max(std::round(logicalSize * scale), 10.0f);
-    const float spacing = size / 20.0f;
-    const float width = MeasureTextEx(font, text.c_str(), size, spacing).x;
-    const float inset = 10.0f * scale;
-    const float x = align == Align::Left    ? r.x + inset
-                    : align == Align::Right ? r.x + r.w - inset - width
-                                            : r.x + (r.w - width) / 2.0f;
-    DrawTextEx(font, text.c_str(), {std::round(x), std::round(r.y + (r.h - size) / 2.0f)}, size, spacing, ink);
-}
+// The match HUD's pieces, in logical units times s (uiScale); the menus' helpers take pixels and menuScale (s / 1.5).
+struct Ui {
+    float s;
+    [[nodiscard]] float ms() const { return s / 1.5f; }
+    void panel(const UiRect& r, Rgba8 fill = kGlass, float radius = 12.0f, bool shadow = true) const
+    {
+        drawUiPanel(r, radius * s, fill, ms(), shadow);
+    }
+    // Text with a 12-unit inset on the aligned side, shadowed when it is light.
+    void text(const std::string& t, const UiRect& r, float size, Rgba8 ink = kUiInk, TextAlign a = TextAlign::Centre,
+              bool bold = false) const
+    {
+        const float inset = a == TextAlign::Centre ? 0.0f : 12.0f * s;
+        const UiRect box{a == TextAlign::Left ? r.x + inset : r.x, r.y, r.w - inset, r.h};
+        drawUiText(t, box, size * s, ink, a, ink.r + ink.g + ink.b > 384, bold, kHudMinText * s);
+    }
+    void bar(const UiRect& r, float fraction, Rgba8 full) const
+    {
+        drawUiPanel(r, r.h / 2.0f, kBarBack, ms(), false);
+        const float w = r.w * std::clamp(fraction, 0.0f, 1.0f);
+        if (w > 0.5f) {
+            DrawRectangleRounded({r.x, r.y, std::max(w, r.h), r.h}, 1.0f, 8, {full.r, full.g, full.b, full.a});
+        }
+    }
+    // A pill fitted to the text, against r's right edge (or centred), and the text in it.
+    void pill(const std::string& t, const UiRect& r, float size, Rgba8 fill, Rgba8 ink, bool right) const
+    {
+        const float w = std::min(uiTextWidth(t, size * s) + 28.0f * s, r.w);
+        const UiRect p{right ? r.x + r.w - w : r.x + (r.w - w) / 2.0f, r.y, w, r.h};
+        panel(p, fill, r.h / (2.0f * s), true);
+        text(t, p, size, ink, TextAlign::Centre, ink.r + ink.g + ink.b < 384);
+    }
+};
 
-void healthBar(const UiRect& r, int health, Color full)
-{
-    fill(r, kBarBack);
-    fill({r.x, r.y, healthBarWidth(health, r.w), r.h}, full);
-}
-
-// Over each listed kart: its name on a small panel, and its health bar in its seat colour.
-void drawTags(const HudModel& m, int w, int h, float s)
+// Over each listed kart: its name on a small pill, and its health bar in its seat colour.
+void drawTags(const HudModel& m, int w, int h, const Ui& ui)
 {
     for (const HudTag& tag : m.tags) {
         const std::optional<ScreenPoint> at = worldToScreen(m.view, tag.position + core::Vec3{0, kTagLiftM, 0}, w, h);
@@ -86,96 +95,78 @@ void drawTags(const HudModel& m, int w, int h, float s)
             continue;
         }
         const UiRect bar = tagBar(*at, w, h);
-        const UiRect name = within(bar, -10, -20, 60, 18, s); // centred over the 40-unit bar
-        fill(name);
-        label(seatName(tag.seat, m.ownSeat), name, 14, s);
-        healthBar(bar, tag.health, rgba(pal::kSeatColors[tag.seat % pal::kSeatColors.size()]));
+        ui.pill(seatName(tag.seat, m.ownSeat), within(bar, -38, -28, 120, 24, ui.s), kHudSmallText, kGlass, kUiInk,
+                false);
+        const Rgba8 seat = pal::kSeatColors[tag.seat % pal::kSeatColors.size()];
+        ui.bar(bar, healthBarWidth(tag.health, 1.0f), seat);
     }
 }
 
-void drawLeaderboard(const HudModel& m, int w, int h, float s)
+void drawLeaderboard(const HudModel& m, int w, int h, const Ui& ui)
 {
+    ui.panel(hudPanel(HudPanel::Leaderboard, w, h));
     const UiRect head = leaderboardLine(0, w, h);
-    fill(head);
-    label(rankText(m.standings, m.ownSeat), head, 24, s);
+    ui.text(rankText(m.standings, m.ownSeat), head, kHudBigText, kUiAccent, TextAlign::Left, true);
+    ui.text("SCORE", head, kHudSmallText, kUiDim, TextAlign::Right);
     const std::vector<sim::StandingRow> rows = leaderboardRows(m.standings, m.ownSeat);
     for (size_t i = 0; i < rows.size(); ++i) {
         const UiRect line = leaderboardLine(i + 1, w, h);
-        const Color ink = rows[i].seat == m.ownSeat ? kGold : kInk;
-        fill(line);
-        label(std::to_string(rows[i].rank) + ". " + seatName(rows[i].seat, m.ownSeat), line, 20, s, Align::Left, ink);
-        label(std::to_string(rows[i].score), line, 20, s, Align::Right, ink);
-    }
-}
-
-// The results' columns: rank, name, score, deaths (logical x and width in the 640-unit panel).
-constexpr std::array<std::array<float, 2>, 4> kResultsCells{{{0, 80}, {80, 260}, {340, 140}, {480, 160}}};
-
-void drawResults(const HudModel& m, int w, int h, float s)
-{
-    const auto row = [s](const UiRect& line, const std::array<std::string, 4>& cells, float size, Color ink) {
-        for (size_t c = 0; c < cells.size(); ++c) {
-            const UiRect cell{line.x + s * kResultsCells[c][0], line.y, s * kResultsCells[c][1], line.h};
-            label(cells[c], cell, size, s, c == 1 ? Align::Left : Align::Centre, ink);
+        const bool own = rows[i].seat == m.ownSeat;
+        if (own) { // your row: accent filled, dark ink, bold, so it is not colour alone
+            ui.panel(within(line, 6, 1, (line.w / ui.s) - 12, (line.h / ui.s) - 2, ui.s), kUiAccent, 8, false);
         }
-    };
-    fill(hudPanel(HudPanel::Results, w, h));
-    label(kResultsTitle, resultsLine(0, w, h), 36, s, Align::Centre, kGold);
-    row(resultsLine(1, w, h), {kResultsColumns[0], kResultsColumns[1], kResultsColumns[2], kResultsColumns[3]}, 16,
-        kDim);
-    for (size_t i = 0; i < std::min(m.standings.size(), kResultsRows); ++i) {
-        const sim::StandingRow& r = m.standings[i];
-        row(resultsLine(2 + i, w, h),
-            {std::to_string(r.rank), seatName(r.seat, m.ownSeat), std::to_string(r.score), std::to_string(r.deaths)},
-            20, r.seat == m.ownSeat ? kGold : kInk);
+        const Rgba8 ink = own ? kUiInkDark : kUiInk;
+        ui.text(std::to_string(rows[i].rank) + ".  " + seatName(rows[i].seat, m.ownSeat), line, kHudTextSize, ink,
+                TextAlign::Left, own);
+        ui.text(std::to_string(rows[i].score), line, kHudTextSize, ink, TextAlign::Right, own);
     }
-    label(kResultsFooter, resultsLine(2 + kResultsRows, w, h), 20, s);
 }
 
-// M3's match HUD, under the join message and the pause overlay.
-void drawMatch(const HudModel& m, int w, int h, float s)
+// M3's match HUD, under the join message.
+void drawMatch(const HudModel& m, int w, int h, const Ui& ui)
 {
-    drawTags(m, w, h, s); // under the panels
-    drawLeaderboard(m, w, h, s);
+    drawTags(m, w, h, ui); // under the panels
+    drawLeaderboard(m, w, h, ui);
 
-    fill(hudPanel(HudPanel::Vitals, w, h));
+    ui.panel(hudPanel(HudPanel::Vitals, w, h));
     const UiRect hp = hpBar(w, h);
-    healthBar(hp, m.health, m.health <= kLowHealth ? kHpLow : kHpGood);
-    label(std::to_string(std::max(m.health, 0)), hp, 16, s);
-    label(formatTimer(m.ticksLeft), timerBox(w, h), 24, s);
+    ui.bar(hp, healthBarWidth(m.health, 1.0f), m.health <= kLowHealth ? kHpLow : kHpGood);
+    ui.text(std::to_string(std::max(m.health, 0)) + " HP", hp, kHudSmallText);
+    ui.text(formatTimer(m.ticksLeft), timerBox(w, h), kHudBigText, kUiInk, TextAlign::Centre, true);
 
     const UiRect status = hudPanel(HudPanel::Status, w, h);
-    fill(status);
-    label(statusText(m.fps, m.pingMs), status, kHudTextSize, s);
+    ui.panel(status, kChip, status.h / (2.0f * ui.s), false);
+    ui.text(statusText(m.fps, m.pingMs), status, kHudSmallText, kUiDim);
 
     if (!m.banner.empty()) {
-        const UiRect banner = hudPanel(HudPanel::Banner, w, h);
-        fill(banner);
-        label(m.banner, banner, 30, s, Align::Centre, kGold);
+        ui.pill(m.banner, hudPanel(HudPanel::Banner, w, h), kHudBannerText, kUiAccent, kUiInkDark, false);
     }
     for (size_t i = 0; i < std::min(m.killFeed.size(), kFeedLines); ++i) {
-        const UiRect line = killFeedLine(i, w, h);
-        fill(line);
-        label(m.killFeed[i], line, 18, s, Align::Right);
+        ui.pill(m.killFeed[i], killFeedLine(i, w, h), kHudSmallText, kGlass, kUiInk, true);
     }
     const std::string weapon = weaponText(m.weapon, m.ammo, m.weaponCooldown);
     if (!weapon.empty()) {
         const UiRect panel = hudPanel(HudPanel::Weapon, w, h);
-        fill(panel);
-        label(weapon, panel, 26, s);
-        if (m.charge) {
-            const UiRect bar = chargeBar(w, h);
-            fill(bar, kBarBack);
-            fill({bar.x, bar.y, bar.w * std::clamp(*m.charge, 0.0f, 1.0f), bar.h}, kGold);
+        ui.panel(panel);
+        const UiRect line = within(panel, 0, 4, panel.w / ui.s, 40, ui.s);
+        ui.text(weapon, line, kHudTextSize, kUiAccent, TextAlign::Left, true);
+        if (!m.fireKey.empty()) { // the key that fires it, as a keycap at the right
+            const float capH = 28.0f * ui.s, px = kHudSmallText * ui.s;
+            const float capW = m.gamepad && m.fireKey.size() == 1 ? capH : uiTextWidth(m.fireKey, px) + capH * 0.5f;
+            drawKeycap(m.fireKey, line.x + line.w - 12.0f * ui.s - std::max(capW, capH),
+                       line.y + (line.h - capH) / 2.0f, capH, px, m.gamepad);
+        }
+        if (m.weapon == sim::WeaponKind::Boomer) { // its charge, while fire is held
+            ui.bar(chargeBar(w, h), m.charge.value_or(0.0f), kUiAccent);
         }
     }
     if (m.wrecked) {
-        fill(hudPanel(HudPanel::Wrecked, w, h));
-        label(wreckedText(m.killer, m.ownSeat), wreckedLine(0, w, h), 32, s, Align::Centre, kHpLow);
-        label(respawnText(m.respawnTicks), wreckedLine(1, w, h), 20, s);
-    }
-    if (m.results) {
-        drawResults(m, w, h, s);
+        const UiRect panel = hudPanel(HudPanel::Wrecked, w, h);
+        ui.panel(panel);
+        DrawRectangleRounded({panel.x + 18.0f * ui.s, panel.y, panel.w - 36.0f * ui.s, 5.0f * ui.s}, 1.0f, 6,
+                             {kHpLow.r, kHpLow.g, kHpLow.b, kHpLow.a}); // a red edge: the bad news
+        ui.text(wreckedText(m.killer, m.ownSeat), wreckedLine(0, w, h), kHudHeadline, kUiInk, TextAlign::Centre, true);
+        ui.text(respawnText(m.respawnTicks), wreckedLine(1, w, h), kHudTextSize, kUiAccent);
     }
 }
 
@@ -212,13 +203,12 @@ void shutdownHud()
 void drawHud(const HudModel& m, int screenWidth, int screenHeight)
 {
     const float s = uiScale(screenWidth, screenHeight);
-    // While match is false, M2's frame pixel for pixel: its panels in raylib's font (review I5).
-    const auto say = [&m, s](const char* text, const UiRect& r, float size) {
-        m.match ? label(text, r, size, s) : centred(text, r, size, s);
-    };
+    const Ui ui{s};
     if (m.match) {
-        drawMatch(m, screenWidth, screenHeight, s);
-    } else {
+        if (!m.results) { // the results are a menu over the match, with their own card
+            drawMatch(m, screenWidth, screenHeight, ui);
+        }
+    } else { // M2's frame pixel for pixel: its panels in raylib's font (review I5)
         const UiRect title = hudPanel(HudPanel::Title, screenWidth, screenHeight);
         const UiRect status = hudPanel(HudPanel::Status, screenWidth, screenHeight);
         fill(title);
@@ -228,13 +218,73 @@ void drawHud(const HudModel& m, int screenWidth, int screenHeight)
     }
     if (!m.synced) {
         const UiRect join = joinPanel(screenWidth, screenHeight);
-        fill(join);
-        say(kHudJoining, join, kHudTextSize);
+        if (m.match) {
+            ui.panel(join);
+            ui.text(kHudJoining, join, kHudTextSize);
+        } else {
+            fill(join);
+            centred(kHudJoining, join, kHudTextSize, s);
+        }
     }
-    if (m.paused) {
-        fill(pausePanel(screenWidth, screenHeight));
-        for (size_t i = 0; i < kPauseLines.size(); ++i) {
-            say(kPauseLines[i].text, pauseLine(i, screenWidth, screenHeight), kPauseLines[i].size);
+}
+
+void drawResultsCard(const HudModel& m, int xpGained, int level, float levelProgress, int w, int h)
+{
+    const Ui ui{uiScale(w, h)};
+    ui.panel(hudPanel(HudPanel::Results, w, h), kGlass, 16);
+    const auto row = [&ui](const UiRect& line, const std::array<std::string, 4>& cells, float size, Rgba8 ink,
+                           bool bold) {
+        for (size_t c = 0; c < cells.size(); ++c) {
+            const UiRect cell{line.x + ui.s * kResultsCells[c][0], line.y, ui.s * kResultsCells[c][1], line.h};
+            ui.text(cells[c], cell, size, ink, c == 1 ? TextAlign::Left : TextAlign::Centre, bold);
+        }
+    };
+    row(resultsLine(0, w, h), {kResultsColumns[0], kResultsColumns[1], kResultsColumns[2], kResultsColumns[3]},
+        kHudSmallText, kUiDim, false);
+    for (size_t i = 0; i < std::min(m.standings.size(), kResultsRows); ++i) {
+        const sim::StandingRow& r = m.standings[i];
+        const UiRect line = resultsLine(1 + i, w, h);
+        const bool own = r.seat == m.ownSeat;
+        if (own) {
+            ui.panel(within(line, 8, 1, (line.w / ui.s) - 16, (line.h / ui.s) - 2, ui.s), kUiAccent, 8, false);
+        }
+        row(line,
+            {std::to_string(r.rank), seatName(r.seat, m.ownSeat), std::to_string(r.score), std::to_string(r.deaths)},
+            kHudTextSize, own ? kUiInkDark : kUiInk, own);
+    }
+    const UiRect xp = resultsLine(1 + kResultsRows, w, h);
+    const UiRect gained{xp.x + 8.0f * ui.s, xp.y, 150.0f * ui.s, xp.h};
+    ui.text("+" + std::to_string(xpGained) + " XP", gained, kHudBigText, kUiAccent, TextAlign::Left, true);
+    ui.text("LEVEL " + std::to_string(level), {gained.x + gained.w, xp.y, 120.0f * ui.s, xp.h}, kHudSmallText);
+    const float barX = gained.x + gained.w + 128.0f * ui.s;
+    ui.bar({barX, xp.y + xp.h / 2.0f - 6.0f * ui.s, xp.x + xp.w - 22.0f * ui.s - barX, 12.0f * ui.s}, levelProgress,
+           kUiAccent);
+}
+
+void drawControlsCard(std::span<const ControlRow> rows, int w, int h)
+{
+    const Ui ui{uiScale(w, h)};
+    ui.panel(hudPanel(HudPanel::Results, w, h), kGlass, 16);
+    const auto cell = [&ui](const UiRect& line, size_t c) {
+        return UiRect{line.x + ui.s * kResultsCells[c][0], line.y, ui.s * kResultsCells[c][1], line.h};
+    };
+    const UiRect head = resultsLine(0, w, h);
+    const float capH = 24.0f * ui.s, px = kHudMinText * ui.s, gap = 6.0f * ui.s;
+    ui.text("KEYBOARD", {cell(head, 1).x + ui.s * 120, head.y, cell(head, 1).w, head.h}, kHudSmallText, kUiDim,
+            TextAlign::Left);
+    ui.text("GAMEPAD", {cell(head, 2).x + ui.s * 80, head.y, ui.s * 180, head.h}, kHudSmallText, kUiDim,
+            TextAlign::Left);
+    for (size_t i = 0; i < rows.size() && i < kResultsRows; ++i) {
+        const UiRect line = resultsLine(1 + i, w, h);
+        ui.text(rows[i].action, {line.x, line.y, ui.s * 220, line.h}, kHudTextSize, kUiInk, TextAlign::Left);
+        const float y = line.y + (line.h - capH) / 2.0f;
+        float x = cell(line, 1).x + ui.s * 120;
+        for (const std::string& k : rows[i].keys) {
+            x += drawKeycap(k, x, y, capH, px, false) + gap;
+        }
+        x = cell(line, 2).x + ui.s * 80;
+        for (const std::string& b : rows[i].pad) {
+            x += drawKeycap(b, x, y, capH, px, true) + gap;
         }
     }
 }

@@ -460,6 +460,28 @@ SceneLook sceneLookFor(std::string_view arenaName)
                       .rampGentle = {156, 170, 186, 255},
                       .rampSteep = {112, 128, 150, 255},
                       .slope = {140, 154, 170, 255}};
+    } else if (arenaName == "lock-yard") { // a soft, slightly cool daylight over a drained lock; nothing in it kills
+        look.sunDir = {-0.45f, -1.0f, 0.30f};
+        look.sunColor = {0.78f, 0.76f, 0.70f};
+        look.skyLight = {0.56f, 0.60f, 0.66f};
+        look.fog = {196, 206, 212, 255};
+        look.skyTop = {120, 150, 186, 255};
+        look.fogNear = 50.0f;
+        look.fogFar = 220.0f;
+        // v1.2: pale quay paving, wet green-grey lock walls, sandstone blocks and granite slopes; no hazard band.
+        look.paint = {.floorA = {150, 146, 132, 255},
+                      .floorB = {136, 132, 120, 255},
+                      .tileA = {150, 146, 132, 255},
+                      .tileB = {136, 132, 120, 255},
+                      .stoneA = {96, 108, 100, 255},
+                      .stoneB = {82, 94, 88, 255},
+                      .blockSide = {120, 112, 100, 255},
+                      .blockTop = {160, 152, 136, 255},
+                      .railSide = {220, 220, 214, 255},
+                      .railTop = {60, 74, 70, 255},
+                      .rampGentle = {150, 150, 146, 255},
+                      .rampSteep = {120, 120, 118, 255},
+                      .slope = {118, 122, 118, 255}};
     }
     return look;
 }

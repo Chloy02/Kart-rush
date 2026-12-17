@@ -60,10 +60,10 @@ class MenuFlow {
     //    holds is swapped into this slot's place, or unbound if that slot may not take it (Escape outside Pause).
     //    Back, or Escape outside Pause, cancels; any other key is refused and the capture waits on.
     //  - The text fields, the name and ONLINE's join address: Select starts the edit; typed characters of the HUD
-    //  font's
-    //    set append (up to 16 for the name; the address takes no spaces); Backspace deletes; Select keeps it (the name
-    //    sanitizeName's, ApplySettings; the address joins, OpenJoin, or with nothing typed is refused) and Back
-    //    cancels. Space and Backspace come as Select and Back with their key codes, and type and delete instead.
+    //    font's set append (up to 16 for the name; the address takes no spaces) and a '\b' deletes, in order; then
+    //    Select keeps it (the name sanitizeName's, ApplySettings; the address joins, OpenJoin, or with nothing typed is
+    //    refused) and Back cancels. v1.2 (review I2): while typing(), send Select and Back from the field's own keys
+    //    (Action::FieldSelect, FieldBack), so that Space and Backspace come only as typing (Input::typed).
     //  - Garage: Left and Right preview an item; an unlocked one is equipped at once (EquipLook). A locked one shows
     //  its
     //    level, and Select on it is refused. Leaving the garage puts the preview back to the equipped look.
@@ -89,7 +89,7 @@ class MenuFlow {
     MenuStep back();
     MenuStep changed();
     MenuStep captureKey(KeyCode pressed, MenuNav nav);
-    MenuStep editText(KeyCode pressed, MenuNav nav, std::string_view typed);
+    MenuStep editText(MenuNav nav, std::string_view typed);
     void go(MenuPage p);
     void showLook(KartLook look); // the garage's choices
     void refresh();               // the labels that show state: the keys, the name, the garage's level and locks
@@ -104,7 +104,7 @@ class MenuFlow {
     std::optional<std::string> edit_; // a text field's text while it is edited: the name on Settings, the address on
                                       // Online
     std::string address_;             // the join address, kept for the next visit
-    PointerState pointer_;
+    PointerState pointer_{.wasDown = true}; // a button held as the flow starts (back from a match) is not a click
 };
 
 } // namespace kr::game

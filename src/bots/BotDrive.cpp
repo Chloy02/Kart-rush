@@ -310,6 +310,14 @@ float escape(const sim::KartState& me, const NavGraph& g, const sim::HandlingDef
     return dir;
 }
 
+bool uTurnRoom(const PlannedPose& p, const NavGraph& g, const sim::HandlingDef& h)
+{
+    const float speed = std::max(std::fabs(p.speed), kUTurnSpeed);
+    const float half = 3.1415927f * lockRadius(h, speed + kWaySlip);
+    return wayRun(g, p, 1.0f, 127, speed, half, h, true) >= half ||
+           wayRun(g, p, 1.0f, -127, speed, half, h, true) >= half;
+}
+
 sim::InputCmd drive(const sim::KartState& me, sim::Tick tick, const sim::HandlingDef& h, const BotSkillDef& skill,
                     const DriveTarget& t, DriveMemory& m)
 {

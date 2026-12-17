@@ -23,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <raylib.h>
+#include <rlgl.h>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,6 +43,7 @@ constexpr uint8_t kTurntableMesh = sim::kMaxKarts;  // the renderer's mesh after
 constexpr uint8_t kPedestalMesh = kTurntableMesh + 1;
 constexpr float kSwitchFadeSeconds = 0.15f; // the arena change: this long to dark, the change, this long back
 constexpr float kDegToRad = 3.14159265f / 180.0f;
+constexpr float kTwoPi = 6.2831853f;
 
 static_assert(static_cast<int>(sim::ArenaId::ProvingGrounds) == 0, "attractArena skips id 0");
 
@@ -198,7 +200,7 @@ void AttractScene::start()
     const PlayArea area = playArea(arena);
     orbitRadius_ = kOrbitReach * area.reach;
     focus_ = area.middle;
-    rendererStale_ = true;
+    arenaStale_ = true;
 }
 
 void AttractScene::update(float dtSeconds)
@@ -226,7 +228,7 @@ void AttractScene::showLook(KartLook look)
 {
     if (look != look_) {
         look_ = look;
-        rendererStale_ = true;
+        lookStale_ = true;
     }
 }
 
@@ -259,7 +261,8 @@ void AttractScene::present(float dtSeconds)
         if (driving > 0) {
             focus_ += (sum / static_cast<float>(driving) - focus_) * (1.0f - std::exp(-dtSeconds / kFocusSeconds));
         }
-        seconds_ += dtSeconds;
+        seconds_ = std::fmod(seconds_ + dtSeconds, kOrbitSeconds);
+        spinRad_ = std::fmod(spinRad_ + kSpinRadPerSecond * dtSeconds, kTwoPi);
     }
     view_ = orbitView(focus_, orbitRadius_, seconds_);
 
@@ -291,7 +294,7 @@ void AttractScene::present(float dtSeconds)
         list_.tracers.push_back(t.draw);
     }
     list_.particles = r.particles.particles();
-    const core::Pose turntable = turntablePose(view_, aspect_, kSpinRadPerSecond * seconds_);
+    const core::Pose turntable = turntablePose(view_, aspect_, spinRad_);
     list_.karts.push_back(KartDraw{turntable, kTurntableMesh});
     list_.karts.push_back(KartDraw{turntable, kPedestalMesh});
 }
@@ -302,18 +305,23 @@ void AttractScene::draw()
     if (w > 0 && h > 0) {
         aspect_ = static_cast<float>(w) / static_cast<float>(h);
     }
-    if (rendererStale_) {
-        rendererStale_ = false;
-        const sim::HandlingDef handling{}; // the match's
+    const sim::HandlingDef handling{}; // the match's
+    std::string error;
+    if (arenaStale_) {
+        arenaStale_ = lookStale_ = false;
         std::vector<MeshData> karts;
         for (uint8_t seat = 0; seat < sim::kMaxKarts; ++seat) {
             karts.push_back(buildKartMesh(handling, seat)); // the bots wear the default look
         }
         karts.push_back(buildKartMesh(handling, 0, look_));
         karts.push_back(pedestalMesh());
-        std::string error;
         if (!app_.renderer().init(renderSettingsFrom(app_.options()), visual_, karts, error)) {
             app_.fail("the renderer could not start: " + error); // logs it; run() shows it and exits 4
+        }
+    } else if (lookStale_) {
+        lookStale_ = false;
+        if (!app_.renderer().replaceKartMesh(kTurntableMesh, buildKartMesh(handling, 0, look_), error)) {
+            app_.fail("the turntable's kart could not be shown: " + error);
         }
     }
     const bool hidden = IsWindowMinimized(); // as practice's: the renderer skips 0 x 0
@@ -332,10 +340,7 @@ ArenaPreviews::ArenaPreviews(App& app)
     }
     RenderSettings settings = renderSettingsFrom(app.options());
     settings.renderScale = 2.0f; // supersampled: the post pass's bilinear halving averages each 2 x 2
-    // Drawn into the backbuffer's top left corner and read back, before the frame that draws over it.
-    width_ = std::min(kWidth, GetRenderWidth());
-    height_ = std::min(kHeight, GetRenderHeight());
-    for (int id = 0; id < sim::kArenaCount && width_ > 0 && height_ > 0; ++id) {
+    for (int id = 0; id < sim::kArenaCount; ++id) {
         const sim::ArenaDef arena = sim::arenaDef(static_cast<sim::ArenaId>(id));
         const ArenaVisual visual = buildArenaVisual(arena);
         std::string error;
@@ -357,13 +362,12 @@ ArenaPreviews::ArenaPreviews(App& app)
         CameraView view;
         view.eye = area.middle + core::Vec3{0.8f, 1.1f, 1.3f} * area.reach;
         view.target = area.middle;
-        app.renderer().drawWorld(list, view, width_, height_);
-        Image shot = LoadImageFromScreen();
-        ImageCrop(&shot, Rectangle{0.0f, 0.0f, static_cast<float>(width_), static_cast<float>(height_)});
-        const Texture2D texture = LoadTextureFromImage(shot);
-        UnloadImage(shot);
-        SetTextureFilter(texture, TEXTURE_FILTER_BILINEAR);
-        textures_[static_cast<size_t>(id)] = texture.id;
+        // Off screen, into a render texture of its own: the window may be covered or minimised (review, minor).
+        const RenderTexture2D target = LoadRenderTexture(kWidth, kHeight);
+        app.renderer().drawWorld(list, view, kWidth, kHeight, target.id);
+        rlUnloadFramebuffer(target.id); // the framebuffer and its depth buffer go; the picture stays as a texture
+        SetTextureFilter(target.texture, TEXTURE_FILTER_BILINEAR);
+        textures_[static_cast<size_t>(id)] = target.texture.id;
     }
     app.renderer().shutdown(); // whoever draws next initialises it
 }
@@ -372,7 +376,7 @@ ArenaPreviews::~ArenaPreviews()
 {
     for (const unsigned id : textures_) {
         if (id != 0) {
-            UnloadTexture(Texture2D{id, width_, height_, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8});
+            UnloadTexture(Texture2D{id, kWidth, kHeight, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8});
         }
     }
 }
@@ -386,12 +390,12 @@ bool ArenaPreviews::draw(sim::ArenaId id, UiRect where, float alpha) const
     if (where.w <= 0.0f || where.h <= 0.0f) {
         return true; // nothing to fill
     }
-    // The largest part of the picture with where's shape, from its middle.
-    const auto w = static_cast<float>(width_), h = static_cast<float>(height_);
+    // The largest part of the picture with where's shape, from its middle; a negative height turns it upright.
+    const auto w = static_cast<float>(kWidth), h = static_cast<float>(kHeight);
     const float scale = std::min(w / where.w, h / where.h);
     const Rectangle source{0.5f * (w - where.w * scale), 0.5f * (h - where.h * scale), where.w * scale,
-                           where.h * scale};
-    const Texture2D texture{textures_[index], width_, height_, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+                           -where.h * scale};
+    const Texture2D texture{textures_[index], kWidth, kHeight, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
     DrawTexturePro(texture, source, Rectangle{where.x, where.y, where.w, where.h}, Vector2{0.0f, 0.0f}, 0.0f,
                    Fade(WHITE, std::clamp(alpha, 0.0f, 1.0f)));
     return true;

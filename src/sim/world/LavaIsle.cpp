@@ -7,7 +7,8 @@
 //   - in each corner, a 14 m square plateau, 3 m high, with a parapet on its two outer edges; two 15 degree ramps, 9 m
 //     wide (M6 FX4: 6 m before), meet at its inner corner, each a grid whose du runs up the slope, closed at its sides;
 //   - 8 spawns, two per side, each facing out to the rim;
-//   - 12 loot points: one on each plateau, one at the middle of each side, and one off each corner of the pit;
+//   - 16 loot points: one on each plateau, one at the middle of each side, one off each corner of the pit, and one in
+//     each corner of the outer road (v1.2);
 //   - props: lamps on the rim, a pillar on each plateau's outer corner, rocks in the pit's lava.
 // The north-east quarter is written out; the rest is that quarter turned about the centre. A turn is a swap and a
 // negation, and every other number is a constexpr, so the arena is the same bits whatever the caller's MXCSR.
@@ -163,10 +164,11 @@ constexpr std::array<SpawnPoint, kMaxKarts> kSpawns = [] {
 }();
 
 // One on each plateau's middle, one at the middle of each side, one off each corner of the pit (4 m out from both of
-// its edges).
-constexpr std::array<Vec3, 12> kLootPoints = [] {
-    constexpr std::array<Vec3, 3> quarter{{{32.0f, kPlateauTop, 32.0f}, {0.0f, 0.0f, 40.0f}, {13.0f, 0.0f, 13.0f}}};
-    std::array<Vec3, 12> points{};
+// its edges), and (v1.2, P1-7) one in each corner of the outer road, behind its plateau.
+constexpr std::array<Vec3, 16> kLootPoints = [] {
+    constexpr std::array<Vec3, 4> quarter{
+        {{32.0f, kPlateauTop, 32.0f}, {0.0f, 0.0f, 40.0f}, {13.0f, 0.0f, 13.0f}, {43.0f, 0.0f, 43.0f}}};
+    std::array<Vec3, 16> points{};
     for (std::size_t kind = 0; kind < quarter.size(); ++kind) {
         for (int q = 0; q < 4; ++q) {
             points[kind * 4 + static_cast<std::size_t>(q)] = turn(quarter[kind], q);
@@ -212,6 +214,7 @@ ArenaDef lavaIsle()
 {
     ArenaDef a;
     a.name = "lava-isle";
+    a.arenaDriving = true;
     a.spawns = kSpawns;
     a.lootPoints.assign(kLootPoints.begin(), kLootPoints.end());
     a.features.hazards.assign(kHazards.begin(), kHazards.end());

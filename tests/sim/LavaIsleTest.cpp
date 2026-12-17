@@ -157,12 +157,13 @@ constexpr float kCm = 0.01f;
 } // namespace
 
 TEST_SUITE("sim/lava-isle") {
-TEST_CASE("Lava Isle is the registry's arena, passes validateArena and keeps 12 loot points")
+TEST_CASE("Lava Isle is the registry's arena, passes validateArena and keeps 16 loot points")
 {
     CHECK(arena().name == "lava-isle");
     CHECK(arenaDef(ArenaId::LavaIsle).name == "lava-isle");
     CHECK(validateArena(arena(), HandlingDef{}) == "");
-    CHECK(arena().lootPoints.size() == 12);
+    CHECK(arena().lootPoints.size() == 16);
+    CHECK(arena().arenaDriving);
     CHECK(arena().features.pads.empty());
     CHECK(arena().features.teleporters.empty());
 }

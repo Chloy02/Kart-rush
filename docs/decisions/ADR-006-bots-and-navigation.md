@@ -11,6 +11,7 @@
 - **Amended on 2026-12-16** (M6 close): the bots play Lava Isle and Sky Docks and use the four new weapons. "M6 as built" below records the values. Two rules above change: the danger zones (rule 2) are boxes marked after the erosion, not polygons before the build, and **off-mesh links (rule 4) are cut to v1.1:** bots avoid jump pads and teleporters, and both new arenas are connected on the ground.
 - **Amended on 2026-12-16** (M7 close): Sky Docks' docks are railed beside each bridge, and near lethal ground a bot's pursuit point slides past a close aim. Ruling R-M6-6 stays for v1.0: Sky Docks' bot soak is reported, not gated. See "M7 as built".
 - **Amended on 2026-12-17** (v1.1 close): Lava Isle gains a spire (its outer-road boxes are held back), Sky Docks becomes a figure-eight, and ruling R-M6-6 is lifted: Sky Docks' soak is gated again under R-M4-2. See "v1.1 as built".
+- **Amended on 2026-12-17** (v1.2 close): the ground map and its driving are an arena's opt-in (`ArenaDef::arenaDriving`), not a consequence of its hazards; bots keep to a lane too narrow to U-turn in; Lava Isle's outer-road boxes are in; Lock Yard, the hazard-free arena, is built and gated. See "v1.2 as built".
 
 ## Date
 2026-10-23 (revised 2026-10-26 after adversarial review; amended 2026-11-03, 2026-12-14, 2026-12-16 and 2026-12-17)
@@ -332,6 +333,34 @@ P-numbers are the arena research's prioritised changes, as the [v1.1 plan](../su
 - the research's soak additions: the position of every stuck run and wreck, pickups per box, and the time to first damage;
 - only if the evidence asks: Lava Isle's ramp-nook fans (P3-1), Sky Docks' bridges widened to 13.2 m (P3-3), a four-wharf ring (P3-4);
 - the hazard-free multi-level arena (P2-1). v1.1's attempt, Lock Yard, was cut: its bots got stuck for 13–39 s on all 10 seeds.
+
+### v1.2 as built (2026-12-17)
+
+Tasks 1 and 2 of the [v1.2 plan](../superpowers/plans/2026-12-17-v1.2-leftovers.md); the rulings are its coordinator's, under the owner's delegation. Proving Grounds is unchanged (D7): its digest and its 9 soaks are byte-identical.
+
+**Arena driving is an arena's opt-in.** Until v1.1, FX1's ground map, and with it M6's and M7's edge-aware driving (the backstop, the leave, the slide), came with an arena's hazard boxes, so a hazard-free arena got M4's driving. Now `ArenaDef::arenaDriving` keys it: true for Lava Isle, Sky Docks and Lock Yard, false for Proving Grounds, whose bots drive as M4's, byte for byte. `ArenaDriveTest` pins it for Proving Grounds, Lava Isle and Sky Docks.
+
+**Lane discipline** (`BotBrain::laneExit`, `uTurnRoom`). With arena driving, each think asks whether the planned pose has room for a U-turn: a half turn on full lock either way, at the kart's speed (at least the U-turn speed), along clear ground. With no room, for a kart driving on (over 2 m/s, not recovering), on a node, whose way starts behind it (more than about 107° off its nose), the route goes through the node's exit most nearly ahead that still leads to the goal, then on by the table's hops that do not come back through the node: the kart drives on to where it can turn round, rather than a three-point turn in the lane. A stopped, reversing or crawling kart still turns where it is.
+
+**The leave keeps its point.** A backstop during a leave keeps the leave's point: picked afresh, most nearly ahead of a kart part way round a turn, it often lay the other way, and the kart turned back.
+
+**Lava Isle's outer-road boxes (P1-7) are in:** the 4 boxes at (±43, 0, ±43), held back in v1.1, so it has 16.
+
+**Tried and worse.** Lock Yard on M4's driving (before the flag, as a hazard-free arena) passed Soak-10 at 0 of 10; with edge-aware driving forced on, an estimated 7 of 10. That is why the flag is keyed on the arena, not on its hazards. v1.1's own attempt (a pinwheel layout) was stuck 13–39 s on all 10 seeds. The lane-discipline work also measured these and dropped them (40 seeds each, neutral or worse): a turn cost in route choice (15 m for a U-turn in the open, 50 m in a lane, with 25% hysteresis on the first hop; the same costs on target and box choice were much worse); freezing target, box and aim while turning; a longer target hold (180 ticks) or keeping a box until another is 35% nearer; a progress grace after a turn; capping the escape at 6 or 8 m/s; judging U-turn room at a fixed 4, 6 or 8 m/s instead of max(speed, 8); lanes limited to walled ones; keeping the leave point across consecutive leaves. Next levers: the turn itself near the void (reverse out first, then turn) on Sky Docks, and the outer-road corners on Lava Isle where a kart overshoots the corner box.
+
+**Lock Yard (P2-1)** (`sim/world/LockYard`, arena id 3, protocol 6 in ADR-004): a drained canal lock yard, an 84 m square inside a 2 m wall, with nothing lethal and nothing overhead.
+- **The deck:** the keeper's deck in the middle, 24 m square and 3 m high, sloped at 18.4° on all four sides and corners down to a 42 m foot; the landmark, a 2 m square gate tower 9 m tall, in its middle.
+- **The basins:** between the deck's foot and each wall a drained lock basin, 21 m wide, 24 m long and 2.5 m deep (a hole in the ground, so a lane below the yard), with a ramp across its full width at each end; the deck's slope drops into it on its inner side. 21 m is wider than the 13.2 m U-turn; a 14 m version stuck its bots.
+- **The yards:** in each corner a 30 m yard that holds the ends of two basins and the foot of one of the deck's corners, with a 45° wall across its corner. A kerb on the deck's foot beside each basin ramp's top (8).
+- **Spawns and loot:** 8 spawns, two per yard, one into a basin and one up the deck's corner; 16 boxes on three levels: 4 on the deck, 8 in the yards and one on each basin's floor.
+- **Symmetry:** four-fold; the north quarter is written out and turned about the centre (a swap and a negation, so the same bits on any machine). 16 bodies. `LockYardTest` (9 cases) checks that every zone has at least 3 exits, that no place a kart may turn is narrower than 13.2 m and the quarter-turn symmetry. `NavGraph::digest()` pinned: `0xebb09f5ceb66a8d4`.
+
+**Measured** (normal bots, 180 s, v1 rules).
+- **Over 40 seeds:** Lava Isle, now with its outer-road boxes, from 23 to 26 of 40; Sky Docks from 19 to 24 of 40.
+- **Soak-10:** Lava Isle 5 of 10 and Sky Docks 7 of 10 (the same driving passes different seeds: over 40 seeds both improved); Lock Yard 7 of 10, its misses a loiter of 15.08 s (seed 3) and stuck runs of 7.37 s (seed 6) and 15.55 s (seed 10), with 0 environment deaths and all 8 weapons used.
+- **The gate (R-M4-2):** seeds 1–3 pass on every arena; on Lock Yard, seeds 1 and 2 pass and seed 3 misses, which the rule allows. `check-all.sh`'s soak step runs `bot_soak normal lock-yard` beside the other arenas, and `test-gates.sh` checks its line.
+
+**The known weakness:** bots still sometimes take 5–15 s to turn round in tight spots, so no arena reaches the research's Soak-10 target of 9 of 10. **The levers left:** the research's soak additions (the position of every stuck run and wreck, pickups per box, the time to first damage), so that the next change aims at the places bots actually stall; and, only if that evidence asks, the arena levers in "v1.1 as built" (Lava Isle's ramp-nook fans, Sky Docks' bridges widened to 13.2 m, a four-wharf ring).
 
 ## Alternatives considered
 

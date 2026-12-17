@@ -20,7 +20,8 @@ namespace kr::game {
 // Isle (v1.1 P0-2: before, it shared Arena1); FinalMinute in every match's last 60 s (v1.1 P0-3).
 enum class MusicTrack : uint8_t { Menu, Arena1, Arena2, Arena3, FinalMinute, Count };
 
-// The arena's own track: Arena2 on Sky Docks, Arena3 on Lava Isle, Arena1 on any other (Proving Grounds' since M6).
+// The arena's own track: Arena2 on Sky Docks, Arena3 on Lava Isle, Arena1 on any other (Proving Grounds' since M6, and
+// Lock Yard's since v1.2).
 [[nodiscard]] MusicTrack arenaTrack(sim::ArenaId arena);
 
 struct MusicBuffer {

@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The heads-up display, drawn over the world from a model in plain numbers (rule P6): the title and the FPS and ping
-// readouts, "Joining the local match..." until synced, and the pause overlay with the controls. Each sits on an opaque
-// panel (HudLayout.hpp). With `match` set, M3's full HUD (spec §3) in the HUD font: the leaderboard in the title's
-// place, HP and timer, the weapon, the kill feed and banner, name tags and health bars over karts, the wrecked message
-// and the results overlay.
+// readouts and "Joining the local match..." until synced, each on an opaque panel (HudLayout.hpp). With `match` set,
+// M3's full HUD (spec §3), v1.2 in the menus' look (Menu.hpp: rounded glass panels, the accent for your own and the
+// main things, keycaps for keys): the standings in the title's place, HP and timer, the weapon, the kill feed and
+// banner, name tags and health bars over karts, and the wrecked message. The pause menu and the results are menus
+// (PracticeScreen), with the cards below beside them.
 #pragma once
 
 #include "core/Vec3.hpp"
@@ -33,7 +34,7 @@ struct HudModel {
     int fps = 0;
     int pingMs = -1;     // -1: no RTT sample yet
     bool synced = false; // false: "Joining the local match..." in the middle of the screen
-    bool paused = false; // the pause overlay, with the controls
+    bool paused = false; // the pause menu is up (PracticeScreen draws it)
     sim::ArenaId arena = sim::ArenaId::ProvingGrounds; // the title panel's (hudTitle), while match is false
 
     // M3's match HUD. False draws M2's frames pixel for pixel, in raylib's font, so M2's goldens hold until M3 Task 12
@@ -53,10 +54,23 @@ struct HudModel {
     bool wrecked = false;          // the middle: "WRECKED BY KART 3", "Respawning in 2"
     std::optional<uint8_t> killer; // your confirmed killer (MatchFeed::deathCameraSeat); none: "WRECKED"
     uint32_t respawnTicks = 0;     // your kart's, while wrecked
-    bool results = false;          // the results overlay: the standings, "Enter - play again · Q - quit"
+    bool results = false;          // the results are up (PracticeScreen's menu and drawResultsCard): no match HUD
+    std::string fireKey;           // v1.2: the fire key's cap by the weapon ("Space", or the pad's "A"); "" for none
+    bool gamepad = false;          // the pad was used last: fireKey is a face button
 };
 
 void drawHud(const HudModel& m, int screenWidth, int screenHeight); // at full window resolution
+
+// v1.2: the Results card (HudLayout.hpp), right of the match menus' column. The standings, your row in the accent, and
+// the match's XP: "+120 XP" and your level's progress bar.
+void drawResultsCard(const HudModel& m, int xpGained, int level, float levelProgress, int screenWidth,
+                     int screenHeight);
+// One line of the pause menu's Controls page: the action, its keyboard keys and its pad buttons, drawn as keycaps.
+struct ControlRow {
+    std::string action;
+    std::vector<std::string> keys, pad;
+};
+void drawControlsCard(std::span<const ControlRow> rows, int screenWidth, int screenHeight);
 
 // The HUD's resources, around the window's life: App calls initHud once the window is open and shutdownHud before it
 // closes. initHud loads the HUD font (D19) with HudLayout.hpp's inHudFont codepoints; false means it did not load and

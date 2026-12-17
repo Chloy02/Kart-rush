@@ -342,6 +342,35 @@ TEST_CASE("menu select is Enter, keypad Enter, Space or pad A; back is Esc, Back
     CHECK_FALSE(actionHeld(up, Action::MenuDown));
 }
 
+TEST_CASE("v1.2: in a text field, select is Enter, keypad Enter or pad A and back is Esc, right-click or pad B; Space "
+          "and Backspace are neither, alone or with Shift, a letter or Enter in the same frame (review I2)")
+{
+    using kr::game::actionHeld;
+    constexpr KeyCode kKeyLeftShift = 340;
+    for (const Key enter : {Key::Enter, Key::KpEnter}) {
+        CAPTURE(static_cast<int>(enter));
+        CHECK(actionHeld(holding({enter}), Action::FieldSelect));
+        CHECK(actionHeld(holding({Key::Space, enter}), Action::FieldSelect));         // Space and Enter in one frame
+        CHECK_FALSE(actionHeld(holding({Key::LeftAlt, enter}), Action::FieldSelect)); // fullscreen
+    }
+    CHECK(actionHeld(padButton(PadButton::FaceDown), Action::FieldSelect));
+    CHECK(actionHeld(holding({Key::Escape}), Action::FieldBack));
+    CHECK(actionHeld(padButton(PadButton::FaceRight), Action::FieldBack));
+    DeviceState right;
+    right.mouseRight = true;
+    CHECK(actionHeld(right, Action::FieldBack));
+
+    DeviceState shiftSpace = holding({Key::Space});
+    shiftSpace.keyCodes.set(kKeyLeftShift);
+    for (const Action a : {Action::FieldSelect, Action::FieldBack}) {
+        CHECK_FALSE(actionHeld(holding({Key::Space}), a));
+        CHECK_FALSE(actionHeld(shiftSpace, a));
+        CHECK_FALSE(actionHeld(holding({Key::Backspace}), a));
+        CHECK_FALSE(actionHeld(holding({Key::Backspace, Key::A}), a)); // a letter and Backspace in one frame
+        CHECK_FALSE(actionHeld(DeviceState{}, a));
+    }
+}
+
 TEST_CASE("after a screen change a held fire is swallowed until it is released; the next press fires")
 {
     using kr::game::swallowFire;

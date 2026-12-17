@@ -149,6 +149,10 @@ TEST_CASE("a Hello from another build or another protocol version gets Reject Ve
     {
         hello.protocolVersion = 3;
     }
+    SUBCASE("v1.1's protocol 5, which has no Lock Yard (re-pin, v1.2: 6 is ours)")
+    {
+        hello.protocolVersion = 5;
+    }
 
     ManualClock clock;
     LoopbackHub hub(clock);
@@ -250,10 +254,10 @@ TEST_CASE("the handshake decoders reject a wrong type byte, a wrong size or a va
     helloType[0] = static_cast<uint8_t>(MessageType::Hello);
     std::vector<uint8_t> seatEight = good;
     seatEight[1] = static_cast<uint8_t>(kr::sim::kMaxKarts);
-    std::vector<uint8_t> arenaThree = good; // M6: 0-2 are arenas (Proving Grounds, Lava Isle, Sky Docks), 3 is none
-    arenaThree[18] = 3;
+    std::vector<uint8_t> arenaFour = good; // re-pin, v1.2: 0-3 are arenas (Lock Yard is 3), 4 is none
+    arenaFour[18] = 4;
     for (const std::vector<uint8_t>& bad :
-         {truncated, extended, helloType, seatEight, arenaThree, std::vector<uint8_t>{}}) {
+         {truncated, extended, helloType, seatEight, arenaFour, std::vector<uint8_t>{}}) {
         Welcome out;
         out.seat = 3;
         out.serverTick = 9;

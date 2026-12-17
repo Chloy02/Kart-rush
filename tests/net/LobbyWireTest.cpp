@@ -5,6 +5,7 @@
 // sizes, booleans 0 or 1, enums and arena ids in range, a fuzz of mutated packets), Join's frozen prefix (I7),
 // sanitizeName (D9), the arena ids (D8), onlineRules (I1), the match digests (D18) and the server's Welcome fill.
 // Protocol 4 (M6 Task 15, D17): the look bytes in Join and the roster, arena ids 1 and 2, and v1's online rules.
+// Protocol 6 (v1.2 Task 2): arena id 3, Lock Yard.
 #include "core/Rng.hpp"
 #include "net/model/ArenaIds.hpp"
 #include "net/model/OnlineRules.hpp"
@@ -328,15 +329,15 @@ TEST_CASE("the decoders refuse a wrong size, a wrong type and every value out of
     CHECK(refused(mutated(start, 15, 8)));
     CHECK(refused(mutated(lobby, 10, 8)));
     CHECK(refused(mutated(welcomeBytes, 1, 8)));
-    // The unknown arena ids 3 (the first after M6's 1 and 2: review I8) and 255.
-    for (const uint8_t arena : {uint8_t{3}, uint8_t{255}}) {
+    // The unknown arena ids 4 (the first after v1.2's 3; re-pin, v1.2: 3 is Lock Yard) and 255.
+    for (const uint8_t arena : {uint8_t{4}, uint8_t{255}}) {
         CHECK(refused(mutated(settings, 1, arena)));
         CHECK(refused(mutated(lobby, 4, arena)));
         CHECK(refused(mutated(start, 1, arena)));
         CHECK(refused(mutated(welcomeBytes, 18, arena)));
     }
-    // M6's arenas are known: 1 and 2 decode.
-    for (const uint8_t arena : {uint8_t{1}, uint8_t{2}}) {
+    // M6's arenas and v1.2's are known: 1, 2 and 3 decode.
+    for (const uint8_t arena : {uint8_t{1}, uint8_t{2}, uint8_t{3}}) {
         CHECK(roundTrip<SettingsMsg>(mutated(settings, 1, arena)).has_value());
         CHECK(roundTrip<LobbyState>(mutated(lobby, 4, arena)).has_value());
         CHECK(roundTrip<StartMatch>(mutated(start, 1, arena)).has_value());
@@ -400,15 +401,15 @@ TEST_CASE("peekJoinPrefix reads the frozen version and fingerprint of a Join of 
     CHECK(prefix->protocolVersion == kProtocolVersion);
     CHECK(prefix->buildFingerprint == j.buildFingerprint);
 
-    // A later protocol's longer Join, which this build cannot decode, still says what it is (re-pin, M6: 4 is ours).
-    j.protocolVersion = 6; // a future protocol: 5 is ours since v1.1
+    // A later protocol's longer Join, which this build cannot decode, still says what it is (re-pin, v1.2: 6 is ours).
+    j.protocolVersion = 7; // a future protocol: 6 is ours since v1.2 (Lock Yard)
     Bytes future = encoded(j);
     future.resize(80, 0x5A);
     Join unused;
     CHECK_FALSE(decode(future, unused));
     const std::optional<JoinPrefix> futurePrefix = peekJoinPrefix(future);
     REQUIRE(futurePrefix.has_value());
-    CHECK(futurePrefix->protocolVersion == 6);
+    CHECK(futurePrefix->protocolVersion == 7);
     // And protocol 3's 59-byte Join, which M5 sent: the prefix says 3, so the server refuses it as another version.
     j.protocolVersion = 3;
     Bytes m5 = encoded(j);
@@ -522,12 +523,13 @@ TEST_CASE("arena id 0 is the proving grounds, and an unknown id or name is no ar
     CHECK(arena->name == sim::provingGrounds().name);
     CHECK(arena->parts.size() == sim::provingGrounds().parts.size());
     CHECK_FALSE(arenaForId(255).has_value());
-    CHECK_FALSE(arenaForId(3).has_value()); // re-pin, M6: 3 is the first id no arena has
+    CHECK_FALSE(arenaForId(4).has_value()); // re-pin, v1.2: Lock Yard took 3, so 4 is the first id no arena has
     CHECK_FALSE(arenaIdForName("no-such-arena").has_value());
     CHECK_FALSE(arenaIdForName("").has_value());
 }
 
-TEST_CASE("arena ids 1 and 2 are Lava Isle and Sky Docks: the table is sim::Arenas', id for id (M6 D17)")
+TEST_CASE("arena ids 1, 2 and 3 are Lava Isle, Sky Docks and Lock Yard: the table is sim::Arenas', id for id (M6 D17, "
+          "v1.2)")
 {
     REQUIRE(arenaTable().size() == static_cast<std::size_t>(sim::kArenaCount));
     for (const ArenaEntry& e : arenaTable()) {
@@ -549,6 +551,11 @@ TEST_CASE("arena ids 1 and 2 are Lava Isle and Sky Docks: the table is sim::Aren
     CHECK(sky->lootPoints == sim::skyDocks().lootPoints);
     CHECK(arenaIdForName("lava-isle") == uint8_t{1});
     CHECK(arenaIdForName("sky-docks") == uint8_t{2});
+    CHECK(arenaIdForName("lock-yard") == uint8_t{3});
+    const std::optional<sim::ArenaDef> lock = arenaForId(3);
+    REQUIRE(lock.has_value());
+    CHECK(lock->name == sim::lockYard().name);
+    CHECK(lock->lootPoints == sim::lockYard().lootPoints);
     CHECK_FALSE(arenaIdForName("lava_isle").has_value());
 }
 

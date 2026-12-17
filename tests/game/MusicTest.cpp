@@ -191,6 +191,7 @@ TEST_CASE("v1.1 P0-2: each arena's own track; Lava Isle's is its own, in a tempo
     CHECK(kr::game::arenaTrack(ArenaId::ProvingGrounds) == MusicTrack::Arena1); // D7: as before
     CHECK(kr::game::arenaTrack(ArenaId::SkyDocks) == MusicTrack::Arena2);
     CHECK(kr::game::arenaTrack(ArenaId::LavaIsle) == MusicTrack::Arena3);
+    CHECK(kr::game::arenaTrack(ArenaId::LockYard) == MusicTrack::Arena1); // v1.2: an existing track
     const MusicBuffer& isle = track(kr::game::arenaTrack(ArenaId::LavaIsle));
     for (const ArenaId other : {ArenaId::ProvingGrounds, ArenaId::SkyDocks}) {
         CAPTURE(static_cast<int>(other));

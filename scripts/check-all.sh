@@ -21,7 +21,8 @@
 #   soak             kartrush --sim-match, 8 clients for 60 s of virtual time, then the 180 s
 #                    combat soak at v1 (--combat --fire-every 30), then M4's 180 s bot soaks
 #                    (--bots 8 --bot-skill easy|normal|hard) at seeds 1, 2 and 3, then M6's
-#                    normal bot soaks on lava-isle and sky-docks (--arena): exit status 0 from
+#                    normal bot soaks on lava-isle and sky-docks (--arena), then v1.2's on
+#                    lock-yard: exit status 0 from
 #                    the first two, and all 8 weapons used in the combat soak; and at each level
 #                    and arena, at most 1 of the 3 bot soaks misses a budget (ruling R-M4-2),
 #                    every report shows its 8 bot seats, and an arena's names its arena
@@ -126,13 +127,14 @@ step_dev() { build_and_test dev; }
 # The M1 soak: a whole 8-client match on the loopback, with the report's gates behind the exit status (budgets, no resync,
 # events that agree). Then the combat soak (M3 Task 13; at v1 since M6 Task 16, as --combat plays v1MatchRules):
 # weapons, boxes, wrecks and scores, whose report also gates the standings' agreement and, at v1, all 8 weapons used.
-# Then the bot soaks: Proving Grounds' at each level, and M6's normal ones on the two new arenas. Virtual time, so each
+# Then the bot soaks: Proving Grounds' at each level, M6's normal ones on its two arenas and v1.2's on Lock Yard. Virtual time, so each
 # takes seconds and gives the same answer every run.
 step_soak() {
     build/dev/bin/kartrush --sim-match --clients 8 --seconds 60 &&
         combat_soak &&
         bot_soak easy && bot_soak normal && bot_soak hard &&
-        bot_soak normal lava-isle && bot_soak normal sky-docks
+        bot_soak normal lava-isle && bot_soak normal sky-docks &&
+        bot_soak normal lock-yard # v1.2 Task 2
 }
 # The combat soak at v1: its exit status (budgetsOk), then "weapons_ok": all 8 weapons used (spec 9.4), which the exit
 # status leaves out (M6 review B4: M3's rules can never use 8).

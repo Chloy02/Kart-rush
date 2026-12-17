@@ -222,6 +222,7 @@ ArenaDef skyDocks()
     const core::ScopedSimFpState fpState;
     ArenaDef a;
     a.name = "sky-docks";
+    a.arenaDriving = true;
     addParts(a);
     addSpawns(a);
     addLoot(a);

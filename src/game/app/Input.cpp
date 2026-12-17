@@ -46,6 +46,11 @@ void Input::update()
             keyPressed_ = static_cast<KeyCode>(key);
         }
     }
+    // Backspace first: the frame's order between the key and character queues is lost, and deleting first suits a
+    // quick correction (Backspace, then the right letter).
+    if (!exclusive_ && (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE))) {
+        typed_.push_back('\b');
+    }
     for (int c = GetCharPressed(); c != 0; c = GetCharPressed()) {
         if (c < 0x80 && !exclusive_) {
             typed_.push_back(static_cast<char>(c));

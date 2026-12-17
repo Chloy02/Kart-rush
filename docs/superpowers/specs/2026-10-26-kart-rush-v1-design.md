@@ -71,15 +71,16 @@ Deferred to v1.1: nuke, sticky timed bomb, decoy box, bullet bursts.
 - Mutual rams: Spike vs Spike kills both; Overdrive vs Overdrive bounces, nobody dies; Overdrive beats Spike.
 - A spawn shield or Overdrive beats any ram.
 
-### Arenas (3 in v1)
+### Arenas (3 in v1; a fourth in v1.2)
 
 | Arena | Purpose and layout |
 |---|---|
 | **Proving Grounds** | Practice and test arena: S1's ramps, ledge, bridge and walls, dressed up. Used by tests and the handling tool. Since v1.1 the handling field, kept byte-identical (D7), no longer the default |
 | **Lava Isle** | Small symmetric island; central lava pit; ramps up to raised corners; for 4–8 players. **v1.1:** the default practice arena, with a basalt floor, a hazard band round the pit, a 4 × 4 m basalt spire in the pit and its own music |
 | **Sky Docks** | Floating platforms with void edges, **jump pads** and one **teleporter pair**; for 4–8 players. **v1.1:** a figure-eight: two railed 12 m wharves join the north and east docks and the south and west ones, the pads cross the loops (north → west, south → east), a drivable 12 × 12 × 1 m mound replaces the hub's block, no cargo blocks, spawns ≥ 6.2 m from open edges, 16 boxes |
+| **Lock Yard** (v1.2) | A drained canal lock yard, hazard-free and multi-level; for 4–8 players. As built: an 84 m square inside a 2 m wall; a 24 m keeper's deck 3 m high in the middle, sloped on all four sides and corners, with a 9 m gate tower as the landmark; four drained basins 21 m wide and 2.5 m deep between the deck and the walls, each with a full-width ramp at both ends; 16 boxes on three levels (4 on the deck, 8 in the corner yards, one in each basin); 8 spawns; no drops, no lava, nothing overhead; arena id 3 (protocol 6) |
 
-v1.1 gives each arena its own palette, with one reserved hazard stripe for lava and lethal edges only. Deferred to v1.2: a hazard-free multi-level arena (v1.1's attempt, Lock Yard, was cut: its bots got stuck on every seed).
+v1.1 gives each arena its own palette, with one reserved hazard stripe for lava and lethal edges only. v1.1 deferred a hazard-free multi-level arena to v1.2 (its first attempt got its bots stuck on every seed); v1.2 built it as Lock Yard, above. In v1.2, Lava Isle's 4 outer-road boxes are in (16), and the bots on Lava Isle, Sky Docks and Lock Yard keep to their lane where there is no room to U-turn (ADR-006, "v1.2 as built").
 
 ### Karts and controls
 
@@ -159,6 +160,7 @@ v1.1 gives each arena its own palette, with one reserved hazard stripe for lava 
 | **M6 Content and polish** (built 2026-12-16) | Boomer, Frost Blaster, Overdrive, Sentry; Lava Isle, Sky Docks; full audio and music; menus, garage, progression and save; settings, with keyboard rebinding (D26); protocol 4 | **All v1 content playable** (`check-all.sh`'s soaks on all 3 arenas with all 8 weapons used, and a smoke on each arena: check-all.sh --quick on 2026-12-16 (the local Linux and Wine container steps are left to GitHub CI): 11 of 12 steps pass, among them the dev and ASan/UBSan suites, warnings as errors, the off-screen runs with every golden and the menu, save and arena smokes; the soak step's only miss is Sky Docks' bot soak, reported, not gated (R-M6-6); the bot soaks on the new arenas: Lava Isle passes at 3 of 3 seeds (stuck 3.98/4.47/4.02 s, no environment deaths); Sky Docks is reported, not gated (ruling R-M6-6): stuck 5.50/4.32/4.33 s and no environment deaths, but loiter 16.45/24.25/13.70 s against 15, from a navmesh node that flickers at the bridge mouths, M7's first item); save tests (a missing, corrupt, truncated, old and newer profile, and the off-screen save pair). The owner's exit check: one combined hands-on check after M6, before any release, by the owner's decision (2026-12-16): optional, at the owner's convenience, and not yet done |
 | **M7 Release** (built 2026-12-16) | Packages, licence manifest, every gate, real-GPU render benchmark, manual real-Windows check, release notes; the hardening from the M5 and M6 reviews; rails on Sky Docks' docks beside the bridges and the bots' slide | §9 passes, giving **v1.0** (version 1.0.0): check-all.sh --quick on 2026-12-16: all 12 steps pass (the dev and ASan/UBSan suites, warnings as errors, the soaks on all 3 arenas with Sky Docks' reported under R-M6-6, the off-screen runs and goldens, the maths, boundary, start-up-order and shader checks); the packages build and install on 9 of 9 images (test-packages.sh); GitHub CI builds Linux and Windows on every push; the sim bench on a quiet core: step p95 61.7 µs on the busiest typical row (≤ 100) and 78.0 µs at the entity cap (≤ 150); the worst client correction 1.83 ms (≤ 3); the render benchmark (`scripts/bench-render.sh`, the owner's run): not run for v1.0, by the owner's decision (2026-12-16); the last real-GPU measurement is R1's (2026-12-14, Iris Xe, 1920 × 1080 fullscreen: median p95 4.39 ms per frame and 3.75 ms on the GPU, against 13 ms), before M6's arenas; `scripts/bench-render.sh` measures the busiest arena for a later release; the manual real-Windows check: skipped for v1.0 by the owner's decision (2026-12-16); Windows is tested under Wine only. §9.4 on Sky Docks: its bot soak stays reported, not gated (R-M6-6): 4 of 10 seeds pass, and the misses are at most 5.68 s stuck against 5 and 16.0 s loiter against 15; the owner decides before the tag |
 | **v1.1 Menus and arenas** (built 2026-12-17) | A live title (a silent bot match, an orbiting camera, your kart on a pedestal); modern menus with Space and mouse input and reduced motion; a palette per arena, Lava Isle's track and a final-minute track; Lava Isle as the default with its spire; Sky Docks as a figure-eight; protocol 5 | Version 1.1.0: on 2026-12-17: the full test suite passes (137 test programs), as do the format, licence and boundary checks, the off-screen runs with Proving Grounds' goldens exact, and the bot soaks' gate seeds on Lava Isle and Sky Docks (stuck at most 4.5 s, no environment deaths, all 8 weapons used); GitHub CI builds and tests Linux and Windows on push. Sky Docks' soak passes at 6 of 10 seeds and its gate seeds 1–3 (R-M6-6 lifted); Lava Isle's at 9 of 10; Proving Grounds byte-identical |
+| **v1.2 What v1.1 left** (built 2026-12-17) | Lock Yard, the hazard-free multi-level arena (id 3); arena driving as an arena's opt-in with lane discipline (Lava Isle, Sky Docks, Lock Yard); Lava Isle's outer-road boxes; the v1.1 review's title and menu fixes; protocol 6 | Version 1.2.0: on 2026-12-17: the full test suite passes (140 test programs), as do the format, licence and boundary checks, the gate-script tests (142 cases), the off-screen runs with Proving Grounds' goldens exact, and the bot soaks' gate seeds on every arena (Lava Isle 2/3, Sky Docks 3/3, Lock Yard 2/3; R-M4-2 needs 2; no environment deaths); GitHub CI builds and tests Linux and Windows on push. Soak-10: Lava Isle 5, Sky Docks 7 and Lock Yard 7 of 10, every arena's gate seeds 1–3 passing (R-M4-2); over 40 seeds, Lava Isle 26 (23 before) and Sky Docks 24 (19 before); Proving Grounds byte-identical |
 
 **Rough size:** about 8–14 working days of agent time across M0–M7. This is an estimate, not a commitment. Each milestone is reviewed before the next starts.
 
@@ -178,7 +180,7 @@ Every dependency is vendored in `third_party/`, listed in its manifest, and buil
 
 ```sh
 ./run.sh                                   # build (RelWithDebInfo) and open the title menu; bootstraps pinned cmake/ninja
-./run.sh --practice --arena sky-docks      # straight into practice, without the title (lava-isle, the default; proving-grounds)
+./run.sh --practice --arena sky-docks      # straight into practice, without the title (lava-isle, the default; lock-yard; proving-grounds)
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
 ./scripts/check-all.sh                     # pre-merge gate: tests (the netem gate among them), maths/include checks, shaders,
@@ -186,7 +188,7 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 ./scripts/build-all.sh                     # AppImage, .deb, tarball, Windows zip, SHA256SUMS
 ./build/dev/bin/kartrush --handling-test   # handling numbers as JSON
 ./build/dev/bin/kartrush --sim-match --combat --bots 8 --bot-skill normal --seconds 180   # headless bot soak (easy, normal or hard), JSON stats
-                                           # (--arena lava-isle or sky-docks for another arena; --combat plays v1's rules)
+                                           # (--arena lava-isle, sky-docks or lock-yard for another arena; --combat plays v1's rules)
 ./build/dev/bin/kartrush --script FILE --telemetry FILE       # automated play-tests (HillRush style)
 ./scripts/test-offscreen.sh                # the game under a private Xvfb: smoke runs and goldens (never on your display)
 ./build/dev/bin/kartrush --practice --fullscreen --no-vsync --autodrive --seconds 25 --render-scale S --frame-report FILE   # the frame budget
@@ -198,7 +200,7 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan   # AS
 ```
 
 **The game's options** (M2 to M4, and M6's; `--help` has the exact text):
-- `--practice` starts practice at once, without the title (M6, D24), and `--arena NAME` (`lava-isle`, the default since v1.1, `sky-docks` or `proving-grounds`) picks its arena. `--host` and `--join` skip the title too. Without them the game opens on the title menu, whose practice setup picks the arena, the opponents, their level and the length;
+- `--practice` starts practice at once, without the title (M6, D24), and `--arena NAME` (`lava-isle`, the default since v1.1, `sky-docks`, `lock-yard` since v1.2, or `proving-grounds`) picks its arena. `--host` and `--join` skip the title too. Without them the game opens on the title menu, whose practice setup picks the arena, the opponents, their level and the length;
 - `--size WxH`, `--fullscreen`, `--render-scale S` (0.25 to 1.0) and `--no-vsync`: the window and the renderer;
 - `--karts N` (1 to 8): you and N − 1 opponents, which are bots at `--bot-skill easy|normal|hard` (default normal), or M3's scripted karts with `--scripted-karts`;
 - `--match-seconds N` (10 to 600, default 180), `--no-audio` and `--armed-karts` (scripted karts that fire every 90 ticks; it implies `--scripted-karts`): M3's match;

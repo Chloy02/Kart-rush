@@ -13,6 +13,7 @@
 #include "game/render/MeshData.hpp"
 #include "game/render/RenderList.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -51,13 +52,21 @@ class Renderer {
     // compile or link, or the shadow map's framebuffer is incomplete.
     bool init(const RenderSettings& s, const ArenaVisual& arena, std::span<const MeshData> kartMeshes,
               std::string& error);
+    // v1.2 (review I1): kart mesh `index` of init's, and its wreck and frozen forms, from `mesh`; nothing else is
+    // touched (the shield ring and the Spike Ring keep the first kart's fit). False, with `error` saying why and the
+    // old mesh kept, before init, for an index init was not given, or for a mesh that breaks MeshData's rules.
+    bool replaceKartMesh(size_t index, const MeshData& mesh, std::string& error);
+    [[nodiscard]] int inits() const; // the init() calls that succeeded, for the title's telemetry
     void shutdown();                 // idempotent
     void beginFrame(uint64_t frame); // App: before the screen draws
     // The shadow, scene and post passes, into the backbuffer, before the HUD. It leaves raylib's 2D state as
     // BeginDrawing set it (the default framebuffer bound, the viewport over all of it, depth testing off, raylib's
     // default shader, rlgl's matrices restored), so the HUD and a screenshot can follow at once. The scene target is
     // re-created whenever the framebuffer's size changes; a 0 x 0 framebuffer (a minimised window) draws nothing.
-    void drawWorld(const RenderList& list, const CameraView& view, int framebufferWidth, int framebufferHeight);
+    // v1.2: a non-zero `framebuffer` (a render texture's id, of that size) takes the post pass instead of the
+    // backbuffer, upside down as a render texture's picture is; the arena previews are drawn so, off screen.
+    void drawWorld(const RenderList& list, const CameraView& view, int framebufferWidth, int framebufferHeight,
+                   unsigned framebuffer = 0);
     void endFrame();                         // App: after the HUD, before EndDrawing
     [[nodiscard]] RenderStats stats() const; // the last drawWorld's: every pass's draws, and the scene target's size
     // The frames the GPU finished since the last call, about 6 frames late; none without GPU timestamps.

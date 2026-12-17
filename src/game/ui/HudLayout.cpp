@@ -13,22 +13,24 @@ namespace kr::game {
 namespace {
 
 // Logical widths for the longest text at kHudTextSize (raylib's default font, DrawText's spacing): the title is 328, a
-// status line at 3 digits each is 174, the join message 244, and the pause overlay's longest line (16 units) is 878.
-constexpr float kTitleW = 380.0f, kStatusW = 220.0f, kJoinW = 320.0f, kPanelH = 40.0f, kPauseW = 1000.0f;
-constexpr float kPausePad = 24.0f, kLineSpacing = 1.5f; // a line's row is 1.5 x its text size
+// status line at 3 digits each is 174, the join message 244.
+constexpr float kTitleW = 380.0f, kStatusW = 220.0f, kJoinW = 320.0f, kPanelH = 40.0f;
 
 // M3's panels, for the HUD font at the sizes Hud.cpp draws: the leaderboard and the kill feed are kRowH rows (the
 // leaderboard's under a kPanelH head line); the banner and the kill feed start under the top row.
 constexpr float kRowH = 28.0f, kFeedStep = 32.0f, kBelowTop = kUiMargin + kPanelH + 8.0f;
 constexpr float kBoardW = 300.0f, kVitalsW = 360.0f, kBannerW = 480.0f, kBannerH = 44.0f, kFeedW = 360.0f;
-constexpr float kWeaponW = 320.0f, kWeaponH = 48.0f, kWreckedW = 480.0f, kWreckedH = 88.0f;
-constexpr float kResultsW = 640.0f, kResultsPad = 16.0f, kResultsTitleH = 56.0f, kResultsFooterH = 40.0f;
-constexpr float kTagBarW = 40.0f, kTagBarH = 5.0f;
+constexpr float kWeaponW = 340.0f, kWeaponH = 60.0f, kWreckedW = 480.0f, kWreckedH = 100.0f;
+// The card right of the match menus' column (Menu.cpp's: 96 + 620 design units, 477 logical, from the left; its first
+// item 268 down, 179 logical).
+constexpr float kCardX = 512.0f, kCardY = 179.0f, kResultsW = 624.0f, kResultsPad = 14.0f, kCardRowH = 32.0f;
+constexpr float kXpLineH = 48.0f;
+constexpr float kTagBarW = 44.0f, kTagBarH = 6.0f;
 constexpr float kPi = 3.14159265358979f;
 
 constexpr float resultsHeight()
 {
-    return 2.0f * kResultsPad + kResultsTitleH + kRowH * static_cast<float>(1 + kResultsRows) + kResultsFooterH;
+    return 2.0f * kResultsPad + kCardRowH * static_cast<float>(1 + kResultsRows) + kXpLineH;
 }
 
 // Whole seconds, rounded up: 59 ticks is 1 s, so a timer reads 0:00 only once it has run out.
@@ -36,20 +38,6 @@ uint32_t secondsUp(uint32_t ticks)
 {
     constexpr auto hz = static_cast<uint32_t>(sim::kTickHz);
     return ticks / hz + (ticks % hz != 0 ? 1u : 0u);
-}
-
-constexpr float rowHeight(size_t i)
-{
-    return kPauseLines[i].size * kLineSpacing;
-}
-
-constexpr float pauseHeight()
-{
-    float h = 2.0f * kPausePad;
-    for (size_t i = 0; i < kPauseLines.size(); ++i) {
-        h += rowHeight(i);
-    }
-    return h;
 }
 
 } // namespace
@@ -90,7 +78,7 @@ UiRect hudPanel(HudPanel p, int screenW, int screenH)
     case HudPanel::Wrecked:
         return at(0.5f, 0.5f, 0, 0, kWreckedW, kWreckedH);
     case HudPanel::Results:
-        return at(0.5f, 0.5f, 0, 0, kResultsW, resultsHeight());
+        return at(0, 0, kCardX, kCardY, kResultsW, resultsHeight());
     }
     return at(1, 0, -kUiMargin, kUiMargin, kStatusW, kPanelH); // Status: M2's, exactly
 }
@@ -98,24 +86,6 @@ UiRect hudPanel(HudPanel p, int screenW, int screenH)
 UiRect joinPanel(int screenW, int screenH)
 {
     return anchored(0.5f, 0.5f, 0, 0, kJoinW, kPanelH, screenW, screenH);
-}
-
-UiRect pausePanel(int screenW, int screenH)
-{
-    return anchored(0.5f, 0.5f, 0, 0, kPauseW, pauseHeight(), screenW, screenH);
-}
-
-UiRect pauseLine(size_t i, int screenW, int screenH)
-{
-    UiRect row = pausePanel(screenW, screenH);
-    const float s = uiScale(screenW, screenH);
-    float above = kPausePad;
-    for (size_t j = 0; j < i; ++j) {
-        above += rowHeight(j);
-    }
-    row.y += s * above;
-    row.h = s * rowHeight(i);
-    return row;
 }
 
 std::string formatFps(int fps)
@@ -164,21 +134,17 @@ UiRect wreckedLine(size_t i, int screenW, int screenH)
 {
     const UiRect panel = hudPanel(HudPanel::Wrecked, screenW, screenH);
     const float s = uiScale(screenW, screenH);
-    return i == 0 ? within(panel, 0, 6, kWreckedW, 44, s) : within(panel, 0, 52, kWreckedW, kRowH, s);
+    return i == 0 ? within(panel, 0, 12, kWreckedW, 46, s) : within(panel, 0, 60, kWreckedW, 30, s);
 }
 
 UiRect resultsLine(size_t i, int screenW, int screenH)
 {
     const UiRect panel = hudPanel(HudPanel::Results, screenW, screenH);
     const float s = uiScale(screenW, screenH);
-    const float rowsTop = kResultsPad + kResultsTitleH;
-    if (i == 0) {
-        return within(panel, 0, kResultsPad, kResultsW, kResultsTitleH, s);
+    if (i <= kResultsRows) { // the column heads, then the rows
+        return within(panel, 0, kResultsPad + kCardRowH * static_cast<float>(i), kResultsW, kCardRowH, s);
     }
-    if (i <= 1 + kResultsRows) { // the column heads, then the rows
-        return within(panel, 0, rowsTop + kRowH * static_cast<float>(i - 1), kResultsW, kRowH, s);
-    }
-    return within(panel, 0, rowsTop + kRowH * static_cast<float>(1 + kResultsRows), kResultsW, kResultsFooterH, s);
+    return within(panel, 0, kResultsPad + kCardRowH * static_cast<float>(1 + kResultsRows), kResultsW, kXpLineH, s);
 }
 
 UiRect hpBar(int screenW, int screenH)
@@ -256,7 +222,7 @@ std::string weaponText(sim::WeaponKind kind, int ammo, int cooldownTicks)
 
 UiRect chargeBar(int screenW, int screenH)
 {
-    return within(hudPanel(HudPanel::Weapon, screenW, screenH), 12, kWeaponH - 9, kWeaponW - 24, 5,
+    return within(hudPanel(HudPanel::Weapon, screenW, screenH), 14, kWeaponH - 14, kWeaponW - 28, 6,
                   uiScale(screenW, screenH));
 }
 

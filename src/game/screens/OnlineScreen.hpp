@@ -5,17 +5,20 @@
 // (Screens.hpp) opens one, from --host or --join or from the title's Host and Join (M6 D24), as its name and look:
 //   host          a HostedRoom on --bind:--port (its room thread is net's, so the game starts no thread: P3), with LAN
 //                 discovery on UDP 47830, or on 127.0.0.1:0 for a loopback bind (B3), joined over its loopback;
-//   join ADDR     ENet to ADDR; join without one lists the LAN's rooms (arrows and Enter).
-// In the lobby R toggles ready and the host cycles the settings with 1 to 5 (D7). At StartMatch a PracticeScreen plays
-// the match on the lobby's match transport (an online LocalMatch), and it goes when the room sends everyone back to the
-// lobby. Closed: the reason, and Enter or Q quits. Q quits from every phase, or goes back to the title in a run that
-// began there (quitsToTitle). With --autodrive it readies by itself 2 s into each lobby visit (the host smoke). Main
-// thread only (P3).
+//   join ADDR     ENet to ADDR; join without one lists the LAN's rooms.
+// v1.2: every page but the match is a menu page (Menu.hpp) over the title's live scene (AttractScene), driven as the
+// title's are (keys, pad, mouse): the LAN list, a connecting and a closed page, and the lobby, whose rows are the
+// match's settings (the host's to change with Left and Right; a member sees them as lines), then READY and Leave, with
+// the arena's picture and the roster on the right. R toggles ready too. At StartMatch a PracticeScreen plays the match
+// on the lobby's match transport (an online LocalMatch), and it goes when the room sends everyone back to the lobby.
+// Back, Leave, and Q from every phase, quit, or go back to the title in a run that began there (quitsToTitle). With
+// --autodrive it readies by itself 2 s into each lobby visit (the host smoke). Main thread only (P3).
 #pragma once
 
 #include "game/app/Screen.hpp"
 #include "game/save/Cosmetics.hpp"
 #include "game/screens/Screens.hpp"
+#include "game/ui/Menu.hpp"
 #include "net/Clock.hpp"
 #include "net/lobby/Discovery.hpp"
 #include "net/model/Wire.hpp"
@@ -26,6 +29,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -39,11 +44,40 @@ class Transport;
 namespace kr::game {
 
 class App;
+class ArenaPreviews;
+class AttractScene;
 class PracticeScreen;
 
-// D7: the host's key 1 to 5 cycles the arena (in ArenaIds' order), the match's length (120, 180, 300 s), bots on and
-// off, their level and the most players (1 to 8). Any other key changes nothing.
-[[nodiscard]] net::LobbySettings cycleSetting(net::LobbySettings s, int key);
+// ---- v1.2: the online pages as menus, built again each frame from what the network says, so tests drive them -------
+
+// The lobby page's items, in order.
+enum LobbyItem : int { kLobbyArena, kLobbyLength, kLobbyBots, kLobbyLevel, kLobbyPlayers, kLobbyReady, kLobbyLeave };
+// The match's settings as rows (the arena in ArenaIds' order, the length, bots on and off, their level, the most
+// players), which the host's Left and Right change and a member's page shows as lines; then READY, which toggles your
+// ready, and Leave. READY has the focus.
+[[nodiscard]] Menu lobbyPage(const net::LobbyState& lobby);
+// What lobbyPage's page asks after `outcome`: the settings its rows show now (Changed, the host's only), your ready
+// toggled (Select on READY), or to leave (Select on Leave, or Back).
+struct LobbyCommand {
+    std::optional<net::LobbySettings> settings;
+    bool toggleReady = false;
+    bool leave = false;
+};
+[[nodiscard]] LobbyCommand lobbyCommand(const Menu& page, const net::LobbyState& lobby, MenuOutcome outcome);
+
+// The LAN list: a row per room (its name; its players, arena and state), or while there is none a line saying it looks
+// (its dots move with `seconds`); then Refresh and Back.
+[[nodiscard]] Menu lanPage(std::span<const net::DiscoveredServer> servers, float seconds);
+enum class LanCommand : uint8_t { None, Join, Refresh, Leave }; // Join: servers[page.focus]
+[[nodiscard]] LanCommand lanCommand(const Menu& page, std::size_t servers, MenuOutcome outcome);
+
+// The lobby's right side, beside its page laid out as `page` (layoutMenu's, at uiScale): the arena's banner, and under
+// it the roster's panel, its header and a row per seat, above the prompt bar.
+struct LobbySide {
+    UiRect arena, roster;
+    std::array<UiRect, sim::kMaxKarts> rows{};
+};
+[[nodiscard]] LobbySide layoutLobbySide(const MenuLayout& page, int screenW, float uiScale);
 
 // M6 D17: each match seat's kart look from the roster (slot i is seat i): a member's as its Join sent it, clamped to
 // the catalogue, since it is untrusted; a bot's and an empty slot's the default.
@@ -75,9 +109,13 @@ class OnlineScreen final : public Screen {
     void connect(net::NetAddress server); // ENet to the server, then the lobby client
     void joinLobby(net::Transport& transport);
     void endMatch(); // the match goes, its client's owner-thread count kept
-    void browse();
+    void openBrowser();
+    void leave(); // to the title, or quits (quitsToTitle)
     void updateLobby(float dtSeconds);
-    [[nodiscard]] std::vector<std::string> lines() const; // what draw() shows outside a match
+    [[nodiscard]] int pageKind() const; // 0 the LAN list, 1 connecting, 2 the lobby, 3 closed
+    [[nodiscard]] Menu buildPage() const;
+    void act(MenuOutcome outcome);
+    void drawLobbySide(const MenuLayout& layout) const;
 
     // Teardown runs upwards: the match before the lobby client it was built on, that before its transport, and the
     // HostedRoom (whose loopback the host's clients use) last.
@@ -87,7 +125,6 @@ class OnlineScreen final : public Screen {
     std::unique_ptr<net::HostedRoom> hosted_;
     std::unique_ptr<net::DiscoveryBrowser> browser_;
     std::vector<net::DiscoveredServer> servers_;
-    std::size_t selected_ = 0;
     std::unique_ptr<net::EnetTransport> enet_;
     std::unique_ptr<net::LobbyClient> lobby_;
     std::unique_ptr<PracticeScreen> match_;
@@ -95,6 +132,15 @@ class OnlineScreen final : public Screen {
     float lobbySeconds_ = 0.0f; // in the lobby since it was reached, or since the last match
     int matches_ = 0;
     uint64_t clientViolations_ = 0; // of the matches gone
+    // v1.2: the pages. The scene is made again after each match, whose screen re-initialised the renderer.
+    std::unique_ptr<AttractScene> scene_;
+    std::unique_ptr<ArenaPreviews> previews_; // drawn on the first draw, before the scene's
+    Menu page_;
+    int kind_ = -1;  // page_'s pageKind()
+    int focus_ = -1; // page_'s focus, kept from frame to frame; -1: the page's own
+    float seconds_ = 0.0f;
+    MenuMotion motion_;
+    PointerState pointer_{.wasDown = true}; // a button held as the screen opens is not a click
 };
 
 } // namespace kr::game

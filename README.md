@@ -4,7 +4,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 # Kart Rush
 
-Kart Rush (a working title) is an original 3D kart-battle arena game for native Linux, with Windows as a second target.
+Kart Rush (a working title) is a Linux-first, native 3D kart-battle arena game inspired by Smash Karts (it isn't affiliated with or endorsed by Smash Karts' makers), with Windows as a second target.
 
 - Up to 8 karts fight in 3-minute free-for-all matches, with weapons from loot boxes.
 - Bots fill the empty seats.
@@ -12,7 +12,7 @@ Kart Rush (a working title) is an original 3D kart-battle arena game for native 
 
 It is written in C++20 on [raylib](https://www.raylib.com), [Jolt Physics](https://github.com/jrouwe/JoltPhysics), [ENet](https://github.com/lsalzman/enet) and [Recast/Detour](https://github.com/recastnavigation/recastnavigation). Every dependency is vendored in `third_party/` and builds offline.
 
-**Status: version 1.1.0, from v1.1 (menus and arenas). M0 to M7 built v1.0: the foundations (0.1.0), the headless simulation and netcode (0.2.0), the first playable build (0.3.0), combat (0.4.0), bots (0.5.0), online play (0.6.0), content and polish (0.7.0) and the release (1.0.0). v1.1 brings a live title and new menus that answer Space and the mouse, a look and music for each arena, Sky Docks as a figure-eight, Lava Isle's spire and Lava Isle as the default arena, behind protocol 5 (1.0 and 1.1 don't play together). Its gate: on 2026-12-17: the full test suite passes (137 test programs), as do the format, licence and boundary checks, the off-screen runs with Proving Grounds' goldens exact, and the bot soaks' gate seeds on Lava Isle and Sky Docks (stuck at most 4.5 s, no environment deaths, all 8 weapons used); GitHub CI builds and tests Linux and Windows on push. Known issue: on Sky Docks, bots sometimes hesitate at the wharves' corners; its soak passes at 6 of 10 seeds and is gated on seeds 1–3, which pass.** The game (`kartrush`) opens on a live title, with bots fighting behind the menu: play, online play, a garage, settings and credits. Practice is a combat match (3 minutes by default) against up to 7 bots at three difficulty levels, on Lava Isle (the default), Sky Docks or Proving Grounds (the handling field): eight weapons from loot boxes, wrecks, respawns, scores and a results screen, with a full HUD, particles, engine sounds, effects and five original music tracks. It plays online too: host a match, join one by address or from the LAN, or play on the dedicated server (`kartrush-server`), with bots in the empty seats. Matches earn XP, levels unlock cosmetics in the garage, and the settings (with keyboard rebinding) and the profile are saved. It also runs five headless tools (`--handling-test`, `--sim-match`, `--bench-sim`, `--compare-images` and `--net-client`, a bot client for online tests).
+**Status: version 1.2.0, from v1.2 (what v1.1 left). M0 to M7 built v1.0: the foundations (0.1.0), the headless simulation and netcode (0.2.0), the first playable build (0.3.0), combat (0.4.0), bots (0.5.0), online play (0.6.0), content and polish (0.7.0) and the release (1.0.0). v1.1 brought a live title and new menus that answer Space and the mouse, a look and music for each arena, Sky Docks as a figure-eight, Lava Isle's spire and Lava Isle as the default arena (protocol 5). v1.2 adds Lock Yard, a hazard-free arena on three levels, bots that drive on through lanes too narrow to turn in (on Lava Isle, Sky Docks and Lock Yard), Lava Isle's outer-road boxes and the fixes from v1.1's review of the menus, behind protocol 6 (1.1 and 1.2 don't play together). Its gate: on 2026-12-17: the full test suite passes (140 test programs), as do the format, licence and boundary checks, the gate-script tests (142 cases), the off-screen runs with Proving Grounds' goldens exact, and the bot soaks' gate seeds on every arena (Lava Isle 2/3, Sky Docks 3/3, Lock Yard 2/3; R-M4-2 needs 2; no environment deaths); GitHub CI builds and tests Linux and Windows on push. Known issue: bots still sometimes take 5–15 s to turn round in tight spots; the soaks pass at 5 (Lava Isle), 7 (Sky Docks) and 7 (Lock Yard) of 10 seeds, and every arena's gate seeds 1–3 pass.** The game (`kartrush`) opens on a live title, with bots fighting behind the menu: play, online play, a garage, settings and credits. Practice is a combat match (3 minutes by default) against up to 7 bots at three difficulty levels, on Lava Isle (the default), Sky Docks, Lock Yard or Proving Grounds (the handling field): eight weapons from loot boxes, wrecks, respawns, scores and a results screen, with a full HUD, particles, engine sounds, effects and five original music tracks. It plays online too: host a match, join one by address or from the LAN, or play on the dedicated server (`kartrush-server`), with bots in the empty seats. Matches earn XP, levels unlock cosmetics in the garage, and the settings (with keyboard rebinding) and the profile are saved. It also runs five headless tools (`--handling-test`, `--sim-match`, `--bench-sim`, `--compare-images` and `--net-client`, a bot client for online tests).
 
 ## Install
 
@@ -95,7 +95,7 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 ```sh
 ./run.sh                                # build if needed, then open the title menu
 ./run.sh --practice                     # straight into a 3-minute match: you and 7 bots (normal) on Lava Isle
-./run.sh --practice --arena sky-docks   # the same on Sky Docks; proving-grounds for the handling field
+./run.sh --practice --arena sky-docks   # the same on Sky Docks; lock-yard, or proving-grounds for the handling field
 ./run.sh --practice --bot-skill easy    # easier bots; --bot-skill hard for dangerous ones
 ./run.sh --practice --scripted-karts    # M3's idle scripted karts instead of bots; --armed-karts makes them fire
 ./run.sh --fullscreen                   # fullscreen
@@ -140,6 +140,7 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 - **The arenas:**
   - **Lava Isle** (the default): an island in a lava sea, with a lava pit in the middle round a basalt spire, and a raised plateau in each corner, up two ramps.
   - **Sky Docks:** a figure-eight floating over the void: a hub with a low mound, four docks joined to it by bridges, and two railed wharves joining the north dock to the east one and the south dock to the west one. The jump pads (the chevrons) throw you from the north dock to the west one and from the south dock to the east one, and the arches at the far ends of the west and east docks are a teleporter pair.
+  - **Lock Yard:** a drained canal lock yard, walled all round, with nothing that kills: a deck in the middle with a gate tower on it, gently sloped down on every side, and four sunken lock basins round it, each with a ramp at both ends.
   - **Proving Grounds:** the handling field: ramps, a ledge, a bridge and walls, with open edges.
   - Lava and the edges that kill, and nothing else, wear the striped hazard band. In the last minute the music changes.
 - **Health and respawn:** every kart has 100 HP. A wrecked kart comes back after 3 s with a 2 s shield (the ring under it) that stops damage and rams. While you are wrecked, the camera follows the kart that wrecked you.
@@ -173,7 +174,7 @@ Each preset builds into `build/<preset>/`, with the programs in `build/<preset>/
 | `--bot-skill LEVEL` | the opponents' level: easy, normal or hard (default normal) |
 | `--match-seconds N` | the match's length in seconds, 10 to 600 (default 180) |
 | `--practice` | start practice at once, without the title |
-| `--arena NAME` | practice on proving-grounds, lava-isle or sky-docks (default lava-isle) |
+| `--arena NAME` | practice on proving-grounds, lava-isle, sky-docks or lock-yard (default lava-isle) |
 | `--no-audio` | play without sound |
 | `--no-vsync` | do not wait for the display's refresh, and set no frame-rate target |
 | `--gl-debug` | log the OpenGL driver's debug messages |
@@ -209,7 +210,7 @@ With `--armed-karts` the frames include combat, and with `--arena sky-docks` the
 
 ## Online play
 
-Up to 8 karts play a match, and bots fill the empty seats. The game uses **UDP 47831**, and LAN discovery **UDP 47830**. Every player needs the same version of Kart Rush: another version is refused with a version mismatch (1.1 and 1.0 don't play together).
+Up to 8 karts play a match, and bots fill the empty seats. The game uses **UDP 47831**, and LAN discovery **UDP 47830**. Every player needs the same version of Kart Rush: another version is refused with a version mismatch (1.2 and 1.1 don't play together).
 
 ```sh
 ./run.sh --host --name ALICE              # host a match from the game
@@ -222,7 +223,7 @@ Up to 8 karts play a match, and bots fill the empty seats. The game uses **UDP 4
 - **Hosting:** `--host` runs the match on your machine and puts you in its lobby. You play with no lag, and the other players join over the network. A game host answers LAN discovery.
 - **Joining:** `--join ADDRESS` joins a game host or a dedicated server. `--join` alone lists the matches on your LAN, with their players, arena and whether they need a password: pick one with Up and Down, and press **Enter**.
 - **The lobby** shows the 8 seats, with each player's name and the bots. **R** readies you, and **Q** quits.
-  - The host changes the settings: **1** the arena (Proving Grounds, Lava Isle or Sky Docks), **2** the length (120, 180 or 300 s), **3** bots on or off, **4** the bots' level, **5** the most players.
+  - The host changes the settings: **1** the arena (Proving Grounds, Lava Isle, Sky Docks or Lock Yard), **2** the length (120, 180 or 300 s), **3** bots on or off, **4** the bots' level, **5** the most players.
   - The countdown starts when the first player readies (3 s, or 10 s on a dedicated server), and ends at once when everyone is ready.
   - After the results, everyone is back in the lobby for the next match. A player who arrives during a match waits there for the next one. A player who leaves mid-match leaves an idle kart.
 - **If the host leaves,** the match ends for everyone, with a message.
@@ -244,7 +245,7 @@ Up to 8 karts play a match, and bots fill the empty seats. The game uses **UDP 4
 |---|---|
 | `--port N` | the game's UDP port (default 47831) |
 | `--bind ADDR` | the address to listen on (default 0.0.0.0: every interface) |
-| `--arenas a,b` | the arenas, one per match in turn (default proving-grounds); the names are proving-grounds, lava-isle and sky-docks |
+| `--arenas a,b` | the arenas, one per match in turn (default proving-grounds); the names are proving-grounds, lava-isle, sky-docks and lock-yard |
 | `--max-players N` | the most humans, 1 to 8 (default 8) |
 | `--bots fill\|N\|off` | bots in the empty seats (default fill); 0 is off, and 1 to 8 fill too, for now |
 | `--bot-skill L` | the bots' level: easy, normal or hard (default normal) |

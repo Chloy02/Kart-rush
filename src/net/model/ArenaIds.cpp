@@ -16,6 +16,7 @@ constexpr std::array kArenas = {
     ArenaEntry{0, "proving-grounds", &sim::provingGrounds},
     ArenaEntry{1, "lava-isle", &sim::lavaIsle},
     ArenaEntry{2, "sky-docks", &sim::skyDocks},
+    ArenaEntry{3, "lock-yard", &sim::lockYard}, // v1.2, protocol 6
 };
 static_assert(kArenas.size() == static_cast<std::size_t>(sim::kArenaCount), "one row per sim::ArenaId");
 

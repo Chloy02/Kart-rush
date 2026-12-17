@@ -41,8 +41,8 @@ constexpr std::string_view kUsage =
     "  --seed N         the match and link seed (1)\n"
     "  --bot-skill L    the --bots seats are bots of level L, easy, normal or hard (M4), not scripted ones; needs\n"
     "                   --bots N >= 1, and not --realtime. --combat --bots 8 --bot-skill L is the bot soak\n"
-    "  --arena NAME     the arena: proving-grounds (the default), lava-isle or sky-docks. The scripted seats know\n"
-    "                   Proving Grounds only, so on another arena use bots: --bots 8 --bot-skill L\n";
+    "  --arena NAME     the arena: proving-grounds (the default), lava-isle, sky-docks or lock-yard. The scripted\n"
+    "                   seats know Proving Grounds only, so on another arena use bots: --bots 8 --bot-skill L\n";
 
 // A whole number, all of the text: no sign other than the integer type allows, no trailing characters.
 template <typename T> [[nodiscard]] bool parseInteger(std::string_view text, T& out)
@@ -141,7 +141,8 @@ std::optional<MatchRunOptions> parseSimMatchArgs(std::span<const std::string_vie
         if (name == "--arena") {
             const std::optional<uint8_t> id = arenaIdForName(value);
             if (!id) {
-                return fail("--arena is proving-grounds, lava-isle or sky-docks, not '" + std::string(value) + "'");
+                return fail("--arena is proving-grounds, lava-isle, sky-docks or lock-yard, not '" +
+                            std::string(value) + "'");
             }
             arenaId = *id;
             continue;

@@ -367,6 +367,11 @@ void drawChip(const MenuLayout& l, const MenuChrome& c, float s)
         {l.smallPx, kDim, Align::Left, l.smallPx * 0.9f, true});
 }
 
+float keycapWidth(const std::string& glyph, float h, float px, bool gamepad)
+{
+    return gamepad && glyph.size() == 1 ? h : std::max(textWidth(glyph, px) + h * 0.5f, h);
+}
+
 struct Prompt {
     std::vector<std::string> glyphs; // keycaps, or the pad's buttons
     std::string label;
@@ -404,8 +409,7 @@ void drawPrompts(const Menu& m, const MenuLayout& l, const MenuChrome& c, float 
     float width = pad;
     for (const Prompt& p : list) {
         for (const std::string& g : p.glyphs) {
-            width +=
-                (c.gamepad && g.size() == 1 && g != "<" && g != ">" ? capH : textWidth(g, px) + 22.0f * s) + 6.0f * s;
+            width += keycapWidth(g, capH, px, c.gamepad && g != "<" && g != ">") + 6.0f * s;
         }
         width += textWidth(p.label, px) + 30.0f * s;
     }
@@ -415,19 +419,7 @@ void drawPrompts(const Menu& m, const MenuLayout& l, const MenuChrome& c, float 
     const float y = bar.y + (h - capH) / 2.0f;
     for (const Prompt& p : list) {
         for (const std::string& g : p.glyphs) {
-            if (c.gamepad && g.size() == 1 && g != "<" && g != ">") { // a face button: a disc with its letter
-                DrawCircleV({x + capH / 2.0f, y + capH / 2.0f}, capH / 2.0f, kKeycap);
-                say(g, {x, y, capH, capH}, {px, kInkDark, Align::Centre});
-                x += capH + 6.0f * s;
-            } else { // a keycap
-                const float w = textWidth(g, px) + 22.0f * s;
-                const Rectangle cap{x, y, w, capH};
-                DrawRectangleRounded(cap, roundness(cap, 8.0f * s), 8, kKeycap);
-                DrawRectangleRounded({cap.x, cap.y + cap.height - 4.0f * s, cap.width, 4.0f * s}, 1.0f, 4,
-                                     Color{150, 150, 170, 255}); // the key's lower lip
-                say(g, cap, {px, kInkDark, Align::Centre});
-                x += w + 6.0f * s;
-            }
+            x += drawKeycap(g, x, y, capH, px, c.gamepad && g != "<" && g != ">") + 6.0f * s;
         }
         const float w = textWidth(p.label, px);
         say(p.label, {x + 4.0f * s, bar.y, w + 4.0f * s, h}, {px, kInk, Align::Left, 0.0f, true});
@@ -629,6 +621,44 @@ void changePage(MenuMotion& motion, const Menu& old, const MenuLayout& oldLayout
     motion.focus.clear();
 }
 
+Color rlColor(Rgba8 c)
+{
+    return {c.r, c.g, c.b, c.a};
+}
+
+void drawUiPanel(const UiRect& r, float radius, Rgba8 fill, float scale, bool shadow)
+{
+    panel(rl(r), radius, rlColor(fill), 1.0f, scale, shadow);
+}
+
+void drawUiText(const std::string& text, const UiRect& box, float px, Rgba8 ink, TextAlign align, bool shadow,
+                bool bold, float minPx)
+{
+    const Align a = align == TextAlign::Left ? Align::Left : align == TextAlign::Right ? Align::Right : Align::Centre;
+    say(text, rl(box), {px, rlColor(ink), a, minPx, shadow, bold});
+}
+
+float uiTextWidth(const std::string& text, float px)
+{
+    return textWidth(text, std::max(std::round(px), 8.0f));
+}
+
+float drawKeycap(const std::string& glyph, float x, float y, float h, float px, bool gamepad)
+{
+    if (gamepad && glyph.size() == 1) { // a face button: a disc with its letter
+        DrawCircleV({x + h / 2.0f, y + h / 2.0f}, h / 2.0f, kKeycap);
+        say(glyph, {x, y, h, h}, {px, kInkDark, Align::Centre});
+        return h;
+    }
+    const float lip = std::max(2.0f, h / 9.0f); // the key's lower lip
+    const float w = keycapWidth(glyph, h, px, false);
+    const Rectangle cap{x, y, w, h};
+    DrawRectangleRounded(cap, roundness(cap, h * 0.18f), 8, kKeycap);
+    DrawRectangleRounded({cap.x, cap.y + cap.height - lip, cap.width, lip}, 1.0f, 4, Color{150, 150, 170, 255});
+    say(glyph, cap, {px, kInkDark, Align::Centre});
+    return w;
+}
+
 void drawMenu(const Menu& m, const MenuLayout& layout, const MenuMotion& motion, const MenuChrome& chrome,
               const CardArt& art)
 {
@@ -649,6 +679,22 @@ void drawMenu(const Menu& m, const MenuLayout& layout, const MenuMotion& motion,
     drawPage(m, layout, motion.focus, 1.0f, s, motion, false, reduced, art);
     drawChip(layout, chrome, s);
     drawPrompts(m, layout, chrome, s);
+}
+
+void drawMenuText(const std::string& text, UiRect box, float px, MenuTone tone, int align)
+{
+    constexpr std::array<Color, 4> kTones{kInk, kDim, kAccent, kInkDark};
+    say(text, rl(box),
+        {px, kTones[static_cast<size_t>(tone)],
+         align < 0   ? Align::Left
+         : align > 0 ? Align::Right
+                     : Align::Centre,
+         px * 0.7f, tone != MenuTone::Dark});
+}
+
+void drawMenuPanel(UiRect r, float radius, float uiScale, bool accent)
+{
+    panel(rl(r), radius, accent ? kAccent : kGlass, 1.0f, uiScale);
 }
 
 } // namespace kr::game

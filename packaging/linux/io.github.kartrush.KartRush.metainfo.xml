@@ -43,6 +43,11 @@ SPDX-License-Identifier: CC0-1.0
     <binary>kartrush-server</binary>
   </provides>
   <releases>
+    <release version="1.2.0" date="2026-12-17">
+      <description>
+        <p>A fourth arena, Lock Yard: a drained canal lock yard on three levels with nothing that kills. Bots drive on through tight lanes instead of turning in them, Lava Isle gets its outer-road loot back, and the garage and text fields respond better.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-17">
       <description>
         <p>A live title screen with new menus you can drive with Space, Enter or the mouse, a reduced-motion setting, a look and music of its own for each arena, a figure-eight Sky Docks, and a landmark spire on Lava Isle, now the default arena.</p>

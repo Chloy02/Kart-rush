@@ -39,39 +39,24 @@ inline constexpr float kUiMargin = 16.0f;                      // logical units
 // the margin, and extra width on a wide screen lands between the left and right anchors.
 [[nodiscard]] UiRect anchored(float ax, float ay, float dx, float dy, float w, float h, int screenW, int screenH);
 
-// Every HUD element sits on an opaque panel, so a panel's pixels depend on the HUD alone, never on the scene or the
-// render scale.
+// M2's panels (combat off) are opaque, and so is the match HUD's Status chip, so its pixels depend on the HUD alone,
+// never on the scene or the render scale. v1.2: the match HUD's other panels are the menus' rounded glass (Menu.hpp).
 inline constexpr Rgba8 kHudPanelColor{24, 20, 40, 255};
 
 // Title is M2's (top left); the rest of the corners and edges are M3's match HUD, where the Leaderboard takes the
 // Title's place. Status (top right) is the same rectangle in both, so its exactness check across render scales holds.
 // Vitals: HP and timer, top centre; Banner: under it; KillFeed: under Status; Weapon: bottom right; Wrecked: the
-// middle while you are wrecked; Results: the standings, over everything after the match.
+// middle while you are wrecked; Results (v1.2): the card right of the match's menu column, the standings at the results
+// and the controls on the pause menu's Controls page.
 enum class HudPanel : uint8_t { Title, Status, Leaderboard, Vitals, Banner, KillFeed, Weapon, Wrecked, Results, Count };
 [[nodiscard]] UiRect hudPanel(HudPanel p, int screenW, int screenH);
-[[nodiscard]] UiRect joinPanel(int screenW, int screenH);  // the middle, until synced
-[[nodiscard]] UiRect pausePanel(int screenW, int screenH); // the middle, over everything
+[[nodiscard]] UiRect joinPanel(int screenW, int screenH); // the middle, until synced
 
-// Text sizes are logical units (the panels' text and the pause overlay's lines).
+// Text sizes are logical units. v1.2: none of the match HUD's is under kHudMinText, 26 px at 1080p (the v1.1 design).
 inline constexpr float kHudTextSize = 20.0f;
+inline constexpr float kHudMinText = 26.0f / 1.5f;
+inline constexpr float kHudSmallText = 18.0f, kHudBigText = 24.0f, kHudBannerText = 30.0f, kHudHeadline = 32.0f;
 inline constexpr const char* kHudJoining = "Joining the local match...";
-
-struct PauseLine {
-    const char* text;
-    float size;
-};
-inline constexpr std::array<PauseLine, 6> kPauseLines{{
-    {"PAUSED", 40.0f},
-    {"Esc - resume", 20.0f},
-    {"Q - quit", 20.0f},
-    {"W / Up throttle · S / Down brake, then reverse · A D / Left Right steer · F11 fullscreen "
-     "· F12 screenshot",
-     16.0f},
-    {"Gamepad: left stick steer · RT throttle · LT brake, reverse · Start pause", 16.0f},
-    {"Space / pad A, RB fire", 16.0f}, // M3 (D24)
-}};
-// Line i's row: the pause panel's full width, and the line's own height.
-[[nodiscard]] UiRect pauseLine(size_t i, int screenW, int screenH);
 
 [[nodiscard]] std::string formatFps(int fps);              // "60 FPS"
 [[nodiscard]] std::string formatPing(int ms);              // "12 ms"; "-- ms" while there is no RTT sample (ms < 0)
@@ -100,14 +85,17 @@ inline constexpr size_t kResultsRows = sim::kMaxKarts; // one per seat
 [[nodiscard]] UiRect killFeedLine(size_t i, int screenW, int screenH);
 // Line 0: "WRECKED BY KART 3"; line 1: "Respawning in 2".
 [[nodiscard]] UiRect wreckedLine(size_t i, int screenW, int screenH);
-// Line 0: the title; 1: the column heads; 2 to 1 + kResultsRows: the standings; then the footer.
+// The Results card's lines (v1.2): 0, the column heads; 1 to kResultsRows, the rows (the standings, or the controls);
+// then the XP line.
 [[nodiscard]] UiRect resultsLine(size_t i, int screenW, int screenH);
 [[nodiscard]] UiRect hpBar(int screenW, int screenH);    // the full-health bar, in Vitals; the number sits on it
 [[nodiscard]] UiRect timerBox(int screenW, int screenH); // the timer, in Vitals right of the bar
 
 inline constexpr const char* kResultsTitle = "RESULTS";
-inline constexpr const char* kResultsFooter = "Enter - play again · Q - quit";
 inline constexpr std::array<const char*, 4> kResultsColumns{"#", "KART", "SCORE", "DEATHS"};
+// The columns' logical x and width in the card: place, name, score, deaths. The controls use the first three: the
+// action, the keyboard's keys and the pad's.
+inline constexpr std::array<std::array<float, 2>, 4> kResultsCells{{{16, 64}, {88, 276}, {372, 116}, {496, 112}}};
 
 // "m:ss" of the ticks left (matchTicks - tick), rounded up to the whole second: 10,800 is "3:00", 59 is "0:01".
 [[nodiscard]] std::string formatTimer(uint32_t ticksLeft);
@@ -128,7 +116,7 @@ inline constexpr std::array<const char*, 4> kResultsColumns{"#", "KART", "SCORE"
 [[nodiscard]] std::string wreckedText(std::optional<uint8_t> killer, uint8_t ownSeat);
 [[nodiscard]] std::string respawnText(uint32_t respawnTicks); // "Respawning in 2", rounded up
 
-// Name tags and health bars over karts: a 40 x 5 bar (logical units) centred on the projection of the kart's position
+// Name tags and health bars over karts: a 40 x 6 bar (logical units) centred on the projection of the kart's position
 // plus kTagLiftM, with the name above it.
 inline constexpr float kTagLiftM = 1.6f;
 struct ScreenPoint {

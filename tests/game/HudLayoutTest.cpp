@@ -6,6 +6,7 @@
 
 #include "game/app/SeatName.hpp"
 #include "game/ui/Hud.hpp"
+#include "game/ui/Menu.hpp"
 #include "sim/world/Arenas.hpp"
 
 #include <array>
@@ -28,7 +29,7 @@ namespace {
 struct Size {
     int w, h;
 };
-constexpr std::array<Size, 5> kSizes{{{1280, 720}, {1920, 1080}, {2560, 1080}, {800, 450}, {640, 360}}};
+constexpr std::array<Size, 6> kSizes{{{1280, 720}, {1920, 1080}, {3840, 2160}, {2560, 1080}, {800, 450}, {640, 360}}};
 
 bool onScreen(const UiRect& r, int w, int h)
 {
@@ -79,9 +80,6 @@ std::vector<std::string> everyHudString()
                                  formatPing(120), statusText(144, 120), statusText(0, -1)};
     for (int id = 0; id < kr::sim::kArenaCount; ++id) {
         all.push_back(hudTitle(static_cast<kr::sim::ArenaId>(id)));
-    }
-    for (const PauseLine& line : kPauseLines) {
-        all.emplace_back(line.text);
     }
     return all;
 }
@@ -167,11 +165,10 @@ TEST_CASE("the panels lie on screen and do not overlap, at five sizes")
         CHECK(onScreen(title, s.w, s.h));
         CHECK(onScreen(status, s.w, s.h));
         CHECK_FALSE(overlap(title, status));
-        for (const UiRect& middle : {joinPanel(s.w, s.h), pausePanel(s.w, s.h)}) {
-            CHECK(onScreen(middle, s.w, s.h));
-            CHECK_FALSE(overlap(title, middle));
-            CHECK_FALSE(overlap(status, middle));
-        }
+        const UiRect middle = joinPanel(s.w, s.h);
+        CHECK(onScreen(middle, s.w, s.h));
+        CHECK_FALSE(overlap(title, middle));
+        CHECK_FALSE(overlap(status, middle));
     }
 }
 
@@ -183,37 +180,43 @@ TEST_CASE("the panels are fixed logical widths: they scale with the screen and m
         CHECK(big.w == Approx(base.w * 1.5f));
         CHECK(big.h == Approx(base.h * 1.5f));
     }
-    CHECK(pausePanel(1920, 1080).w == Approx(pausePanel(1280, 720).w * 1.5f));
 }
 
-TEST_CASE("every element, the overlay and its lines included, lies on screen at 800 x 450")
+TEST_CASE("every element lies on screen at 800 x 450")
 {
     constexpr int w = 800, h = 450;
     CHECK(onScreen(hudPanel(HudPanel::Title, w, h), w, h));
     CHECK(onScreen(hudPanel(HudPanel::Status, w, h), w, h));
     CHECK(onScreen(joinPanel(w, h), w, h));
-    const UiRect pause = pausePanel(w, h);
-    REQUIRE(onScreen(pause, w, h));
-    for (size_t i = 0; i < kPauseLines.size(); ++i) {
-        CAPTURE(i);
-        const UiRect line = pauseLine(i, w, h);
-        CHECK(onScreen(line, w, h));
-        CHECK(inside(line, pause));
-        if (i > 0) {
-            CHECK_FALSE(overlap(line, pauseLine(i - 1, w, h)));
-        }
+}
+
+TEST_CASE("v1.2: the match HUD's text is never under 26 px at 1080p")
+{
+    CHECK(kHudMinText * uiScale(1920, 1080) == Approx(26.0f));
+    for (const float size : {kHudSmallText, kHudTextSize, kHudBigText, kHudBannerText, kHudHeadline}) {
+        CHECK(size * uiScale(1920, 1080) >= 26.0f);
+        CHECK(size >= kHudMinText);
     }
 }
 
-TEST_CASE("the pause overlay lists the controls, fire included (M3)")
+TEST_CASE("v1.2: the Results card sits right of the match menus' column, under their title and above their prompts")
 {
-    CHECK(std::string_view(kPauseLines[0].text) == "PAUSED");
-    CHECK(std::string_view(kPauseLines[1].text) == "Esc - resume");
-    CHECK(std::string_view(kPauseLines[2].text) == "Q - quit");
-    CHECK(std::string_view(kPauseLines[3].text).find("F11 fullscreen") != std::string_view::npos);
-    CHECK(std::string_view(kPauseLines[3].text).find("F12 screenshot") != std::string_view::npos);
-    CHECK(std::string_view(kPauseLines[4].text).find("Gamepad: left stick steer") != std::string_view::npos);
-    CHECK(std::string_view(kPauseLines.back().text) == "Space / pad A, RB fire");
+    Menu m;
+    m.title = "RESULTS";
+    m.items = {{.label = "Play again", .style = ItemStyle::Primary}, {.label = "Back to title"}};
+    for (const Size& s : kSizes) {
+        CAPTURE(s.w);
+        CAPTURE(s.h);
+        const MenuLayout l = layoutMenu(m, s.w, s.h, menuScale(s.w, s.h));
+        const UiRect card = hudPanel(HudPanel::Results, s.w, s.h);
+        CHECK(onScreen(card, s.w, s.h));
+        CHECK_FALSE(overlap(card, l.title));
+        CHECK_FALSE(overlap(card, l.promptBar));
+        CHECK_FALSE(overlap(card, l.profileChip));
+        for (const UiRect& item : l.items) {
+            CHECK_FALSE(overlap(card, item));
+        }
+    }
 }
 
 TEST_CASE("M6: with combat off the title panel names the match's arena; Proving Grounds' text is M2's, as the goldens "
@@ -273,9 +276,8 @@ TEST_CASE("the match HUD: at five sizes every panel is on screen and no two over
                 CHECK_FALSE(overlap(a, hudPanel(kPanels[j], s.w, s.h)));
             }
         }
-        // The overlays go over everything, as the pause overlay does.
+        // The Results card goes over everything, with the match's menu.
         CHECK(onScreen(hudPanel(HudPanel::Results, s.w, s.h), s.w, s.h));
-        CHECK(onScreen(pausePanel(s.w, s.h), s.w, s.h));
     }
 }
 
@@ -319,7 +321,7 @@ TEST_CASE("the match HUD: each panel's lines lie inside it, one under another")
         stacked(HudPanel::Leaderboard, 1 + kLeaderRows, leaderboardLine);
         stacked(HudPanel::KillFeed, kFeedLines, killFeedLine);
         stacked(HudPanel::Wrecked, 2, wreckedLine);
-        stacked(HudPanel::Results, 3 + kResultsRows, resultsLine);
+        stacked(HudPanel::Results, 2 + kResultsRows, resultsLine);
         const UiRect vitals = hudPanel(HudPanel::Vitals, s.w, s.h);
         CHECK(inside(hpBar(s.w, s.h), vitals));
         CHECK(inside(timerBox(s.w, s.h), vitals));
@@ -473,12 +475,12 @@ TEST_CASE("health bars: the fill is proportional to health, clamped to 0-100")
     CHECK(healthBarWidth(0, 40.0f) == Approx(0.0f));
     CHECK(healthBarWidth(-5, 40.0f) == Approx(0.0f));
     CHECK(healthBarWidth(250, 40.0f) == Approx(40.0f));
-    // A tag's bar is 40 x 5 logical units, centred over the kart's point.
+    // A tag's bar is 44 x 6 logical units (v1.2), centred over the kart's point.
     const UiRect bar = tagBar({500.0f, 300.0f}, 1280, 720);
-    CHECK(bar.w == Approx(40.0f));
-    CHECK(bar.h == Approx(5.0f));
+    CHECK(bar.w == Approx(44.0f));
+    CHECK(bar.h == Approx(6.0f));
     CHECK(bar.x + bar.w / 2.0f == Approx(500.0f));
-    CHECK(tagBar({500.0f, 300.0f}, 640, 360).w == Approx(20.0f));
+    CHECK(tagBar({500.0f, 300.0f}, 640, 360).w == Approx(22.0f));
 }
 
 TEST_CASE("the HUD font's codepoints: 32-126 but '|', and the middle dot")
@@ -501,9 +503,7 @@ TEST_CASE("every match HUD string is in the HUD font")
 {
     using kr::sim::WeaponKind;
     std::vector<std::string> all = everyHudString();
-    for (const char* text : {kResultsTitle, kResultsFooter}) {
-        all.emplace_back(text);
-    }
+    all.emplace_back(kResultsTitle);
     for (const char* text : kResultsColumns) {
         all.emplace_back(text);
     }

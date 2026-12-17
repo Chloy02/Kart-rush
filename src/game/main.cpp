@@ -58,7 +58,7 @@ void printUsage()
                 "Headless modes, with no window; the ARGS go to the mode:\n"
                 "  --handling-test  run the handling scenarios and print the results as JSON\n"
                 "  --bench-sim      time the simulation step; --bench-sim --bots --arena NAME times the bots on\n"
-                "                   lava-isle or sky-docks\n"
+                "                   lava-isle, sky-docks or lock-yard\n"
                 "  --sim-match      run a match over the loopback transport and print its statistics as JSON;\n"
                 "                   --sim-match --help lists its options, --arena NAME among them\n"
                 "  --net-client     join a room (or host one) with a bot driving, play one match and print a report\n"

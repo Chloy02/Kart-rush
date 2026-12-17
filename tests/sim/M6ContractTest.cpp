@@ -108,13 +108,15 @@ struct Rig {
 TEST_SUITE("sim/m6-contract") {
 TEST_CASE("the arena registry: every id round-trips through its kebab name, which is its ArenaDef's name")
 {
-    CHECK(kArenaCount == 3);
+    CHECK(kArenaCount == 4); // re-pin, v1.2: Lock Yard is id 3
     CHECK(arenaName(ArenaId::ProvingGrounds) == "proving-grounds");
     CHECK(arenaName(ArenaId::LavaIsle) == "lava-isle");
     CHECK(arenaName(ArenaId::SkyDocks) == "sky-docks");
     CHECK(arenaTitle(ArenaId::ProvingGrounds) == "Proving Grounds");
     CHECK(arenaTitle(ArenaId::LavaIsle) == "Lava Isle");
     CHECK(arenaTitle(ArenaId::SkyDocks) == "Sky Docks");
+    CHECK(arenaName(ArenaId::LockYard) == "lock-yard");
+    CHECK(arenaTitle(ArenaId::LockYard) == "Lock Yard");
     for (int i = 0; i < kArenaCount; ++i) {
         const auto id = static_cast<ArenaId>(i);
         CAPTURE(i);
@@ -125,8 +127,8 @@ TEST_CASE("the arena registry: every id round-trips through its kebab name, whic
         CAPTURE(bad);
         CHECK_FALSE(parseArenaName(bad).has_value());
     }
-    CHECK(arenaName(static_cast<ArenaId>(3)).empty()); // a value no arena has
-    CHECK(arenaTitle(static_cast<ArenaId>(3)).empty());
+    CHECK(arenaName(static_cast<ArenaId>(4)).empty()); // a value no arena has (re-pin, v1.2: Lock Yard is 3)
+    CHECK(arenaTitle(static_cast<ArenaId>(4)).empty());
 }
 
 TEST_CASE("validateArena passes the proving grounds and both stubs, and names the first problem otherwise")

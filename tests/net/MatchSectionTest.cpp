@@ -113,8 +113,7 @@ TEST_CASE("protocol 2: the match block's layout is pinned bit for bit, in full a
     cur.match.lootReadyTick[0] = s;
     cur.match.lootReadyTick[3] = s + 360;
     cur.match.lootReadyTick[15] = s + 0xFFFF;
-    CHECK(kProtocolVersion ==
-          5); // re-pin, v1.1: Sky Docks and Lava Isle changed shape (M6 D17: 4); the match block is protocol 2's
+    CHECK(kProtocolVersion == 6); // re-pin, v1.2: arena id 3, Lock Yard (v1.1: 5); the match block is protocol 2's
 
     Bits full; // RNG, cooldowns, then the block
     full.u64(cur.rngState).u64(cur.rngInc);

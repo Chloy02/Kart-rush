@@ -520,8 +520,9 @@ TEST_CASE("v1.1 P0-1, P0-2: each arena paints with a palette of its own; Proving
         std::memcpy(bytes.data(), &p, sizeof(p));
         return bytes;
     };
+    const std::vector<ArenaDef> painted = paintedArenas(); // the names below view these (v1.2: a 4th outgrew SSO luck)
     std::vector<std::string_view> names{"proving-grounds"};
-    for (const ArenaDef& arena : paintedArenas()) {
+    for (const ArenaDef& arena : painted) {
         names.push_back(arena.name);
     }
     for (size_t i = 0; i < names.size(); ++i) {

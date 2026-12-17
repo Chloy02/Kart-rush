@@ -129,6 +129,10 @@ bool actionHeld(const DeviceState& d, Action a)
                button(d, PadButton::FaceDown);
     case Action::MenuBack:
         return held(d, Key::Escape) || held(d, Key::Backspace) || d.mouseRight || button(d, PadButton::FaceRight);
+    case Action::FieldSelect:
+        return ((held(d, Key::Enter) || held(d, Key::KpEnter)) && !alt) || button(d, PadButton::FaceDown);
+    case Action::FieldBack:
+        return held(d, Key::Escape) || d.mouseRight || button(d, PadButton::FaceRight);
     case Action::Count:
         break;
     }

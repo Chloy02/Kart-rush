@@ -87,6 +87,8 @@ enum class Action : uint8_t {
     MenuRight,
     MenuSelect,
     MenuBack,
+    FieldSelect, // v1.2: a text field's own Select and Back, without Space and Backspace, which type there
+    FieldBack,
     Count
 };
 
@@ -102,8 +104,9 @@ enum class Action : uint8_t {
 [[nodiscard]] sim::InputCmd mapDrive(const DeviceState& d, const Bindings& bindings);
 // Pause: Esc, P, or the pad's Start. Quit: Q. Fullscreen: F11, or either Alt with Enter. Screenshot: F12.
 // The menus (v1.1): the arrows, W A S D, the d-pad or the left stick past half its travel move; Enter or keypad Enter
-// (without Alt), Space or the pad's A select; Esc, Backspace, the right mouse button or the pad's B go back. A text
-// field takes Space and Backspace back as typing (MenuFlow).
+// (without Alt), Space or the pad's A select; Esc, Backspace, the right mouse button or the pad's B go back. In a text
+// field (v1.2, review I2) FieldSelect and FieldBack are the same without Space and Backspace, which type and delete
+// there (Input::typed), so a frame with both keeps them apart.
 [[nodiscard]] bool actionHeld(const DeviceState& d, Action a);
 // M6 D20: the same, but Pause is on `bindings`' Pause keys (from d.keyCodes) or the pad's Start.
 [[nodiscard]] bool actionHeld(const DeviceState& d, Action a, const Bindings& bindings);

@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <raylib.h> // KEY_ESCAPE, KEY_BACKSPACE, KEY_SPACE
+#include <raylib.h> // KEY_ESCAPE
 #include <utility>
 #include <vector>
 
@@ -192,7 +192,7 @@ MenuStep MenuFlow::update(MenuNav nav, KeyCode pressed, std::string_view typed)
         return captureKey(pressed, nav);
     }
     if (edit_) {
-        return editText(pressed, nav, typed);
+        return editText(nav, typed);
     }
     return step(navigate(at(page_), nav));
 }
@@ -382,41 +382,41 @@ MenuStep MenuFlow::captureKey(KeyCode pressed, MenuNav nav)
     return {ApplySettings{settings_}, SfxId::UiSelect};
 }
 
-MenuStep MenuFlow::editText(KeyCode pressed, MenuNav nav, std::string_view typed)
+MenuStep MenuFlow::editText(MenuNav nav, std::string_view typed)
 {
-    // Space and Backspace are Select and Back in the menus; in a field they type and delete.
+    if (nav == MenuNav::Back) {
+        edit_.reset();
+        refresh();
+        return {{}, SfxId::UiBack};
+    }
+    // The frame's typing first, so a key typed with Enter is kept (v1.2, review I2).
     const bool name = page_ == MenuPage::Settings;
-    if (nav == MenuNav::Select && pressed != KEY_SPACE) {
-        const std::string text = *edit_;
+    std::string& text = *edit_;
+    const std::string before = text;
+    const size_t most = name ? kNameMax : kAddressMax;
+    for (const char c : typed) {
+        // '\b' deletes; the rest must be the HUD font's set (D25): printable ASCII but '|'. Bytes of other UTF-8
+        // characters are >= 0x80.
+        if (c == '\b' && !text.empty()) {
+            text.pop_back();
+        } else if (c >= 0x20 && c <= 0x7E && c != '|' && (name || c != ' ') && text.size() < most) {
+            text.push_back(c);
+        }
+    }
+    if (nav == MenuNav::Select) {
+        const std::string kept = text;
         edit_.reset();
         if (name) {
-            settings_.name = sanitizeName(text);
+            settings_.name = sanitizeName(kept);
             refresh();
             return {ApplySettings{settings_}, SfxId::UiSelect};
         }
-        address_ = std::string(kv::trim(text));
+        address_ = std::string(kv::trim(kept));
         refresh();
         if (address_.empty()) {
             return {{}, SfxId::UiBack};
         }
         return {OpenJoin{address_}, SfxId::UiSelect};
-    }
-    if (nav == MenuNav::Back && pressed != KEY_BACKSPACE) {
-        edit_.reset();
-        refresh();
-        return {{}, SfxId::UiBack};
-    }
-    std::string& text = *edit_;
-    const std::string before = text;
-    if (pressed == KEY_BACKSPACE && !text.empty()) {
-        text.pop_back();
-    }
-    const size_t most = name ? kNameMax : kAddressMax;
-    for (const char c : typed) {
-        // The HUD font's set (D25): printable ASCII but '|'. Bytes of other UTF-8 characters are >= 0x80.
-        if (c >= 0x20 && c <= 0x7E && c != '|' && (name || c != ' ') && text.size() < most) {
-            text.push_back(c);
-        }
     }
     if (text == before) {
         return {};

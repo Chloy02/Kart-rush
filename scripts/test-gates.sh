@@ -849,7 +849,8 @@ reports: $(grep -c '"bot_seats": 8,' "$case_dir/build/check/soak.log" 2>&1)"
         'soak: the hard bot soak at seed 2 exited with status 1' \
         'stub kartrush: the hard bot soak at seed 2 misses a budget on purpose' \
         'soak: the hard bot soak passed at 2 of 3 seeds' 'soak: the easy bot soak passed at 3 of 3 seeds' \
-        'soak: the normal bot soak on sky-docks passed at 3 of 3 seeds' 'reports: 15$'
+        'soak: the normal bot soak on sky-docks passed at 3 of 3 seeds' \
+        'soak: the normal bot soak on lock-yard passed at 3 of 3 seeds' 'reports: 18$'
     # M6 Task 16: the v1 lines need all 8 weapons used (spec 9.4), and an arena's soak a report of that arena (I4).
     acase "a v1 combat soak that did not use all 8 weapons fails the soak step (M6 Task 16)" 1 no-weapons --quick \
         ' 5  soak +FAIL' 'soak: the v1 combat soak did not use all 8 weapons' \
@@ -902,7 +903,7 @@ reports: $(grep -c '"bot_seats": 8,' "$case_dir/build/check/soak.log" 2>&1)"
 
     # The soak is the 8-client, 60 s virtual-time match of the dev build, then M3's 180 s combat soak, then M4's 180 s
     # bot soaks at each level (D15; review I3), each at seeds 1, 2 and 3 (R-M4-2), then M6's normal ones on lava-isle
-    # and sky-docks (Task 16), in --quick too.
+    # and sky-docks (Task 16) and v1.2's on lock-yard, in --quick too.
     scase() { # NAME OPTION: check-all.sh OPTION passes, and the soak ran with exactly the plans' arguments
         local name=$1 option=$2 level seed arena
         fresh all
@@ -915,7 +916,7 @@ reports: $(grep -c '"bot_seats": 8,' "$case_dir/build/check/soak.log" 2>&1)"
                 want+=$'\n'"kartrush --sim-match --combat --bots 8 --bot-skill $level --seconds 180 --seed $seed"
             done
         done
-        for arena in lava-isle sky-docks; do # M6 Task 16
+        for arena in lava-isle sky-docks lock-yard; do # M6 Task 16; lock-yard: v1.2 Task 2
             for seed in 1 2 3; do
                 want+=$'\n'"kartrush --sim-match --combat --bots 8 --bot-skill normal --seconds 180 --seed $seed"
                 want+=" --arena $arena"

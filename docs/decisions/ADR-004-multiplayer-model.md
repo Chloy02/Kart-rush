@@ -10,6 +10,7 @@
   - every snapshot is a complete world state;
   - the packet limit is enforced by mechanism;
   - the gate assumes one projectile per 15 ticks per seat.
+- **v1.2 (2026-12-17): protocol 6.** Lock Yard joins the arena table as id 3 (`lock-yard`; still a u8), so `kProtocolVersion` goes from 5 to 6: a 1.1 peer, which knows ids 0–2 only, is refused with a version mismatch, and a 1.1 server is not listed on the LAN. The wire format is otherwise unchanged; `LobbyWireTest`, `WalkingSkeletonTest` and `MatchSectionTest` are re-pinned for the new version.
 - **v1.1 (2026-12-17): protocol 5.** Sky Docks' and Lava Isle's geometry changed, and every client predicts on the simulation the server runs, so `kProtocolVersion` goes from 4 to 5: a 1.0 peer is refused with a version mismatch, and a 1.0 server is not listed on the LAN. The wire format is otherwise unchanged.
 - **M7 hardening (2026-12-16):** the Boomer's charge is the sim's own count of the ticks fire is held, never the `InputCmd::charge` a client sends, which stays on the wire, ignored (protocol 4 is unchanged); and a dedicated server ends a match once no human is left in it. See "M7 hardening".
 - **M6 content (2026-12-16):** protocol 4 widens four snapshot codes from 3 to 4 bits for v1's 8 weapons and carries each player's kart look; the four new weapons resolve as the mechanisms below say. The v1 gate holds the budgets with all 8 weapons: down peak 123.2 kbps. See "M6 content values".

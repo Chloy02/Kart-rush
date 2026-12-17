@@ -29,6 +29,7 @@ constexpr std::array<Names, kArenaCount> kNames{{
     {"proving-grounds", "Proving Grounds"},
     {"lava-isle", "Lava Isle"},
     {"sky-docks", "Sky Docks"},
+    {"lock-yard", "Lock Yard"},
 }};
 
 constexpr int kMinLootPoints = 10;
@@ -103,6 +104,8 @@ ArenaDef arenaDef(ArenaId id)
         return lavaIsle();
     case ArenaId::SkyDocks:
         return skyDocks();
+    case ArenaId::LockYard:
+        return lockYard();
     }
     return {};
 }

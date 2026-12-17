@@ -73,6 +73,13 @@ constexpr float kTurretMargin = 3.0f;    // m
 
 constexpr float kInf = std::numeric_limits<float>::infinity();
 
+// v1.2's lane discipline: a way more than 107 degrees off the forward (the drive's "behind") starts behind the kart; a
+// way's direction is its portal's, or, within kPortalNear of the portal, its node's centroid's.
+constexpr float kWayBehindCos = -0.3f;
+constexpr float kPortalNear = 3.0f; // m
+// Only for a kart driving on: one stopped, reversing or crawling (backing off a dock's tip, say) turns where it is.
+constexpr float kLaneSpeed = 2.0f; // m/s
+
 [[nodiscard]] bool live(const sim::KartState& k)
 {
     return k.active != 0 && k.life == sim::LifeState::Driving;
@@ -218,6 +225,40 @@ int BotBrain::awayPoint(Vec3 me, Vec3 from, float least) const
     return best;
 }
 
+int BotBrain::laneExit(const PlannedPose& me, Vec3 goal, uint16_t goalNode, bool goalClear) const
+{
+    const NavGraph& g = nav_.graph();
+    const auto direction = [&](int hop) {
+        if (hop < 0) {
+            return goal;
+        }
+        const auto v = static_cast<uint16_t>(hop);
+        const Vec3 portal = g.portal(node_, v);
+        return planarDistance(me.position, portal) < kPortalNear ? g.centroid(v) : portal;
+    };
+    const auto cosine = [&](Vec3 to) {
+        const Vec3 d = flat(to - me.position);
+        const float l = core::length(d);
+        return l > 1e-3f ? core::dot(d, me.forward) / l : 1.0f;
+    };
+    // The way's first leg: straight to the goal (in a clear line, on my node or the next), else to the first hop.
+    const uint16_t first = goalClear ? kNoNode : g.nextHop(node_, goalNode);
+    if (!(cosine(direction(first != kNoNode && first != goalNode ? int{first} : -1)) < kWayBehindCos)) {
+        return -1;
+    }
+    int exit = -1;
+    float best = kWayBehindCos;
+    for (int i = 0; i < g.degree(node_); ++i) {
+        const int v = g.neighbour(node_, i);
+        const float c = cosine(direction(v));
+        if (c > best && g.distance(static_cast<uint16_t>(v), goalNode) < kInf) {
+            best = c;
+            exit = v;
+        }
+    }
+    return exit;
+}
+
 DriveTarget BotBrain::route(const PlannedPose& me, Vec3 goal, uint16_t goalNode, bool goalClear, bool hold)
 {
     // The next route points: the portals of the next hops, then the goal once its node is reached.
@@ -225,9 +266,20 @@ DriveTarget BotBrain::route(const PlannedPose& me, Vec3 goal, uint16_t goalNode,
     int count = 0;
     const NavGraph& g = nav_.graph();
     uint16_t u = node_;
-    while (!goalClear && u != kNoNode && u != goalNode && count < kRouteSteps) {
+    // v1.2, lane discipline (with arena driving): in a lane narrower than a U-turn, for a kart driving on, a way that
+    // starts behind it goes through the lane's exit ahead instead (laneExit), then on by the table's hops that do not
+    // lead back through my node: the kart drives on to where it can turn round, rather than turning in the lane.
+    const int exit = g.hasGround() && !room_ && drive_.recoverTicks == 0 && node_ != kNoNode && me.speed > kLaneSpeed
+                         ? laneExit(me, goal, goalNode, goalClear)
+                         : -1;
+    const bool forced = exit >= 0 && (goalClear || exit != g.nextHop(node_, goalNode));
+    if (forced) {
+        points[static_cast<std::size_t>(count++)] = g.portal(u, static_cast<uint16_t>(exit));
+        u = static_cast<uint16_t>(exit);
+    }
+    while ((!goalClear || forced) && u != kNoNode && u != goalNode && count < kRouteSteps) {
         const uint16_t v = g.nextHop(u, goalNode);
-        if (v == kNoNode) {
+        if (v == kNoNode || (forced && v == node_)) {
             break;
         }
         points[static_cast<std::size_t>(count++)] = g.portal(u, v);
@@ -235,6 +287,8 @@ DriveTarget BotBrain::route(const PlannedPose& me, Vec3 goal, uint16_t goalNode,
     }
     if (count == 0 || u == goalNode) {
         points[static_cast<std::size_t>(count++)] = goal;
+    } else if (forced && count == 1) {
+        points[static_cast<std::size_t>(count++)] = g.centroid(u); // into the exit's node, not back out of it
     }
 
     DriveTarget t;
@@ -416,6 +470,7 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
     const bool held = ground && (me.freezeTicks > kPlanAheadTicks || me.stunTicks > kPlanAheadTicks);
     const bool backstop = ground && !threat && !held && w.tick - backstopTick_ >= kBackstopTicks;
     const bool loiter = w.tick - loiterTick_ >= (ground ? kGroundLoiterTicks : kLoiterTicks);
+    const bool wasLeaving = leaving_;
     if (backstop || (!leaving_ && (threat || (!held && w.tick - progressTick_ >= noProgress) || loiter))) {
         leaving_ = true;
         leaveTick_ = progressTick_ = loiterTick_ = w.tick;
@@ -431,12 +486,16 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
         if (!threat && ground) {
             (void)escape(me, nav_.graph(), handling_, drive_, backstop ? &backstopFrom_ : nullptr);
         }
+        // v1.2: a backstop during a leave keeps the leave's point: picked afresh, most nearly ahead of a kart part way
+        // round a turn, it often lay the other way, and the kart turned back.
         const bool ahead = ground && !threat && !loiter;
-        leavePoint_ = awayPoint(pm.position,
-                                threat   ? threatAt
-                                : ground ? pm.position - pm.forward
-                                         : goal,
-                                ahead ? kLeaveRadius : kAwayMin);
+        if (!(backstop && wasLeaving)) {
+            leavePoint_ = awayPoint(pm.position,
+                                    threat   ? threatAt
+                                    : ground ? pm.position - pm.forward
+                                             : goal,
+                                    ahead ? kLeaveRadius : kAwayMin);
+        }
     }
     if (leaving_) {
         goal_ = Goal::Recover;
@@ -454,6 +513,7 @@ sim::InputCmd BotBrain::think(const sim::WorldState& w, uint8_t seat, sim::Tick 
     // FX3: the goal is the same one while its kind is, and its kart, or else its loot point, is.
     const int which = (goal_ == Goal::Target && !passing_) || goal_ == Goal::Ram ? int{target_} : int{goalNode};
     const bool holdAim = ground && goal_ == aimGoal_ && which == aimWhich_;
+    room_ = !ground || uTurnRoom(pm, nav_.graph(), handling_);
     DriveTarget t = route(pm, goal, goalNode, goalClear, holdAim);
     t.ram = goal_ == Goal::Ram;
     aim_ = t.aim;

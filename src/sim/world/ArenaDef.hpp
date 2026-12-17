@@ -103,6 +103,9 @@ struct ArenaDef {
     std::vector<core::Vec3> lootPoints;
     ArenaFeatures features;           // M6 (D4-D6); empty in Proving Grounds
     std::vector<PropPlacement> props; // M6 (D9); empty in Proving Grounds
+    // v1.2: the bots' arena driving (ADR-006: M6 FX1 to M7's ground map and drive, v1.2's route commitment and
+    // corridor turns). Off, the bots drive as M4's (Proving Grounds, byte for byte); an arena opts in, hazards or not.
+    bool arenaDriving = false;
 };
 
 } // namespace kr::sim

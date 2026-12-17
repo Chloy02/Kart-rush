@@ -1,5 +1,5 @@
 {
   "gl_renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
   "gl_version": "4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5",
-  "note": "M6: practice plays v1 loot; a pickup burst before frame 120 reseeds its sparkles (59 px). spawn.png only, re-recorded by M6 FX5 (2026-12-16); drive.png unchanged. Before that, M3 Task 12 (2026-12-07): practice became the combat match (loot crystals and the match HUD)."
+  "note": "v1.2: modern HUD. spawn.png and drive.png re-recorded (2026-12-17) for the match HUD's restyle in the menus' look (rounded glass panels, the accent on your row, pill name tags, a pill FPS chip); the 3D scene is unchanged: every changed pixel lies in a HUD panel or a name tag. Before that, M6: practice plays v1 loot; a pickup burst before frame 120 reseeds its sparkles (59 px). spawn.png only, re-recorded by M6 FX5 (2026-12-16); drive.png unchanged. Before that, M3 Task 12 (2026-12-07): practice became the combat match (loot crystals and the match HUD)."
 }

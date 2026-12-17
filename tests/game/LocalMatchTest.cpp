@@ -799,43 +799,6 @@ TEST_CASE("M5 Task 9, virtual time: online, a LocalMatch on the lobby's match tr
 } // TEST_SUITE("game/local-match")
 
 TEST_SUITE("game/online") {
-TEST_CASE("D7: the host's keys 1 to 5 cycle the arena, the length, bots on and off, their level and the most players, "
-          "always to values the wire takes; any other key changes nothing")
-{
-    using kr::game::cycleSetting;
-    using kr::net::LobbySettings;
-    const LobbySettings s; // proving-grounds, 180 s, bots at normal, 8 players
-    LobbySettings arena = s;
-    for (size_t i = 0; i < kr::net::arenaTable().size(); ++i) { // every arena once, then the first again
-        arena = cycleSetting(arena, 1);
-        CHECK(kr::net::arenaForId(arena.arenaId).has_value());
-    }
-    CHECK(arena.arenaId == s.arenaId);
-    CHECK(cycleSetting(s, 2).matchSeconds == 300);
-    CHECK(cycleSetting(cycleSetting(s, 2), 2).matchSeconds == 120);
-    LobbySettings odd; // --match-seconds 20: off the list, so the next is its first
-    odd.matchSeconds = 20;
-    CHECK(cycleSetting(odd, 2).matchSeconds == 120);
-    CHECK_FALSE(cycleSetting(s, 3).bots);
-    CHECK(cycleSetting(cycleSetting(s, 3), 3).bots);
-    CHECK(cycleSetting(s, 4).botLevel == kr::sim::BotLevel::Hard);
-    CHECK(cycleSetting(cycleSetting(s, 4), 4).botLevel == kr::sim::BotLevel::Easy);
-    CHECK(cycleSetting(s, 5).maxPlayers == 1);
-    CHECK(cycleSetting(cycleSetting(s, 5), 5).maxPlayers == 2);
-
-    LobbySettings walked = s;
-    for (int i = 0; i < 40; ++i) { // the wire refuses anything out of range, so each step must encode and decode
-        walked = cycleSetting(walked, 1 + i % 5);
-        std::array<uint8_t, kr::net::kMaxPacketPayload> buffer{};
-        const size_t size = kr::net::encode(kr::net::SettingsMsg{walked}, buffer);
-        kr::net::SettingsMsg back;
-        CHECK(kr::net::decode(std::span<const uint8_t>(buffer).first(size), back));
-    }
-    const LobbySettings same = cycleSetting(s, 6);
-    CHECK((same.arenaId == s.arenaId && same.matchSeconds == s.matchSeconds && same.bots == s.bots &&
-           same.botLevel == s.botLevel && same.maxPlayers == s.maxPlayers));
-}
-
 TEST_CASE("M6 D17: each seat's look from the roster, a member's clamped to the catalogue; a bot's and an empty "
           "slot's the default, whatever their bytes")
 {

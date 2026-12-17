@@ -192,7 +192,7 @@ struct Options {
         } else if (arg == "--arena") {
             const std::optional<ArenaId> id = parseArenaName(args[++i]);
             if (!id) {
-                return usageError("--arena is proving-grounds, lava-isle or sky-docks, not", args[i]);
+                return usageError("--arena is proving-grounds, lava-isle, sky-docks or lock-yard, not", args[i]);
             }
             o.arena = *id;
         } else if (arg == "--ticks" || arg == "--replays") {

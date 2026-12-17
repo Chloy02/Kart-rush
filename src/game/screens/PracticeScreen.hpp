@@ -5,7 +5,8 @@
 // your kart. Each frame it hands the match your input, pumps it once, and then, between pumps (rule P5), reads where
 // the karts are. With combat (M3, the default) it also turns the ledger into the match feed's cues (particles, sounds,
 // fades), fills the match HUD, follows your killer while you are wrecked, and ends with the winner and the results
-// (D13): Enter plays a new match, Q quits, or goes back to the title in a run that began there (quitsToTitle). It
+// (D13): v1.2's results menu plays a new match or quits, or goes back to the title in a run that began there
+// (quitsToTitle); the pause menu (v1.2) resumes, shows the controls or quits the same way. It
 // draws presented() (M5 D14): the prediction, with a kart whose wreck is still tentative held as it was, which is
 // predicted() itself whenever nothing is held. M5: OnlineScreen makes one for
 // each online match (an online LocalMatchConfig), in the room's seat, with no play again. M6 (Task 19): the match's
@@ -25,6 +26,7 @@
 #include "game/render/RenderList.hpp"
 #include "game/save/Progression.hpp"
 #include "game/ui/Hud.hpp"
+#include "game/ui/Menu.hpp"
 #include "sim/Events.hpp"
 #include "sim/SimTypes.hpp"
 #include "sim/WorldState.hpp"
@@ -76,8 +78,18 @@ struct CueEffect {
 
 // D13's play again: Enter going down (enterDown, and not enterWasDown in the previous frame) at the results, with no
 // Alt held, since Alt + Enter is fullscreen. The edge is the raw key's, so letting go of Alt while Enter is still down
-// is never a press (review M1).
+// is never a press (review M1). v1.2: the match's menus take Enter's Select only when this holds.
 [[nodiscard]] bool playAgainPressed(bool results, bool enterDown, bool enterWasDown, bool altDown);
+
+// v1.2: the match's menus, drawn with Menu over the dimmed match. Pause: Resume (the primary), Controls, and "Quit to
+// title" (toTitle: quitsToTitle) or "Quit"; Controls: the bindings' card beside a Back item; Results: "Play again"
+// (offline only) and "Back to title" or "Quit", beside the standings' card.
+enum class MatchMenu : uint8_t { None, Pause, Controls, Results };
+[[nodiscard]] Menu matchMenu(MatchMenu page, bool online, bool toTitle);
+enum class MatchMenuAct : uint8_t { None, Resume, OpenControls, CloseControls, PlayAgain, Quit };
+// What an outcome on the page does: Select acts on the focused item; Back resumes from the pause page, returns from
+// Controls to it, and does nothing at the results.
+[[nodiscard]] MatchMenuAct matchMenuAct(MatchMenu page, const Menu& m, MenuOutcome outcome);
 
 // The match HUD's model (wave-A contract notes): your health, weapon and wreck from the predicted state; the standings
 // from the confirmed match block (ADR-004: the score waits for the server); the kill feed, the banner and your killer
@@ -131,6 +143,11 @@ class PracticeScreen final : public Screen {
     struct Round; // one match, and everything that is built afresh with it (wave-A contract notes)
 
     void present(float dtSeconds); // between pumps: the feed, the effects, the camera, the render list and the HUD
+    void syncMenu();               // the menu page for the results, the pause and its Controls page
+    void act(MatchMenuAct a);
+    void playAgain();
+    void quit();
+    [[nodiscard]] MenuChrome chrome() const;
 
     App& app_;
     LocalMatchConfig config_;         // the first match's: play again repeats it with the next seed
@@ -151,6 +168,11 @@ class PracticeScreen final : public Screen {
     HudModel hud_;
     SeatPose own_; // your seat's, as drawn this frame
     bool paused_ = false;
+    bool controls_ = false;             // the pause menu's Controls page
+    MatchMenu shown_ = MatchMenu::None; // the page menu_ holds
+    Menu menu_;
+    MenuMotion motion_;
+    PointerState pointer_;
     bool left_ = false;            // Q went back to the title, which takes over at the end of this frame
     bool enterHeld_ = false;       // Enter in the previous frame, Alt or not: the results' play-again edge
     int8_t throttle_ = 0;          // your throttle this frame, for your engine's load

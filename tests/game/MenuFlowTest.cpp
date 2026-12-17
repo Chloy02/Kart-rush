@@ -33,7 +33,7 @@ namespace {
 
 // raylib's key codes, written out because tests may not include raylib (rule P6).
 constexpr KeyCode kKeyW = 87, kKeyS = 83, kKeyI = 73, kKeyP = 80, kKeyQ = 81, kKeyEscape = 256, kKeyEnter = 257,
-                  kKeyF11 = 300, kKeyBackspace = 259, kKeySpace = 32;
+                  kKeyF11 = 300, kKeyBackspace = 259, kKeySpace = 32, kKeyLeftShift = 340, kKeyX = 88;
 
 // The title's items, in order (v1.1), and the ONLINE page's.
 enum TitleItem : int { kPlay, kOnline, kGarage, kSettings, kCredits, kQuit };
@@ -140,10 +140,10 @@ TEST_CASE("Join edits an address; Enter joins it, and an empty one is refused")
     CHECK(join->address == "192.168.1.5");
     CHECK_FALSE(f.capturing());
 
-    pick(f, kJoin); // the field keeps the address typed last
-    for (int i = 0; i < 20; ++i) {
-        f.update(MenuNav::Back, kKeyBackspace);
-    }
+    pick(f, kJoin);                         // the field keeps the address typed last
+    f.update(MenuNav::None, 0, "\b\b\b\b"); // v1.2: Backspace comes as '\b' in the typed text
+    REQUIRE(f.capturing());
+    f.update(MenuNav::None, 0, std::string(16, '\b'));
     REQUIRE(f.capturing());
     const MenuStep empty = f.update(MenuNav::Select, kKeyEnter);
     CHECK(std::holds_alternative<std::monostate>(empty.intent));
@@ -306,10 +306,10 @@ TEST_CASE("the name: typed characters of the font's set, Backspace, then Select 
     pick(f, 3); // Name
     REQUIRE(f.capturing());
     for (int i = 0; i < 32; ++i) {
-        f.update(MenuNav::None, kKeyBackspace); // start from an empty name (the default is "Player")
+        f.update(MenuNav::None, kKeyBackspace, "\b"); // start from an empty name (the default is "Player")
     }
     f.update(MenuNav::None, 0, "Ac|e");
-    f.update(MenuNav::None, kKeyBackspace);
+    f.update(MenuNav::None, kKeyBackspace, "\b");
     f.update(MenuNav::None, 0, "x");
     for (int i = 0; i < 20; ++i) {
         f.update(MenuNav::None, 0, "z"); // capped at 16
@@ -328,32 +328,55 @@ TEST_CASE("the name: typed characters of the font's set, Backspace, then Select 
     CHECK(f.settings().name == apply->settings.name);
 }
 
-TEST_CASE("Space in the name field types a space; Backspace deletes a character")
+TEST_CASE("v1.2: in the name field Space types and Backspace ('\\b') deletes, whatever else shares their frame; Select "
+          "keeps what that frame typed, and Back cancels (review I2)")
 {
     MenuFlow f = at(MenuPage::Settings);
     pick(f, 3); // Name
     REQUIRE(f.capturing());
-    // As the app sends them: Space is Select in the menus and Backspace is Back, with their key codes.
-    for (int i = 0; i < 32; ++i) {
-        f.update(MenuNav::Back, kKeyBackspace);
-    }
-    REQUIRE(f.capturing()); // Backspace deleted; it did not cancel
-    f.update(MenuNav::None, 0, "Ann");
-    f.update(MenuNav::Select, kKeySpace, " "); // typed, not kept
+    // As the app sends them while a field types: Select and Back only for the field's own keys (Enter, Esc...);
+    // Space as ' ' and Backspace as '\b' in the typed text, a held Backspace's repeats as more of them.
+    f.update(MenuNav::None, 0, std::string(32, '\b'));
     REQUIRE(f.capturing());
-    f.update(MenuNav::None, 0, "Lee");
-    f.update(MenuNav::Back, kKeyBackspace);
-    const MenuStep kept = f.update(MenuNav::Select, kKeyEnter);
+    f.update(MenuNav::None, 0, "Ann");
+    f.update(MenuNav::None, kKeyLeftShift, " "); // Shift + Space: Shift first in the frame's keys, Space types
+    f.update(MenuNav::None, 0, "Lex");
+    f.update(MenuNav::None, kKeyX, "\by"); // a letter and Backspace in one frame: the delete, then the letter
+    REQUIRE(f.capturing());
+    CHECK(f.menu().items[3].choices.front() == "Ann Ley_");
+    const MenuStep kept = f.update(MenuNav::Select, kKeyS, "s"); // a letter and Enter in one frame: typed, then kept
     CHECK_FALSE(f.capturing());
     const auto* apply = std::get_if<ApplySettings>(&kept.intent);
     REQUIRE(apply != nullptr);
-    CHECK(apply->settings.name == "Ann Le");
+    CHECK(apply->settings.name == "Ann Leys");
+
+    pick(f, 3);
+    f.update(MenuNav::None, 0, "\b");
+    const MenuStep spaceEnter = f.update(MenuNav::Select, kKeySpace, " "); // Space, then Enter, in one frame
+    CHECK_FALSE(f.capturing());
+    REQUIRE(std::get_if<ApplySettings>(&spaceEnter.intent) != nullptr);
+    CHECK(f.settings().name == "Ann Ley");
 
     pick(f, 3);
     f.update(MenuNav::None, 0, "x");
     f.update(MenuNav::Back, kKeyEscape); // Escape cancels
     CHECK_FALSE(f.capturing());
-    CHECK(f.settings().name == "Ann Le");
+    CHECK(f.settings().name == "Ann Ley");
+}
+
+TEST_CASE("v1.2: a button already down when the flow starts (held from a match back to the title) is no click until "
+          "it is released and pressed again")
+{
+    MenuFlow f(Settings{}, Profile{});
+    const kr::game::MenuLayout layout = kr::game::layoutMenu(f.menu(), 1920, 1080, 1.0f);
+    const kr::game::UiRect online = layout.items[kOnline];
+    const float x = online.x + online.w / 2.0f, y = online.y + online.h / 2.0f;
+    CHECK_FALSE(f.pointer(layout, {x, y, false, true}).sound.has_value());  // held from before the flow
+    CHECK_FALSE(f.pointer(layout, {x, y, false, false}).sound.has_value()); // released: no click
+    CHECK(f.page() == MenuPage::Title);
+    f.pointer(layout, {x, y, false, true});
+    CHECK(f.pointer(layout, {x, y, false, false}).sound == SfxId::UiSelect);
+    CHECK(f.page() == MenuPage::Online);
 }
 
 TEST_CASE("a click through the flow selects the item under the mouse on release, and is ignored while a field captures")

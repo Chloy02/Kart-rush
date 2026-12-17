@@ -603,4 +603,33 @@ TEST_CASE("Lava Isle's and Sky Docks' graphs have their pinned digests (D11), as
         CHECK_MESSAGE(d == a.digest, a.title, ": digest ", std::string(hex.data()));
     }
 }
+// v1.2 Task 2: Lock Yard has no feature boxes, so it stays out of newArenas(), whose feature test needs some.
+TEST_CASE("Lock Yard's graph has its pinned digest, within maxNodes, with every spawn and loot point on one component")
+{
+    const sim::ArenaDef lock = sim::lockYard();
+    const std::shared_ptr<const NavGraph> g = navOf(lock);
+    std::array<char, 24> hex{};
+    std::snprintf(hex.data(), hex.size(), "0x%016llx", static_cast<unsigned long long>(g->digest()));
+    CHECK_MESSAGE(g->digest() == 0xebb09f5ceb66a8d4, "Lock Yard: digest ", std::string(hex.data())); // v1.2: new
+    const NavBuildStats& s = g->stats();
+    CHECK(s.nodes <= kMaxNavNodes);
+    if (!kSanitized) {
+        CHECK(s.buildMs <= 600.0);
+    }
+    MESSAGE("Lock Yard: nodes ", s.nodes, ", components ", s.components, ", build ", s.buildMs, " ms");
+    NavQuery q(g);
+    std::vector<uint16_t> nodes;
+    for (const Vec3 p : keyPoints(lock)) {
+        const uint16_t n = q.nearestNode(p, kSnapRadius);
+        CHECK_MESSAGE(n != kNoNode, "no node within the snap radius of ", p);
+        if (n != kNoNode) {
+            nodes.push_back(n);
+        }
+    }
+    for (const uint16_t u : nodes) {
+        for (const uint16_t v : nodes) {
+            CHECK(std::isfinite(g->distance(u, v)));
+        }
+    }
+}
 } // TEST_SUITE("bots/nav-graph")

@@ -55,13 +55,17 @@ class NavGraph {
     [[nodiscard]] float distance(uint16_t from, uint16_t to) const;   // 0 when equal; +inf when unreachable
     // The midpoint of the edge two neighbours share; centroid(to) when they are not neighbours.
     [[nodiscard]] core::Vec3 portal(uint16_t from, uint16_t to) const;
+    // v1.2: a node's neighbours, 0 to degree - 1, in Detour's link order.
+    [[nodiscard]] int degree(uint16_t node) const;
+    [[nodiscard]] uint16_t neighbour(uint16_t node, int i) const;
     // D7's point to point: |p - q| when np == nq, else |p - c(np)| + distance(np, nq) + |c(nq) - q|; +inf when
     // unreachable or either node is kNoNode.
     [[nodiscard]] float pathDistance(core::Vec3 p, uint16_t np, core::Vec3 q, uint16_t nq) const;
     [[nodiscard]] const NavBuildStats& stats() const;
     [[nodiscard]] uint64_t digest() const; // FNV-1a over centroids, adjacency and both tables
-    // M6 FX1: the ground map, built only for an arena with hazard boxes (Proving Grounds has none, and keeps M4's
-    // driving). A column of the arena's 2D grid is lethal when nothing solid in it stands clear of every hazard box (a
+    // M6 FX1: the ground map, built only for an arena with ArenaDef::arenaDriving (v1.2; before, one with hazard boxes:
+    // Proving Grounds has neither, and keeps M4's driving); with no hazard boxes, only where there is no floor is
+    // lethal. A column of the arena's 2D grid is lethal when nothing solid in it stands clear of every hazard box (a
     // kart there falls into the void or the lava). lethalDistance: the planar distance from p to the nearest lethal
     // column, to 0.1 m, capped at 25 m; 0 outside the arena's bounds, and +inf with no map. groundTop: the top of the
     // highest solid thing in p's column (a deck, a rail, a block); -inf with none, outside the bounds or with no map.

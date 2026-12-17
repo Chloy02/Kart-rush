@@ -188,6 +188,7 @@ struct Renderer::Impl {
     gl::GpuTimer timer;
     RenderTexture2D scene{};
     bool ready = false;
+    int inits = 0;
     RenderStats stats;
 
     void count(const Mesh& mesh)
@@ -196,6 +197,7 @@ struct Renderer::Impl {
         stats.triangles += mesh.triangleCount;
     }
     void setLighting();
+    void uploadKart(size_t index, const MeshData& kart); // into karts, wrecks and frozen at `index`
     void drawProps(const Shader& shader, int viewProjLoc, const Matrix& viewProj);
     void drawDynamic(const RenderList& list, const Material& material);
     void drawBillboards(const RenderList& list, const CameraView& view);
@@ -235,6 +237,21 @@ void Renderer::Impl::setLighting()
     partCamUp = GetShaderLocation(particle, "camUp");
     partCamForward = GetShaderLocation(particle, "camForward");
     partCameraPos = GetShaderLocation(particle, "cameraPos");
+}
+
+void Renderer::Impl::uploadKart(size_t index, const MeshData& kart)
+{
+    karts[index] = upload(kart);
+    MeshData wreck = kart;
+    for (Vertex& v : wreck.vertices) {
+        v.color = pal::shade(v.color, kWreckShade);
+    }
+    wrecks[index] = upload(wreck);
+    MeshData ice = kart;
+    for (Vertex& v : ice.vertices) {
+        v.color = pal::mix(v.color, kIce, kIceMix);
+    }
+    frozen[index] = upload(ice);
 }
 
 // Every prop, one instanced draw per kind (D9), in either pass: `shader` is the pass's instanced one.
@@ -367,18 +384,11 @@ bool Renderer::init(const RenderSettings& s, const ArenaVisual& arena, std::span
                                  static_cast<int>(sizeof(PropInstance)), static_cast<int>(batch.instances.size()),
                                  kPropAttribs);
     }
-    for (const MeshData& kart : kartMeshes) {
-        r.karts.push_back(upload(kart));
-        MeshData wreck = kart;
-        for (Vertex& v : wreck.vertices) {
-            v.color = pal::shade(v.color, kWreckShade);
-        }
-        r.wrecks.push_back(upload(wreck));
-        MeshData ice = kart;
-        for (Vertex& v : ice.vertices) {
-            v.color = pal::mix(v.color, kIce, kIceMix);
-        }
-        r.frozen.push_back(upload(ice));
+    for (std::vector<Mesh>* meshes : {&r.karts, &r.wrecks, &r.frozen}) {
+        meshes->resize(kartMeshes.size());
+    }
+    for (size_t seat = 0; seat < kartMeshes.size(); ++seat) {
+        r.uploadKart(seat, kartMeshes[seat]);
     }
     // The shield ring and the Spike Ring's hoop fit the karts as drawn.
     r.kartGroundY = 0.0f;
@@ -400,7 +410,31 @@ bool Renderer::init(const RenderSettings& s, const ArenaVisual& arena, std::span
     r.arenaMax = arena.boundsMax;
     r.timer.init(kMarkCount); // false only means no GPU times
     r.ready = true;
+    ++r.inits;
     return true;
+}
+
+bool Renderer::replaceKartMesh(size_t index, const MeshData& mesh, std::string& error)
+{
+    Impl& r = *impl_;
+    if (index >= r.karts.size()) {
+        error = "there is no kart mesh " + std::to_string(index) + " to replace";
+        return false;
+    }
+    if (const std::string problem = meshProblem(mesh); !problem.empty()) {
+        error = "the kart mesh " + std::to_string(index) + ": " + problem;
+        return false;
+    }
+    for (const std::vector<Mesh>* meshes : {&r.karts, &r.wrecks, &r.frozen}) {
+        UnloadMesh((*meshes)[index]);
+    }
+    r.uploadKart(index, mesh);
+    return true;
+}
+
+int Renderer::inits() const
+{
+    return impl_->inits;
 }
 
 void Renderer::shutdown()
@@ -455,7 +489,8 @@ void Renderer::beginFrame(uint64_t frame)
     impl_->timer.beginFrame(frame);
 }
 
-void Renderer::drawWorld(const RenderList& list, const CameraView& view, int framebufferWidth, int framebufferHeight)
+void Renderer::drawWorld(const RenderList& list, const CameraView& view, int framebufferWidth, int framebufferHeight,
+                         unsigned framebuffer)
 {
     Impl& r = *impl_;
     r.stats = {};
@@ -542,9 +577,13 @@ void Renderer::drawWorld(const RenderList& list, const CameraView& view, int fra
     EndTextureMode(); // back to BeginDrawing's state: the backbuffer, its viewport and 2D matrices
     r.timer.mark(kMarkScene);
 
-    // The post pass: FXAA and the upscale, into the backbuffer. The render texture is upside down, hence -h.
+    // The post pass: FXAA and the upscale, into the backbuffer or `framebuffer`. The render texture is upside down,
+    // hence -h.
     const Rectangle source{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(-h)};
     const Rectangle target{0.0f, 0.0f, static_cast<float>(framebufferWidth), static_cast<float>(framebufferHeight)};
+    if (framebuffer != 0) { // BeginTextureMode reads only the id and the size
+        BeginTextureMode(RenderTexture2D{framebuffer, Texture2D{0, framebufferWidth, framebufferHeight, 1, 0}, {}});
+    }
     if (r.settings.fxaa) {
         const Vector2 rcpFrame{1.0f / static_cast<float>(w), 1.0f / static_cast<float>(h)};
         BeginShaderMode(r.fxaa);
@@ -554,6 +593,9 @@ void Renderer::drawWorld(const RenderList& list, const CameraView& view, int fra
     } else {
         DrawTexturePro(r.scene.texture, source, target, {0.0f, 0.0f}, 0.0f, WHITE);
         rlDrawRenderBatchActive();
+    }
+    if (framebuffer != 0) {
+        EndTextureMode(); // back to the backbuffer and BeginDrawing's 2D state
     }
     ++r.stats.drawCalls;
     r.stats.triangles += 2;

@@ -19,6 +19,7 @@
 #include "game/screens/Screens.hpp"
 #include "game/ui/Hud.hpp"
 #include "game/ui/HudLayout.hpp"
+#include "game/ui/KeyNames.hpp"
 #include "net/client/PredictedClient.hpp"
 #include "sim/WorldState.hpp"
 #include "sim/kart/HandlingDef.hpp"
@@ -31,9 +32,11 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <raylib.h>
 #include <set>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace kr::game {
@@ -80,7 +83,121 @@ std::string winnerText(std::span<const sim::StandingRow> standings, uint8_t ownS
     return standings[0].seat == ownSeat ? "YOU WIN" : seatName(standings[0].seat, ownSeat) + " WINS";
 }
 
+// This frame's menu move from the Menu actions' edges, the first wins (TitleScreen's, without its text fields).
+MenuNav menuNav(const Input& in)
+{
+    constexpr std::array<std::pair<Action, MenuNav>, 6> kMoves{{{Action::MenuUp, MenuNav::Up},
+                                                                {Action::MenuDown, MenuNav::Down},
+                                                                {Action::MenuLeft, MenuNav::Left},
+                                                                {Action::MenuRight, MenuNav::Right},
+                                                                {Action::MenuSelect, MenuNav::Select},
+                                                                {Action::MenuBack, MenuNav::Back}}};
+    for (const auto& [action, nav] : kMoves) {
+        if (in.pressed(action)) {
+            return nav;
+        }
+    }
+    return MenuNav::None;
+}
+
+MenuLayout layoutOf(const Menu& m)
+{
+    const int w = GetScreenWidth(), h = GetScreenHeight();
+    return layoutMenu(m, w, h, menuScale(w, h));
+}
+
+// Your level and the way through it, as the title's profile chip has them (Progression: level L starts at 50 L (L - 1)
+// XP); 1 at the top level.
+struct LevelProgress {
+    int level;
+    float fraction;
+    std::string text;
+};
+LevelProgress levelProgress(uint32_t xp)
+{
+    const int level = levelForXp(xp);
+    if (level == levelForXp(std::numeric_limits<uint32_t>::max())) {
+        return {level, 1.0f, "Top level"};
+    }
+    const auto start = [](int l) { return 50u * static_cast<uint32_t>(l) * static_cast<uint32_t>(l - 1); };
+    const uint32_t into = xp - start(level), span = start(level + 1) - start(level);
+    return {level, static_cast<float>(into) / static_cast<float>(span),
+            std::to_string(into) + " / " + std::to_string(span) + " XP"};
+}
+
+// The Controls page's card: the bound keys (keyName) and the pad's fixed buttons.
+std::vector<ControlRow> controlRows(const Bindings& b)
+{
+    const auto keys = [&b](Bindable a) {
+        std::vector<std::string> out;
+        for (const KeyCode k : b.keys[static_cast<size_t>(a)]) {
+            if (k > 0) {
+                out.emplace_back(keyName(k));
+            }
+        }
+        return out;
+    };
+    return {{"Throttle", keys(Bindable::Throttle), {"RT"}},
+            {"Brake / reverse", keys(Bindable::Brake), {"LT"}},
+            {"Steer left", keys(Bindable::SteerLeft), {"L stick"}},
+            {"Steer right", keys(Bindable::SteerRight), {"L stick"}},
+            {"Fire", keys(Bindable::Fire), {"A", "RB"}},
+            {"Pause", keys(Bindable::Pause), {"Start"}},
+            {"Fullscreen", {"F11"}, {}},
+            {"Screenshot", {"F12"}, {}}};
+}
+
+constexpr const char* kResume = "Resume";
+constexpr const char* kControls = "Controls";
+constexpr const char* kPlayAgain = "Play again";
+constexpr const char* kBack = "Back";
+
 } // namespace
+
+Menu matchMenu(MatchMenu page, bool online, bool toTitle)
+{
+    Menu m;
+    switch (page) {
+    case MatchMenu::Pause:
+        m.title = "PAUSED";
+        m.items = {{.label = kResume, .style = ItemStyle::Primary},
+                   {.label = kControls},
+                   {.label = toTitle ? "Quit to title" : "Quit"}};
+        break;
+    case MatchMenu::Controls:
+        m.title = "CONTROLS";
+        m.items = {{.label = kBack}};
+        break;
+    case MatchMenu::Results:
+        m.title = kResultsTitle;
+        if (!online) {
+            m.items.push_back({.label = kPlayAgain, .style = ItemStyle::Primary});
+        }
+        m.items.push_back({.label = toTitle ? "Back to title" : "Quit"});
+        break;
+    case MatchMenu::None:
+        break;
+    }
+    return m;
+}
+
+MatchMenuAct matchMenuAct(MatchMenu page, const Menu& m, MenuOutcome outcome)
+{
+    if (outcome == MenuOutcome::Back) {
+        return page == MatchMenu::Pause      ? MatchMenuAct::Resume
+               : page == MatchMenu::Controls ? MatchMenuAct::CloseControls
+                                             : MatchMenuAct::None;
+    }
+    if (outcome != MenuOutcome::Selected || m.focus < 0 || static_cast<size_t>(m.focus) >= m.items.size()) {
+        return MatchMenuAct::None;
+    }
+    const std::string& label = m.items[static_cast<size_t>(m.focus)].label;
+    return label == kResume      ? MatchMenuAct::Resume
+           : label == kControls  ? MatchMenuAct::OpenControls
+           : label == kBack      ? MatchMenuAct::CloseControls
+           : label == kPlayAgain ? MatchMenuAct::PlayAgain
+                                 : MatchMenuAct::Quit; // "Quit", "Quit to title", "Back to title"
+}
 
 MatchPhase matchPhase(const sim::WorldState& predicted, const sim::MatchRules& rules)
 {
@@ -239,6 +356,7 @@ struct PracticeScreen::Round {
     bool endSounded = false;           // MatchEnd has played
     bool xpAwarded = false;            // M6 D22: once, at the results
     int kills = 0;                     // your confirmed kills, for the XP
+    int xpGained = 0;                  // the XP awarded at the results
     // The telemetry's counts.
     int plays = 0, confirms = 0, cancels = 0, cancelThenPlay = 0, entities = 0, pickups = 0, wrecks = 0, respawns = 0;
 
@@ -306,27 +424,45 @@ void PracticeScreen::update(float dtSeconds)
     if (left_) {
         return;
     }
-    const Input& input = app_.input();
-    if (input.pressed(Action::Pause)) {
-        paused_ = !paused_;
-    }
-    const bool results = hud_.results; // the overlay as last drawn
-    if ((paused_ || results) && input.pressed(Action::Quit)) {
-        if (quitsToTitle(app_.options())) { // online, the title replaces OnlineScreen, which holds this one
-            app_.setScreen(makeTitleScreen(app_));
-            left_ = true;
-            return;
-        }
-        app_.quit();
-    }
+    Input& input = app_.input();
     const auto down = [&input](Key k) { return input.state().keys[static_cast<size_t>(k)]; };
     const bool enter = down(Key::Enter);
-    if (!online_ && playAgainPressed(results, enter, enterHeld_, down(Key::LeftAlt) || down(Key::RightAlt))) {
-        round_.reset(); // the old match's server thread is joined before the new one starts
-        LocalMatchConfig next = config_;
-        next.matchSeed = ++matchNumber_;
-        round_ = std::make_unique<Round>(next, features_);
-        paused_ = false;
+    syncMenu();
+    if (shown_ == MatchMenu::None) {
+        if (input.pressed(Action::Pause)) {
+            paused_ = true;
+        }
+    } else {
+        MenuNav nav = menuNav(input);
+        if (nav == MenuNav::Select && enter &&
+            !playAgainPressed(true, enter, enterHeld_, down(Key::LeftAlt) || down(Key::RightAlt))) {
+            nav = MenuNav::None; // Alt let go while Enter is still down: no press (review M1)
+        }
+        const MenuOutcome keys = navigate(menu_, nav);
+        const DeviceState& d = input.state();
+        const MenuOutcome mouse =
+            point(menu_, layoutOf(menu_), {d.mouseX, d.mouseY, d.mouseMoved, d.mouseLeft}, pointer_);
+        MatchMenuAct a = matchMenuAct(shown_, menu_, keys);
+        a = a != MatchMenuAct::None ? a : matchMenuAct(shown_, menu_, mouse);
+        if (a == MatchMenuAct::None && paused_ && nav != MenuNav::Back && input.pressed(Action::Pause)) {
+            a = MatchMenuAct::Resume; // P or the pad's Start, as they paused (Esc is Back, above)
+        }
+        if (input.pressed(Action::Quit)) {
+            a = MatchMenuAct::Quit; // Q, as before the menus
+        }
+        if (SfxBank* const sfx = app_.sfx(); sfx != nullptr) {
+            const bool moved = keys == MenuOutcome::Moved || mouse == MenuOutcome::Moved;
+            if (a != MatchMenuAct::None || moved) {
+                sfx->play(a == MatchMenuAct::None                                         ? SfxId::UiMove
+                          : a == MatchMenuAct::Resume || a == MatchMenuAct::CloseControls ? SfxId::UiBack
+                                                                                          : SfxId::UiSelect,
+                          0.5f, 1.0f);
+            }
+        }
+        act(a);
+        if (left_) {
+            return;
+        }
     }
     enterHeld_ = enter;
     const sim::InputCmd drive = input.drive();
@@ -337,6 +473,85 @@ void PracticeScreen::update(float dtSeconds)
     round_->match.setLocalInput(paused_ ? sim::InputCmd{} : drive);
     round_->match.pump();
     present(dtSeconds);
+    syncMenu();
+    stepMotion(motion_, menu_, dtSeconds);
+}
+
+void PracticeScreen::syncMenu()
+{
+    paused_ = paused_ && !hud_.results; // the results take over from a pause
+    const MatchMenu want = hud_.results ? MatchMenu::Results
+                           : !paused_   ? MatchMenu::None
+                           : controls_  ? MatchMenu::Controls
+                                        : MatchMenu::Pause;
+    if (want == shown_) {
+        return;
+    }
+    const Menu old = std::exchange(menu_, matchMenu(want, online_, quitsToTitle(app_.options())));
+    if (shown_ == MatchMenu::None) {
+        motion_ = {};
+    } else {
+        changePage(motion_, old, layoutOf(old));
+    }
+    pointer_ = {};
+    shown_ = want;
+}
+
+void PracticeScreen::act(MatchMenuAct a)
+{
+    switch (a) {
+    case MatchMenuAct::Resume:
+        paused_ = controls_ = false;
+        app_.input().swallowHeldFire(); // Space or the pad's A resumed: no shot
+        break;
+    case MatchMenuAct::OpenControls:
+    case MatchMenuAct::CloseControls:
+        controls_ = a == MatchMenuAct::OpenControls;
+        break;
+    case MatchMenuAct::PlayAgain:
+        if (!online_) {
+            playAgain();
+        }
+        break;
+    case MatchMenuAct::Quit:
+        quit();
+        break;
+    case MatchMenuAct::None:
+        break;
+    }
+}
+
+void PracticeScreen::playAgain()
+{
+    round_.reset(); // the old match's server thread is joined before the new one starts
+    LocalMatchConfig next = config_;
+    next.matchSeed = ++matchNumber_;
+    round_ = std::make_unique<Round>(next, features_);
+    paused_ = controls_ = false;
+    app_.input().swallowHeldFire();
+}
+
+void PracticeScreen::quit()
+{
+    if (quitsToTitle(app_.options())) { // online, the title replaces OnlineScreen, which holds this one
+        app_.setScreen(makeTitleScreen(app_));
+        left_ = true;
+        return;
+    }
+    app_.quit();
+}
+
+MenuChrome PracticeScreen::chrome() const
+{
+    const LevelProgress p = levelProgress(app_.profile().xp);
+    MenuChrome c;
+    c.player = app_.settings().name;
+    c.level = p.level;
+    c.xp = p.fraction;
+    c.xpText = p.text;
+    c.gamepad = app_.input().lastDevice() == Device::Gamepad;
+    c.reducedMotion = app_.settings().reducedMotion;
+    return c;
 }
 
 void PracticeScreen::present(float dtSeconds)
@@ -419,7 +634,8 @@ void PracticeScreen::present(float dtSeconds)
         r.xpAwarded = true;
         const MatchResult result = matchResult(standings, ownSeat_, r.kills);
         Profile& profile = app_.profile();
-        profile.xp += static_cast<uint32_t>(matchXp(result));
+        r.xpGained = matchXp(result);
+        profile.xp += static_cast<uint32_t>(r.xpGained);
         profile.matches += 1;
         profile.kills += static_cast<uint32_t>(std::max(result.kills, 0));
         profile.wins += result.won ? 1u : 0u;
@@ -455,6 +671,9 @@ void PracticeScreen::present(float dtSeconds)
     hud_.paused = paused_;
     hud_.arena = arena_;
     hud_.view = view_;
+    hud_.gamepad = app_.input().lastDevice() == Device::Gamepad;
+    const KeyCode fire = app_.settings().bindings.keys[static_cast<size_t>(Bindable::Fire)][0];
+    hud_.fireKey = hud_.gamepad ? "A" : fire > 0 ? std::string(keyName(fire)) : std::string();
     if (hud_.weapon == sim::WeaponKind::Boomer && fireHeldSeconds_ > 0.0f) { // the charge while fire is held
         hud_.charge = chargeFraction(static_cast<uint32_t>(fireHeldSeconds_ * static_cast<float>(sim::kTickHz)));
     }
@@ -470,7 +689,19 @@ void PracticeScreen::draw()
     // the renderer skips (review m1).
     const bool hidden = IsWindowMinimized();
     app_.renderer().drawWorld(list_, view_, hidden ? 0 : GetRenderWidth(), hidden ? 0 : GetRenderHeight());
-    drawHud(hud_, GetScreenWidth(), GetScreenHeight());
+    const int w = GetScreenWidth(), h = GetScreenHeight();
+    if (shown_ == MatchMenu::None) {
+        drawHud(hud_, w, h);
+        return;
+    }
+    DrawRectangle(0, 0, w, h, Color{8, 10, 26, 150}); // the match, dimmed, without its HUD, under the menu
+    drawMenu(menu_, layoutOf(menu_), motion_, chrome());
+    if (shown_ == MatchMenu::Results) {
+        const LevelProgress p = levelProgress(app_.profile().xp);
+        drawResultsCard(hud_, round_->xpGained, p.level, p.fraction, w, h);
+    } else if (shown_ == MatchMenu::Controls) {
+        drawControlsCard(controlRows(app_.settings().bindings), w, h);
+    }
 }
 
 std::string PracticeScreen::telemetry() const
@@ -511,13 +742,14 @@ std::string PracticeScreen::finish()
     LocalMatch& match = round_->match;
     match.stop();
     const sim::SpawnPoint& spawn = spawns_[ownSeat_];
-    // The Status panel at the final size, the one drawHud uses (on X11 the framebuffer's), rounded inwards and inset by
-    // 1 px: its pixels are the HUD's alone, so test-offscreen.sh compares them exactly across render scales.
+    // The Status chip at the final size, the one drawHud uses (on X11 the framebuffer's), rounded inwards and inset by
+    // 2 px, and v1.2 by its rounded ends (a pill: half its height): its pixels are the HUD's alone, so
+    // test-offscreen.sh compares them exactly across render scales.
     const UiRect panel = hudPanel(HudPanel::Status, GetScreenWidth(), GetScreenHeight());
-    const int left = static_cast<int>(std::ceil(panel.x)) + 1;
-    const int top = static_cast<int>(std::ceil(panel.y)) + 1;
-    const int right = static_cast<int>(std::floor(panel.x + panel.w)) - 1;
-    const int bottom = static_cast<int>(std::floor(panel.y + panel.h)) - 1;
+    const int left = static_cast<int>(std::ceil(panel.x + panel.h / 2.0f)) + 2;
+    const int top = static_cast<int>(std::ceil(panel.y)) + 2;
+    const int right = static_cast<int>(std::floor(panel.x + panel.w - panel.h / 2.0f)) - 2;
+    const int bottom = static_cast<int>(std::floor(panel.y + panel.h)) - 2;
     return "{\"client_owner_thread_violations\":" + std::to_string(match.clientOwnerThreadViolations()) +
            ",\"server_owner_thread_violations\":" + std::to_string(match.serverOwnerThreadViolations()) +
            ",\"spawn\":[" + number(spawn.ground.x) + "," + number(spawn.ground.z) + "," + number(spawn.yawRad) +

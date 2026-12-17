@@ -59,7 +59,9 @@
 
 namespace kr::net {
 
-inline constexpr uint16_t kProtocolVersion = 5; // v1.1: Sky Docks and Lava Isle changed shape (M6 D17: 4)
+// 4: M6 D17. 5: v1.1, Sky Docks and Lava Isle changed shape. 6: v1.2, arena id 3 (Lock Yard), whose geometry every
+// peer must share.
+inline constexpr uint16_t kProtocolVersion = 6;
 
 // A snapshot's lead when the server has no sample (contract item 9). Samples saturate to [−127, 127], so none is
 // ever mistaken for it.

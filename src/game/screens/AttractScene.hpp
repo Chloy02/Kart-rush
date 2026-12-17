@@ -14,8 +14,10 @@
 // not.
 //
 // ArenaPreviews draws each arena once, at construction, from above with the karts on their spawns and the loot out,
-// at 384 x 216, and keeps the pictures as textures until it goes. Both use App's one renderer, re-initialising it
-// with their meshes: build the previews before the scene's first draw(), which initialises it for the scene again.
+// at 384 x 216, into render textures (v1.2: never read back from the window, which may be covered or minimised), and
+// keeps the pictures until it goes. Both use App's one renderer, re-initialising it with their meshes: build the
+// previews before the scene's first draw(), which initialises it for the scene again. A look change swaps only the
+// turntable's kart (v1.2, review I1); only a new arena initialises the renderer again.
 #pragma once
 
 #include "core/Pose.hpp"
@@ -58,7 +60,7 @@ class AttractScene {
 
     void update(float dtSeconds); // pumps the match once, restarting it first if it is 30 s from its end
     void draw();                  // the world, into the backbuffer, before the menu draws over it
-    void showLook(KartLook look); // your kart's look from now on (the renderer's meshes are rebuilt on a change)
+    void showLook(KartLook look); // your kart's look from now on (the next draw() swaps the turntable's kart)
 
     [[nodiscard]] sim::ArenaId arena() const { return arena_; } // the current match's
     [[nodiscard]] const LocalMatch& match() const;              // the current one, for tests
@@ -80,11 +82,13 @@ class AttractScene {
     ArenaVisual visual_;
     core::Vec3 focus_;            // what the camera orbits: the driving karts' middle, smoothed
     float orbitRadius_ = 40.0f;   // kOrbitReach play-area reaches
-    float seconds_ = 0.0f;        // the orbit's and the turntable's clock, held under reduced motion
+    float seconds_ = 0.0f;        // the orbit's clock, held under reduced motion, wrapped at one turn
+    float spinRad_ = 0.0f;        // the turntable's angle, held so too, wrapped at 2 pi (review: no endless growth)
     float switchSeconds_ = -1.0f; // into the arena change's fade; negative: none
     float aspect_ = 16.0f / 9.0f; // the last drawn frame's
-    KartLook look_{};             // your kart's, as the renderer has it
-    bool rendererStale_ = true;   // a new arena or a new look since the renderer was last initialised
+    KartLook look_{};             // your kart's
+    bool arenaStale_ = true;      // a new arena since the renderer was last initialised: draw() initialises it
+    bool lookStale_ = false;      // a new look since: draw() swaps the turntable's kart
     CameraView view_;
     RenderList list_;
 };
@@ -103,8 +107,7 @@ class ArenaPreviews {
     bool draw(sim::ArenaId id, UiRect where, float alpha = 1.0f) const;
 
   private:
-    std::array<unsigned, sim::kArenaCount> textures_{}; // GL texture ids, 0 for none
-    int width_ = 0, height_ = 0;
+    std::array<unsigned, sim::kArenaCount> textures_{}; // GL texture ids, 0 for none; upside down, as drawn
 };
 
 } // namespace kr::game
