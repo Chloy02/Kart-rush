@@ -9,6 +9,7 @@
 // body budget.
 #include "sim/world/LockYard.hpp"
 
+#include "core/FpEnv.hpp"
 #include "core/MathUtil.hpp"
 #include "core/Vec3.hpp"
 #include "sim/Events.hpp"
@@ -136,6 +137,7 @@ constexpr float kClimb = 0.4f;  // m: a step the navmesh joins across (NavConfig
 [[nodiscard]] float floorAt(float x, float z)
 {
     HitList hits;
+    const kr::core::ScopedSimFpState fpState; // castSphere asserts the sim's FP state (caught under ASan)
     world()->castSphere(0.05f, {x, 30.0f, z}, {0.0f, -40.0f, 0.0f}, hits);
     for (int i = 0; i < hits.count; ++i) {
         const QueryHit& hit = hits.hits[static_cast<std::size_t>(i)];
@@ -264,6 +266,7 @@ TEST_CASE("an 84 m walled square, a 24 m deck at 3 m with a tower on it and slop
         CAPTURE(q);
         for (const float y : {0.5f, 1.5f}) {
             HitList hits;
+            const kr::core::ScopedSimFpState fpState; // castSphere asserts the sim's FP state (caught under ASan)
             world()->castSphere(0.05f, turn({30.0f, y, kYardHalf - 6.0f}, q), turn({0.0f, 0.0f, 10.0f}, q), hits);
             REQUIRE(hits.count > 0);
             CHECK(hits.hits[0].fraction * 10.0f == doctest::Approx(6.0f - 0.05f).epsilon(0.01));
@@ -497,7 +500,8 @@ TEST_CASE("no drivable place is narrower than a kart's U-turn (13.2 m) along bot
             const float h = floorAt(p.x, p.z);
             CHECK(std::fabs(h - last) <= 0.5f * kClimb);
             last = h;
-            HitList hits; // and nothing stands in the way at a kart's height
+            HitList hits;                             // and nothing stands in the way at a kart's height
+            const kr::core::ScopedSimFpState fpState; // castSphere asserts the sim's FP state (caught under ASan)
             world()->castSphere(0.3f, p + Vec3{0.0f, h + 0.6f - p.y, 0.0f} - forward * kStep, forward * kStep, hits);
             CHECK(hits.count == 0);
         }

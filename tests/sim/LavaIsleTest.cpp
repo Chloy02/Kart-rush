@@ -7,6 +7,7 @@
 // floor; and it stays within the body budget. v1.1 (P1-6): a spire in the pit blocks the line across it.
 #include "sim/world/LavaIsle.hpp"
 
+#include "core/FpEnv.hpp"
 #include "core/MathUtil.hpp"
 #include "core/Vec3.hpp"
 #include "sim/Events.hpp"
@@ -236,6 +237,7 @@ TEST_CASE("a solid 4 x 4 m basalt spire stands in the pit's centre up to about +
             const Vec3 from = arena().spawns[seat].ground + Vec3{0.0f, up, 0.0f};
             const Vec3 to = arena().spawns[seat + 1].ground + Vec3{0.0f, up, 0.0f};
             HitList hits;
+            const kr::core::ScopedSimFpState fpState; // castSphere asserts the sim's FP state (caught under ASan)
             world()->castSphere(0.1f, from, to - from, hits);
             CHECK(std::any_of(hits.hits.begin(), hits.hits.begin() + hits.count, [&spire](const QueryHit& h) {
                 return std::fabs(h.point.x) <= spire.halfExtents.x + kCm &&
